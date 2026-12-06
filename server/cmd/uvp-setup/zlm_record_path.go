@@ -37,6 +37,12 @@ func runZLMRecordPath(args []string) error {
 	}
 	// 迁移候选目录通过 config/ 软链接共享原安装根。
 	configDir, err := filepath.EvalSymlinks(filepath.Join(*root, "config"))
+	if errors.Is(err, os.ErrNotExist) {
+		// 还没有 config/（空目录、或包不完整）：没有配置可改，交给启动脚本的
+		// ensure_zlm_ini 种子之后再跑一遍即可。⛔ 不能在这里失败——否则
+		// 一个没配好的目录会让整套平台起不来。
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -96,7 +102,10 @@ func preserveZLMRecordPath(root, vendor, config string) error {
 		return err
 	}
 	if err := os.MkdirAll(target, 0o755); err != nil {
-		return fmt.Errorf("创建 ZLM 录像持久目录: %w", err)
+		// ⛔ 建不出目录就别改配置：改了等于让 ZLM 往一个写不进去的地方录
+		//（录不了还看不出来）。留原值至少还能录，且不阻塞整套平台启动。
+		warn("ZLM 录像持久目录创建失败（%s），录像目录保持原值：%v", target, err)
+		return nil
 	}
 
 	dir, err := pinMP4SavePath(vendor, target, &lines)

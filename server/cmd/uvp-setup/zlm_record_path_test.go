@@ -45,6 +45,15 @@ func TestZLMRecordPathPreservesExistingRecordings(t *testing.T) {
 	}
 }
 
+// 配置目录都还没有（空安装、包解压不完整）时必须安静退出，
+// ⛔ 不能报错 —— 启动脚本里这一步失败会拦住整套平台启动。
+func TestZLMRecordPathToleratesMissingConfigDir(t *testing.T) {
+	root := t.TempDir()
+	if err := runZLMRecordPath([]string{"--root", root}); err != nil {
+		t.Fatalf("缺 config/ 时应安静跳过，实际报错: %v", err)
+	}
+}
+
 // standaloneIni 是绿色包 config/zlm.ini 里与录像相关的三个键（真实形状）。
 func standaloneIni() string {
 	return strings.Join([]string{
