@@ -282,7 +282,9 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 	cred, err := digest.ParseCredentials(authHeader.Value())
 	if err != nil {
 		h.recordSecurity(req, deviceID, gbsecurity.ReasonDigestFailure)
-		status, _ := h.respondChallenge(req, tx)
+		// 已带 Authorization 但仍无法解析：身份不合法，回 403 拒绝本轮。
+		// 若继续回 401/407，部分客户端会立刻重发，CSeq 约每 30ms 加一。
+		status := h.respondDigestRejected(req, tx)
 		h.recordEnd(req, status, false)
 		h.attempts.failByCallID(registerCallID(req))
 		h.emitRegisterFailure(req, deviceID, "", diagnosis.CodeDigestFailure, status)
@@ -305,7 +307,8 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 	}
 	if (!realmUnspecified && realm != h.cfg.SIP.Domain) || cred.Username != deviceID || algorithm != "MD5" {
 		h.recordSecurity(req, deviceID, gbsecurity.ReasonDigestFailure)
-		status, _ := h.respondChallenge(req, tx)
+		// 已带摘要但 realm/username/algorithm 不合法：回 403，不要再发 401 质询。
+		status := h.respondDigestRejected(req, tx)
 		h.recordEnd(req, status, false)
 		h.failAndEmitRegister(req, deviceID, cred.Nonce, diagnosis.CodeDigestFailure, status)
 		return
@@ -335,7 +338,9 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 			// credential_source 是这条日志的关键分叉:device = 该设备配了独立密码,
 			// 要改的是设备端密码;platform = 用的是统一接入密码,要改的是平台 SIP 配置。
 			zap.String("credential_source", credentialSource(credential)))
-		status, _ := h.respondChallenge(req, tx)
+		// 已带摘要但仍校验失败：按国标身份不合法回 403 拒绝本轮。
+		// 不要回 401/407，否则只在这两种码上立刻重发的客户端会打爆 CSeq。
+		status := h.respondDigestRejected(req, tx)
 		h.recordEnd(req, status, false)
 		h.failAndEmitRegister(req, deviceID, cred.Nonce, diagnosis.CodeDigestFailure, status)
 		return
@@ -516,6 +521,15 @@ func (h *RegisterHandler) validateNonce(req *sip.Request, nonce, nonceCount, tra
 		return gbsecurity.ErrNonceStale
 	}
 	return err
+}
+
+// respondDigestRejected 拒绝「已带 Authorization 但仍 digest 失败」的本轮注册。
+// 第一次无 Authorization 的 REGISTER 仍走 respondChallenge(401)；nonce 过期/重放等
+// 合法再质询场景也继续走 respondChallenge。这里故意不带 WWW-Authenticate，
+// 避免客户端把 401/407 当成「立刻用新摘要重发」。
+func (h *RegisterHandler) respondDigestRejected(req *sip.Request, tx sip.ServerTransaction) int {
+	_ = tx.Respond(h.newResponse(req, sip.StatusForbidden, "Forbidden", nil))
+	return sip.StatusForbidden
 }
 
 func (h *RegisterHandler) respondChallenge(req *sip.Request, tx sip.ServerTransaction) (int, string) {

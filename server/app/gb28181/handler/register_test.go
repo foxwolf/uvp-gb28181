@@ -252,8 +252,8 @@ func TestRegisterRejectsForeignRealm(t *testing.T) {
 	cleanupDevice(testDeviceID)
 	defer cleanupDevice(testDeviceID)
 
-	if got := doRegisterWithRealm(t, testDeviceID, "34020000002000000001", testPassword, "3402000009"); got != 401 {
-		t.Fatalf("异域 realm 应被拒(401), got %d", got)
+	if got := doRegisterWithRealm(t, testDeviceID, "34020000002000000001", testPassword, "3402000009"); got != 403 {
+		t.Fatalf("异域 realm 应被拒(403), got %d", got)
 	}
 }
 
