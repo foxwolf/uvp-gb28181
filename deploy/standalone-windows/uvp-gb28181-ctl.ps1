@@ -1752,6 +1752,12 @@ function Invoke-Start {
     Invoke-DatabaseInit
     # ⛔ 必须先有持久副本：下面的端口同步、secret 对齐、对外地址三步都改它。
     Initialize-ZlmIni
+    # ⛔⛔ 录像落盘目录必须钉在 data\ 下（见 server/cmd/uvp-setup/zlm_record_path.go）：
+    #   默认值 mp4_save_path=./www 是相对「程序目录」的，升级替换 vendor\ 之后
+    #   云端录像既播不出来（downloadFile 判"根目录之外"），还会随旧程序目录一起被删掉。
+    #   必须在 Start-Zlm 之前跑 —— ZLM 只在启动时读一次配置。
+    & $SetupExe 'zlm-record-path' '--root' $Root
+    if ($LASTEXITCODE -ne 0) { Fail "固定 ZLM 录像目录失败（uvp-setup 退出码 $LASTEXITCODE）" }
     Invoke-PortsSync -Config $config
     Invoke-RtcExternIP
     Invoke-NginxConfRender

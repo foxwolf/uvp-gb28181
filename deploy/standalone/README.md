@@ -230,7 +230,7 @@ echo 'net.ipv4.ip_local_reserved_ports = 51000-51064' \
 **备份只需拷两个目录**：
 
 ```
-data/      数据库（uvp.db）+ Redis AOF + 运行期状态
+data/      数据库（uvp.db）+ Redis AOF + 云端录像（zlm-recordings/）+ 运行期状态
 config/    全部配置（config.yml + config.env，含密钥）
 ```
 
@@ -258,7 +258,11 @@ config/    全部配置（config.yml + config.env，含密钥）
 
 更换数据库连接配置后，需要重启升级助手以更新备份登记。可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。升级前会检查备份登记与当前数据库一致。
 
-ZLM 在发布目录下的录像会迁移至 `data/zlm-recordings`，既有独立绝对录像目录继续使用。在线升级保留录像目录，数据库升级备份不重复拷贝其中的大文件。
+ZLM 的录像落盘目录固定在 `data/zlm-recordings`（启动时由 `uvp-setup zlm-record-path` 写进
+`config/zlm.ini` 的 `[protocol] mp4_save_path`），既不在版本目录里、也不随升级变化 ⇒
+**升级后旧录像照样能播、也不会被清理旧版本时连带删掉**。现场的独立绝对录像目录继续使用，
+同时会被自动收进 `[api] downloadRoot`（ZLM 的下载接口只肯读这个根下的文件）。
+在线升级保留录像目录，数据库升级备份不重复拷贝其中的大文件。
 
 ---
 
@@ -273,7 +277,7 @@ vendor/redis/           自带 Redis
 vendor/zlm/             自带流媒体服务 ZLMediaKit（MediaServer）
 vendor/nginx/           自带 Web 服务器（前端 + HTTPS 终止）
 config/                 config.yml（后端配置）+ config.env（环境变量/密钥）
-data/                   uvp.db（数据库）+ redis AOF + secrets/（运行期密钥）
+data/                   uvp.db（数据库）+ zlm-recordings/（云端录像）+ redis AOF + secrets/（运行期密钥）
 logs/                   全部日志（含 app/ 后端业务日志、zlm/ 流媒体日志）
 run/                    运行期文件（pid 文件）
 resource/               前端产物 + 建库脚本（baseline.sql）+ 内置证书（cert/）
