@@ -15,7 +15,7 @@ import (
 // resolverErr 非 nil 时模拟「查库失败」。
 func newDevicePasswordRegisterHandler(credential device.RegisterCredential, resolverErr error) *RegisterHandler {
 	h := NewRegisterHandler(securityTestCfg())
-	// 鉴权失败分支会重新发 401 挑战并取用 nonce，多备几个避免挑战本身失败(500)。
+	// 鉴权失败现回 403（不再发 401 挑战）；多备几个 nonce 以免其它分支取用失败。
 	h.SetSecurity(&fakeRegisterSecurity{nonces: []string{"dp-nonce-1", "dp-nonce-2", "dp-nonce-3", "dp-nonce-4"}})
 	h.handleRegister = func(context.Context, device.RegisterInfo, int) (bool, error) { return false, nil }
 	h.SetDevicePasswordResolver(func(context.Context, string) (device.RegisterCredential, error) {
@@ -45,7 +45,7 @@ func TestRegisterDevicePasswordIsExclusive(t *testing.T) {
 	}, nil)
 
 	require.Equal(t, sip.StatusOK, registerStatus(t, h, "device-pwd-nonce", devicePassword))
-	require.Equal(t, sip.StatusUnauthorized, registerStatus(t, h, "unified-pwd-nonce", securityTestPassword))
+	require.Equal(t, sip.StatusForbidden, registerStatus(t, h, "unified-pwd-nonce", securityTestPassword))
 }
 
 // 设备没配独立密码（DeviceScoped=false）→ 回落平台统一接入密码。
@@ -53,7 +53,7 @@ func TestRegisterFallsBackToUnifiedPasswordWhenDeviceHasNone(t *testing.T) {
 	h := newDevicePasswordRegisterHandler(device.RegisterCredential{DeviceID: securityTestDeviceID}, nil)
 
 	require.Equal(t, sip.StatusOK, registerStatus(t, h, "fallback-nonce", securityTestPassword))
-	require.Equal(t, sip.StatusUnauthorized, registerStatus(t, h, "fallback-wrong-nonce", "not-the-password"))
+	require.Equal(t, sip.StatusForbidden, registerStatus(t, h, "fallback-wrong-nonce", "not-the-password"))
 }
 
 // 查库失败只能降级，不能把设备挡在门外：回落统一密码继续放行。

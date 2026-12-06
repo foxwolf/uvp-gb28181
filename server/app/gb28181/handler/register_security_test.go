@@ -287,6 +287,58 @@ func TestRegisterSecurityTreatsTrackedExpiredChallengeAsStale(t *testing.T) {
 	require.Equal(t, diagnosis.CodeNonceStale, sink.snapshot()[0].Code)
 }
 
+func TestRegisterForeignRealmDigestReturnsForbidden(t *testing.T) {
+	security := &fakeRegisterSecurity{nonces: []string{"unused"}}
+	handler := NewRegisterHandler(securityTestCfg())
+	handler.SetSecurity(security)
+	req := newSecurityRegisterRequest(securityTestDeviceID, securityTestServerID)
+	challenge := &digest.Challenge{Realm: "3402000009", Nonce: "foreign-realm-nonce", Algorithm: "MD5"}
+	credentials, err := digest.Digest(challenge, digest.Options{
+		Method: "REGISTER", URI: req.Recipient.String(), Username: securityTestDeviceID, Password: securityTestPassword,
+	})
+	require.NoError(t, err)
+	req.AppendHeader(sip.NewHeader("Authorization", credentials.String()))
+	tx := &captureServerTransaction{}
+	handler.Handle(req, tx)
+	require.Equal(t, sip.StatusForbidden, tx.response.StatusCode)
+	require.Nil(t, tx.response.GetHeader("WWW-Authenticate"))
+}
+
+func TestRegisterDigestFailureReturnsForbiddenWithoutChallenge(t *testing.T) {
+	security := &fakeRegisterSecurity{nonces: []string{"challenge-nonce"}}
+	handler := NewRegisterHandler(securityTestCfg())
+	handler.SetSecurity(security)
+	handler.handleRegister = func(context.Context, device.RegisterInfo, int) (bool, error) {
+		t.Fatal("digest failure must not reach register archive")
+		return false, nil
+	}
+
+	// 第一次无 Authorization：仍应 401 质询。
+	challengeTx := &captureServerTransaction{}
+	handler.Handle(newSecurityRegisterRequest(securityTestDeviceID, securityTestServerID), challengeTx)
+	require.Equal(t, sip.StatusUnauthorized, challengeTx.response.StatusCode)
+	require.NotNil(t, challengeTx.response.GetHeader("WWW-Authenticate"))
+
+	// 已带摘要但密码错误：应 403 拒绝本轮，且不再带 WWW-Authenticate。
+	wrong := authorizedRegisterRequest(t, "challenge-nonce", "wrong-password")
+	setRegisterCSeq(wrong, 2)
+	failTx := &captureServerTransaction{}
+	handler.Handle(wrong, failTx)
+	require.Equal(t, sip.StatusForbidden, failTx.response.StatusCode)
+	require.Nil(t, failTx.response.GetHeader("WWW-Authenticate"))
+	require.Len(t, security.events, 1)
+	require.Equal(t, gbsecurity.ReasonDigestFailure, security.events[0].Reason)
+
+	// 损坏的 Authorization 同样回 403，而不是继续 401。
+	broken := newSecurityRegisterRequest(securityTestDeviceID, securityTestServerID)
+	setRegisterCSeq(broken, 3)
+	broken.AppendHeader(sip.NewHeader("Authorization", "broken"))
+	brokenTx := &captureServerTransaction{}
+	handler.Handle(broken, brokenTx)
+	require.Equal(t, sip.StatusForbidden, brokenTx.response.StatusCode)
+	require.Nil(t, brokenTx.response.GetHeader("WWW-Authenticate"))
+}
+
 func newSecurityRegisterRequest(deviceID, serverID string) *sip.Request {
 	req := sip.NewRequest(sip.REGISTER, sip.Uri{Scheme: "sip", User: serverID, Host: "3402000000"})
 	req.SetSource("198.51.100.23:5060")
