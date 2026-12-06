@@ -30,7 +30,7 @@ func TestRegisterRepeatedWrongPasswordDoesNotBlockCorrectedPassword(t *testing.T
 				setRegisterCSeq(request, i)
 				tx := &captureServerTransaction{}
 				handler.Handle(request, tx)
-				require.Equal(t, sip.StatusUnauthorized, tx.response.StatusCode)
+				require.Equal(t, sip.StatusForbidden, tx.response.StatusCode)
 			}
 			require.Zero(t, registerCalls)
 			require.False(t, runtime.Admission().IsBanned("198.51.100.23"))
