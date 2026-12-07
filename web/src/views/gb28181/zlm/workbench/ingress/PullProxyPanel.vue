@@ -45,6 +45,13 @@ interface SourceTemplate {
    *  含 {user}/{pass} 时凭据写在路径里（雄迈系），不再用 user:pass@ 前缀。
    *  自定义没有固定路径，由用户直接填完整地址。 */
   path?: string;
+  /**
+   * 子码流路径。⛔ 只填「真机/官方文档确认过」的厂家 —— 这里给了值前端才会出现
+   * 「码流」开关，猜错等于让用户选一个拉不出流的分支。没确认的厂家留空，
+   * 由用户改走「自定义」手填，别拿主码流路径做字符串替换凑数（各家写法各不相同：
+   * 海康是 01→02、大华是 subtype、雄迈是 stream、TP-LINK 是 streamN）。
+   */
+  subPath?: string;
   /** 凭据是否嵌在路径参数里（雄迈这类把 user/password 写进 query 的固件） */
   authInPath?: boolean;
   /** 单通道机型（TP-LINK、天视通）没有通道概念，隐藏通道号字段 */
@@ -62,7 +69,8 @@ const sourceTemplates: SourceTemplate[] = [
     abbr: "HK",
     brand: "#d81e06",
     brandDark: "#ff6f5e",
-    path: "/Streaming/Channels/{ch}01"
+    path: "/Streaming/Channels/{ch}01",
+    subPath: "/Streaming/Channels/{ch}02"
   },
   {
     key: "hik-old",
@@ -70,7 +78,8 @@ const sourceTemplates: SourceTemplate[] = [
     abbr: "HK",
     brand: "#a8201a",
     brandDark: "#e8736a",
-    path: "/h264/ch{ch}/main/av_stream"
+    path: "/h264/ch{ch}/main/av_stream",
+    subPath: "/h264/ch{ch}/sub/av_stream"
   },
   {
     key: "dahua",
@@ -78,8 +87,11 @@ const sourceTemplates: SourceTemplate[] = [
     abbr: "DH",
     brand: "#1a5fd0",
     brandDark: "#6fa6ff",
-    path: "/cam/realmonitor?channel={ch}&subtype=0"
+    path: "/cam/realmonitor?channel={ch}&subtype=0",
+    subPath: "/cam/realmonitor?channel={ch}&subtype=1"
   },
+  // ⛔ 宇视 / 天地伟业 / 中维 / 乔安 / 天视通 / 萤石的子码流写法各固件差异很大，没真机确认，
+  //    故意不给 subPath：宁可不显示「码流」开关，也不让用户选到拉不出流的分支。
   { key: "uniview", label: "宇视", abbr: "YS", brand: "#0f8b8d", brandDark: "#4ed3d5", path: "/media/video{ch}" },
   { key: "tiandy", label: "天地伟业", abbr: "TD", brand: "#c2740a", brandDark: "#f2b055", path: "/{ch}/1" },
   {
@@ -89,6 +101,7 @@ const sourceTemplates: SourceTemplate[] = [
     brand: "#00a0e9",
     brandDark: "#5cc6f5",
     path: "/stream1",
+    subPath: "/stream2",
     channel: false,
     hint: "TP-LINK 与水星同属普联，路径一致。出厂 RTSP 默认关闭且没有密码，需先在 App 里设置本地密码并开启 RTSP"
   },
@@ -99,6 +112,7 @@ const sourceTemplates: SourceTemplate[] = [
     brand: "#d4622a",
     brandDark: "#f59260",
     path: "/user={user}&password={pass}&channel={ch}&stream=0.sdp?",
+    subPath: "/user={user}&password={pass}&channel={ch}&stream=1.sdp?",
     authInPath: true,
     hint: "账号密码写在路径里（XMEye/iCSee 及大量贴牌机）。密码不要含 & 和 ?，会把地址截断"
   },
@@ -137,6 +151,7 @@ const sourceTemplates: SourceTemplate[] = [
     brand: "#ff6a00",
     brandDark: "#ffa15c",
     path: "/cam/realmonitor?channel={ch}&subtype=0",
+    subPath: "/cam/realmonitor?channel={ch}&subtype=1",
     hint: "密码填设备安全码（机身标签），不是乐橙 App 的登录密码"
   },
   {
@@ -146,7 +161,8 @@ const sourceTemplates: SourceTemplate[] = [
     brand: "#a30f3c",
     brandDark: "#ef6b91",
     path: "/LiveMedia/ch{ch}/Media1",
-    hint: "通道号写 ch1 不是 ch01；子码流把 Media1 换成 Media2"
+    subPath: "/LiveMedia/ch{ch}/Media2",
+    hint: "通道号写 ch1 不是 ch01"
   }
 ];
 
@@ -162,6 +178,12 @@ const retryPresets = [
 const rtpTypeOptions = [
   { label: "TCP", value: 0 },
   { label: "UDP", value: 1 }
+];
+
+/** 主/子码流：只影响模板路径的选哪一份，后端存整条地址，没有额外字段。 */
+const streamTypeOptions = [
+  { label: "主码流", value: "main" },
+  { label: "子码流", value: "sub" }
 ];
 
 const canManage = computed(() => hasPermission("gb28181:zlm:proxy:manage"));
@@ -241,6 +263,8 @@ const form = reactive({
   templateKey: "custom",
   nodeId: undefined as number | undefined,
   sourceUrl: "",
+  /** 主码流 / 子码流：只对内置了子码流路径的厂家可切换，默认主码流保持原有行为 */
+  streamType: "main" as "main" | "sub",
   timeoutSec: 10,
   rtpType: 0,
   /** 新建默认按需拉流：没人看就关，下次有人看再拉，省带宽也省节点资源 */
@@ -268,6 +292,20 @@ const onDemandPull = computed({
   }
 });
 const activeTemplate = computed(() => sourceTemplates.find(item => item.key === form.templateKey) ?? sourceTemplates[0]);
+/** 首行是「IP / 端口 / 通道号 / 码流」四格，通道号与码流按厂家能力增减列宽。 */
+const hostRowClass = computed(() => {
+  const hasChannel = activeTemplate.value.channel !== false;
+  const hasStream = Boolean(activeTemplate.value.subPath);
+  if (hasChannel && hasStream) return "pull-proxy-form__row--host4";
+  if (hasChannel) return "pull-proxy-form__row--host";
+  return hasStream ? "pull-proxy-form__row--host3" : "pull-proxy-form__row--host2";
+});
+/** 码流那一行的说明：有子码流开关时提示代价，没有时指路到「自定义」。 */
+const streamNote = computed(() =>
+  activeTemplate.value.subPath
+    ? "子码流更省带宽；设备侧关闭子码流时这路拉流会失败。"
+    : "该厂家未内置子码流路径，需要子码流请选「自定义」手工填地址。"
+);
 const generatedStream = computed(() => form.editing?.stream ?? "保存后按地址自动生成");
 const nodeOptions = computed(() => props.nodes.map(node => ({ label: node.name || `节点 #${node.id}`, value: node.id })));
 const retryOptions = computed(() => {
@@ -288,6 +326,13 @@ function fillPath(path: string, username: string, password: string): string {
     .replace("{ch}", channel);
 }
 
+/** 当前要拼的路径：选了子码流且该厂家内置了子码流路径时才换，否则一律主码流。 */
+const effectivePath = computed(() => {
+  const template = activeTemplate.value;
+  if (!template.path) return "";
+  return form.streamType === "sub" && template.subPath ? template.subPath : template.path;
+});
+
 /** 由 IP/端口/账号/通道拼出的地址；自定义模板直接回用户手填的那串。 */
 const builtSourceUrl = computed(() => {
   const template = activeTemplate.value;
@@ -297,12 +342,12 @@ const builtSourceUrl = computed(() => {
   const username = endpoint.username.trim();
   const host = `${ip}:${endpoint.port ?? 554}`;
   // 雄迈这类把凭据写在路径参数里，拼在 @ 前面设备不认，且编码了也不认（& ? 必须原样）
-  if (template.authInPath) return `rtsp://${host}${fillPath(template.path, username, endpoint.password)}`;
+  if (template.authInPath) return `rtsp://${host}${fillPath(effectivePath.value, username, endpoint.password)}`;
   // 账号密码里可能有 @ : / 等字符，不编码会把 URL 拆坏
   const auth = username
     ? `${encodeURIComponent(username)}${endpoint.password ? `:${encodeURIComponent(endpoint.password)}` : ""}@`
     : "";
-  return `rtsp://${auth}${host}${fillPath(template.path, username, endpoint.password)}`;
+  return `rtsp://${auth}${host}${fillPath(effectivePath.value, username, endpoint.password)}`;
 });
 
 const effectiveSourceUrl = computed(() => (form.editing ? form.sourceUrl : builtSourceUrl.value));
@@ -313,6 +358,7 @@ function openCreate() {
   form.templateKey = "custom";
   form.nodeId = filters.nodeId ?? props.nodes[0]?.id;
   form.sourceUrl = "";
+  form.streamType = "main";
   form.timeoutSec = 10;
   form.rtpType = 0;
   form.noneReader = "ondemand";
@@ -352,6 +398,10 @@ function selectTemplate(key: string) {
     absorbEndpointFromUrl(form.sourceUrl);
   }
   form.templateKey = key;
+  // 目标厂家没有内置子码流路径时回到主码流，否则开关藏起来了而状态还停在「子」，
+  // 下次切回有子码流的厂家会莫名其妙变成子码流。
+  const target = sourceTemplates.find(item => item.key === key);
+  if (target && !target.subPath) form.streamType = "main";
 }
 
 function absorbEndpointFromUrl(raw: string) {
@@ -967,10 +1017,7 @@ onBeforeUnmount(clearPollTimer);
 
         <!-- 厂家模板：填 IP / 端口 / 账号，地址自动生成 -->
         <template v-else>
-          <div
-            class="pull-proxy-form__row"
-            :class="activeTemplate.channel === false ? 'pull-proxy-form__row--host2' : 'pull-proxy-form__row--host'"
-          >
+          <div class="pull-proxy-form__row" :class="hostRowClass">
             <a-form-item label="设备 IP">
               <a-input v-model="endpoint.ip" placeholder="192.168.1.64" />
             </a-form-item>
@@ -980,7 +1027,12 @@ onBeforeUnmount(clearPollTimer);
             <a-form-item v-if="activeTemplate.channel !== false" label="通道号">
               <a-input-number v-model="endpoint.channel" :min="1" :max="64" />
             </a-form-item>
+            <!-- 只有内置了子码流路径的厂家才给这档，避免选到拉不出流的分支 -->
+            <a-form-item v-if="activeTemplate.subPath" label="码流">
+              <a-select v-model="form.streamType" :options="streamTypeOptions" />
+            </a-form-item>
           </div>
+          <div class="pull-proxy-form__note">{{ streamNote }}</div>
           <div class="pull-proxy-form__row">
             <a-form-item label="用户名">
               <a-input v-model="endpoint.username" placeholder="admin" />
@@ -1181,6 +1233,24 @@ onBeforeUnmount(clearPollTimer);
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
 }
 
+/* 通道号 + 码流：IP 之后留三格 */
+.pull-proxy-form__row--host4 {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr);
+}
+
+/* 单通道但有码流：IP / 端口 / 码流 */
+.pull-proxy-form__row--host3 {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.25fr);
+}
+
+/* 码流说明：弱化到辅助文字，不抢表单主体的注意力 */
+.pull-proxy-form__note {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--zlm-text-3);
+}
+
 /* 单通道机型没有通道号，两列均分 */
 .pull-proxy-form__row--host2 {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -1297,6 +1367,8 @@ onBeforeUnmount(clearPollTimer);
 @media (width <= 900px) {
   .pull-proxy-form__row,
   .pull-proxy-form__row--host,
+  .pull-proxy-form__row--host4,
+  .pull-proxy-form__row--host3,
   .pull-proxy-form__row--host2,
   .pull-proxy-form__row--switches {
     grid-template-columns: 1fr;

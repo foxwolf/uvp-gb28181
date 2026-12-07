@@ -1,4 +1,5 @@
 import { shallowMount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PullProxyPanel from "./PullProxyPanel.vue";
 const api = vi.hoisted(() => ({
@@ -117,6 +118,97 @@ describe("PullProxyPanel 刷新按钮倒计时", () => {
     expect(labelOf(wrapper)).toBe("刷新（10s）");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PullProxyPanel 厂家模板主子码流", () => {
+  async function pickTemplate(wrapper: ReturnType<typeof shallowMount>, key: string) {
+    (wrapper.vm as any).openCreate();
+    (wrapper.vm as any).selectTemplate(key);
+    (wrapper.vm as any).endpoint.ip = "192.168.1.64";
+    (wrapper.vm as any).endpoint.username = "admin";
+    await nextTick();
+  }
+
+  it("默认主码流；切到子码流后地址换成子码流路径", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    await pickTemplate(wrapper, "hik-new");
+
+    const vm = wrapper.vm as any;
+    expect(vm.form.streamType).toBe("main");
+    expect(vm.builtSourceUrl).toBe("rtsp://admin@192.168.1.64:554/Streaming/Channels/101");
+
+    vm.form.streamType = "sub";
+    await nextTick();
+    expect(vm.builtSourceUrl).toBe("rtsp://admin@192.168.1.64:554/Streaming/Channels/102");
+  });
+
+  it("各厂家的子码流写法不对主码流做字符串替换，而是模板里另写一份路径", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    const cases: Array<[string, string]> = [
+      ["hik-old", "/h264/ch1/sub/av_stream"],
+      ["dahua", "/cam/realmonitor?channel=1&subtype=1"],
+      ["tplink", "/stream2"],
+      ["imou", "/cam/realmonitor?channel=1&subtype=1"],
+      ["huawei", "/LiveMedia/ch1/Media2"]
+    ];
+    for (const [key, expectedPath] of cases) {
+      await pickTemplate(wrapper, key);
+      vm.form.streamType = "sub";
+      await nextTick();
+      expect(vm.builtSourceUrl.endsWith(expectedPath)).toBe(true);
+    }
+
+    // 雄迈把码流写在 query 里，账号密码也嵌在路径上
+    await pickTemplate(wrapper, "xm");
+    vm.endpoint.password = "abc123";
+    vm.form.streamType = "sub";
+    await nextTick();
+    expect(vm.builtSourceUrl).toBe("rtsp://192.168.1.64:554/user=admin&password=abc123&channel=1&stream=1.sdp?");
+  });
+
+  it("没内置子码流路径的厂家不给开关，切过去时状态回到主码流", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    await pickTemplate(wrapper, "hik-new");
+    vm.form.streamType = "sub";
+    await nextTick();
+
+    vm.selectTemplate("uniview");
+    await nextTick();
+    expect(vm.form.streamType).toBe("main");
+    expect(vm.activeTemplate.subPath).toBeUndefined();
+    expect(vm.builtSourceUrl).toBe("rtsp://admin@192.168.1.64:554/media/video1");
+  });
+
+  it("只有真机确认过子码流路径的厂家才填 subPath", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+    const withSub = vm.sourceTemplates.filter((item: any) => item.subPath).map((item: any) => item.key);
+    expect(withSub.sort()).toEqual(["dahua", "hik-new", "hik-old", "huawei", "imou", "tplink", "xm"]);
+  });
+
+  it("创建请求带上子码流地址", async () => {
+    api.create.mockResolvedValue({ code: 0, data: { stream: "s1" } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    await pickTemplate(wrapper, "dahua");
+    vm.form.streamType = "sub";
+    await nextTick();
+    await vm.submitForm(true);
+
+    expect(api.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceUrl: "rtsp://admin@192.168.1.64:554/cam/realmonitor?channel=1&subtype=1" })
+    );
   });
 });
 
