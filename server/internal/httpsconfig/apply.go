@@ -22,6 +22,10 @@ func (m *Manager) Start(req Request) (Result, error) {
 	if err := m.Supported(); err != nil {
 		return Result{}, err
 	}
+	// 容器版只有"换证书"这一条路径：nginx 在另一个容器里，端口与开关由编排固定。
+	if m.mode == ModeContainer {
+		return m.startContainer(req)
+	}
 	clearRecovery, err := m.checkPreviousOperation()
 	if err != nil {
 		return Result{}, err

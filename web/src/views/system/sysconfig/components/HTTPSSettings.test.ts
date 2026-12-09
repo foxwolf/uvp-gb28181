@@ -241,6 +241,49 @@ describe("HTTPS settings", () => {
     expect(api.apply).toHaveBeenCalledWith({ enabled: true, port: 51000, syncZlm: true }, files[0], files[1]);
     w.unmount();
   });
+  // 容器版：nginx 在另一个容器里，端口由编排固定 ⇒ 页面只留"换证书"，其余必须隐藏而不是静默忽略。
+  const containerStatus = () => ({
+    supported: true,
+    mode: "container",
+    capabilities: { toggle: false, port: false, certificate: true, syncZlm: false },
+    restriction: "当前为 Docker 容器部署：HTTPS 与端口由安装编排固定，这里只能更换访问证书。",
+    settings: { enabled: true, port: 51000 },
+    httpPort: 0,
+    nginxHealthy: true
+  });
+  it("容器版只保留换证书：隐藏开关、端口与 ZLM 同步并说明原因", async () => {
+    api.status.mockResolvedValue({ code: 0, data: containerStatus() });
+    const w = render();
+    await flushPromises();
+    expect(w.text()).toContain("当前为 Docker 容器部署");
+    expect(w.find('input[type="checkbox"]').exists()).toBe(false);
+    expect(w.find('input[type="number"]').exists()).toBe(false);
+    expect(w.find('[data-testid="access-preview"]').exists()).toBe(false);
+    expect(w.get('[data-testid="apply"]').text()).toBe("更换证书并生效");
+    w.unmount();
+  });
+  it("容器版提交时不请求改端口或同步 ZLM", async () => {
+    api.status.mockResolvedValue({ code: 0, data: containerStatus() });
+    const w = render();
+    await flushPromises();
+    const files: File[] = [];
+    for (const field of ["certificate", "privateKey"]) {
+      const file = new File(["pem"], `${field}.pem`);
+      files.push(file);
+      const input = w.get(`[data-testid="${field}"]`);
+      Object.defineProperty(input.element, "files", { value: [file], configurable: true });
+      await input.trigger("change");
+    }
+    await flushPromises();
+    expect(w.find('[data-testid="sync-zlm"]').exists()).toBe(false);
+    await w.get('[data-testid="apply"]').trigger("click");
+    const confirm = modal.confirm.mock.calls.at(-1)![0];
+    expect(confirm.content).not.toContain("重启 ZLMediaKit");
+    expect(confirm.content).toContain("自动重载");
+    await confirm.onOk();
+    expect(api.apply).toHaveBeenCalledWith({ enabled: true, port: 51000, syncZlm: false }, files[0], files[1]);
+    w.unmount();
+  });
   it("clears submitted uploads after confirmed success so later saves do not restart ZLM", async () => {
     const w = render();
     await flushPromises();

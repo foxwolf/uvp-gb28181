@@ -3,11 +3,16 @@
     <div class="https-settings__heading">
       <div>
         <h3>管理页面 HTTPS</h3>
-        <p>控制安装包内置 Nginx 的访问方式，并管理访问证书。</p>
+        <p v-if="canToggle">控制安装包内置 Nginx 的访问方式，并管理访问证书。</p>
+        <p v-else>管理访问证书；访问方式与端口由当前部署方式固定。</p>
       </div>
       <a-button data-testid="refresh" :loading="loading" @click="refresh">刷新状态</a-button>
     </div>
     <a-alert v-if="status && !status.supported" type="info">{{ status.reason }}</a-alert>
+    <!-- 容器版：说清楚"为什么这里是灰的"，否则现场会当成故障上报 -->
+    <a-alert v-if="status?.supported && status.restriction" type="info" class="https-settings__notice">
+      {{ status.restriction }}
+    </a-alert>
     <a-alert v-if="error" type="error" class="https-settings__notice">{{ error }}</a-alert>
     <a-alert v-if="notice" type="info" class="https-settings__notice">{{ notice }}</a-alert>
     <a-alert v-if="status?.operation?.error" type="warning" class="https-settings__notice">
@@ -15,16 +20,16 @@
     </a-alert>
     <fieldset :disabled="disabled">
       <a-form :model="draft" layout="vertical" class="uvp-system-form">
-        <a-form-item label="是否启用 HTTPS">
+        <a-form-item v-if="canToggle" label="是否启用 HTTPS">
           <a-switch type="circle" v-model="draft.enabled" :disabled="disabled" />
           <template #extra>切换后需点击“应用 HTTPS 配置”才会生效；ZLMediaKit 的 HTTPS/WSS 仍保持开启。</template>
         </a-form-item>
-        <div v-if="status?.supported" data-testid="access-preview" class="https-settings__access-preview">
+        <div v-if="canToggle && status?.supported" data-testid="access-preview" class="https-settings__access-preview">
           <strong>应用后访问地址</strong>
           <span>{{ draft.enabled ? "HTTPS 已选择开启" : "HTTPS 已选择关闭，将使用 HTTP" }}</span>
           <code>{{ previewAddress }}</code>
         </div>
-        <a-form-item :label="draft.enabled ? 'HTTPS 端口' : 'HTTP 端口'">
+        <a-form-item v-if="canToggle" :label="draft.enabled ? 'HTTPS 端口' : 'HTTP 端口'">
           <a-space>
             <a-input-number v-model="displayPort" :min="1" :max="65535" :precision="0" :disabled="disabled || !draft.enabled" />
             <a-button v-if="draft.enabled" :loading="checking" :disabled="disabled" @click="checkPort">检测端口</a-button>
@@ -76,7 +81,7 @@
         </div>
         <p v-if="validating">正在校验证书与私钥…</p>
         <p v-if="uploaded">新证书：{{ uploaded.subject }} · 有效期至 {{ formatDate(uploaded.notAfter) }}</p>
-        <a-form-item v-if="certificate || privateKey" label="证书同步">
+        <a-form-item v-if="canSyncZLM && (certificate || privateKey)" label="证书同步">
           <div>
             <label class="https-settings__checkbox">
               <input v-model="syncZlm" data-testid="sync-zlm" type="checkbox" :disabled="disabled" />
@@ -128,7 +133,7 @@
         :loading="busy"
         :disabled="disabled || validating || !!((certificate || privateKey) && !uploaded)"
         @click="confirmApply"
-        >应用 HTTPS 配置</a-button
+        >{{ canToggle ? "应用 HTTPS 配置" : "更换证书并生效" }}</a-button
       >
       <a v-if="targetAddress" :href="targetAddress" target="_blank" rel="noopener noreferrer">访问新入口：{{ targetAddress }}</a>
     </div>
@@ -173,6 +178,10 @@ const targetAddress = ref("");
 const uploadVersion = ref(0);
 let submitted: { id: string; generation: number } | undefined;
 const disabled = computed(() => !status.value?.supported || busy.value || !hasPermission("system:config:update"));
+// 容器部署只开放"换证书"：端口与开关由编排固定（改端口会打断 SIP=HTTPS+64 的推导）。
+// ⛔ 缺省视为可用，兼容老后端（没这个字段时行为与以前完全一致）。
+const canToggle = computed(() => status.value?.capabilities?.toggle !== false);
+const canSyncZLM = computed(() => status.value?.capabilities?.syncZlm !== false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let validationGeneration = 0;
 let disposed = false;
@@ -289,26 +298,30 @@ function confirmApply() {
     Message.error("请输入 1—65535 之间的 HTTPS 端口");
     return;
   }
-  const synchronize = !!uploaded.value && syncZlm.value;
+  const synchronize = !!uploaded.value && syncZlm.value && canSyncZLM.value;
   const options = { ...draft, syncZlm: synchronize };
   const files = { certificate: certificate.value, privateKey: privateKey.value };
   const generation = validationGeneration;
   const nextAddress = previewAddress.value;
   Modal.confirm({
-    title: "应用 HTTPS 配置",
-    content:
-      (synchronize
-        ? "本次将重载 Nginx 并重启 ZLMediaKit。预览、回放、推流及对讲可能中断，需要重新连接。"
-        : "本次将重载 Nginx，管理页面连接可能断开。") + `应用后请访问：${nextAddress}。是否继续？`,
+    title: canToggle.value ? "应用 HTTPS 配置" : "更换访问证书",
+    content: canToggle.value
+      ? (synchronize
+          ? "本次将重载 Nginx 并重启 ZLMediaKit。预览、回放、推流及对讲可能中断，需要重新连接。"
+          : "本次将重载 Nginx，管理页面连接可能断开。") + `应用后请访问：${nextAddress}。是否继续？`
+      : "本次将替换 Nginx 使用的访问证书，几秒内自动重载生效，页面连接不会中断。是否继续？",
     onOk: async () => {
       if (disabled.value) return;
       busy.value = true;
       error.value = "";
-      targetAddress.value = nextAddress;
+      // 容器版地址不变，不需要提示"去新入口"。
+      targetAddress.value = canToggle.value ? nextAddress : "";
       try {
         const response = await applyHTTPS(options, files.certificate, files.privateKey);
         submitted = { id: response.data.id, generation };
-        notice.value = "配置正在应用，请等待状态确认；连接断开时请使用新入口。";
+        notice.value = canToggle.value
+          ? "配置正在应用，请等待状态确认；连接断开时请使用新入口。"
+          : "证书正在应用，Nginx 会在几秒内自动重载，请等待状态确认。";
         if (!disposed) timer = setTimeout(refresh, 1500);
       } catch (e) {
         busy.value = false;

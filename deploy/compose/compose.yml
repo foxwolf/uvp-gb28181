@@ -181,6 +181,12 @@ services:
       # 无 HTTP 请求的级联抓拍使用部署实际的明文设备入口端口；外部地址仍由
       # 后端基于已注册的 SIP 本地接入地址解析，并不向用户暴露可编辑业务 URL。
       UVP_DEVICE_HTTP_PORT: ${UVP_HTTP_PORT:-51001}
+      # ⛔⛔ 证书目录：容器版「更换证书」唯一能做的变更，写的是这个共享卷。
+      #   后端**只写证书文件**，绝不碰 nginx 配置（配置由前端容器启动时渲染，
+      #   改它会在下次重建时被冲掉，而且后端根本没法让另一个容器 reload）。
+      UVP_TLS_DIR: /opt/uvp/tls
+      # 证书是否生效的判据 = 这个端口上握手拿到的证书指纹。
+      UVP_HTTPS_PORT: ${UVP_HTTPS_PORT:-51000}
       # 引导页默认 SIP 端口 = 端口段基址 + 64（规划段最后一位）。
       #
       # ⛔⛔ 为什么要在运行时给一遍，而不是靠前端构建期注入就够：
@@ -202,6 +208,10 @@ services:
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/database:/app/data
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/uploads:/app/resource/public/uploads
       - ${UVP_ROOT:?UVP_ROOT 必填}/logs/backend:/app/resource/logs
+      # ⛔⛔ 证书卷**必须读写**（前端容器那边也是读写）：管理页面的「更换证书」
+      #   由后端写这个目录，前端容器的监工循环负责发现变化并 reload nginx。
+      #   只读挂载时的症状是页面报"证书目录不可写"，而文件本身看着一切正常。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/config/tls:/opt/uvp/tls
       - type: bind
         source: ${UVP_ROOT:?UVP_ROOT 必填}/data/process-authority
         target: /var/lib/uvp/process-authority
@@ -273,13 +283,20 @@ services:
       UVP_RUN_ROOT: /opt/uvp/run
       UVP_LOG_ROOT: /opt/uvp/logs
       UVP_TLS_DIR: /opt/uvp/tls
+      # ⛔ 只给 entrypoint 用来把证书目录交给业务账号（后端要往里写）。
+      #   写死 10001 会在客户自定义 UID 时失效，进而让"更换证书"报权限错误。
+      UVP_BUSINESS_UID: ${UVP_BUSINESS_UID:-10001}
+      UVP_BUSINESS_GID: ${UVP_BUSINESS_GID:-10001}
     volumes:
       # 上传目录：后端写、nginx 读（只读挂载，避免 nginx 侧能改业务数据）
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/uploads:/opt/uvp/uploads:ro
       - ${UVP_ROOT:?UVP_ROOT 必填}/updater-progress:/opt/uvp/updater-progress:ro
       # ⛔ 证书挂卷而不是随镜像：否则重建容器就换一张新证书，
       #    浏览器又要重新信任一次（表现为"升级完所有人都报证书告警"）。
-      - ${UVP_ROOT:?UVP_ROOT 必填}/config/tls:/opt/uvp/tls:ro
+      #    ⛔⛔ 这里**不能是 :ro**：entrypoint 要把目录 chown 给业务账号
+      #    （后端容器以业务账号往这里写新证书），只读挂载会让 chown 静默失败，
+      #    症状是页面「更换证书」报"证书目录不可写"。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/config/tls:/opt/uvp/tls
       - ${UVP_ROOT:?UVP_ROOT 必填}/logs/nginx:/opt/uvp/logs
       - ${UVP_ROOT:?UVP_ROOT 必填}/run/nginx:/opt/uvp/run
     depends_on:

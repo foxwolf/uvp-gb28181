@@ -413,6 +413,11 @@ chown_biz -R "${BUSINESS_UID}:${BUSINESS_GID}" "$ROOT"/data "$ROOT"/logs "$ROOT"
 chown_biz 0:"${BUSINESS_GID}" "$ROOT/data"
 chmod 0750 "$ROOT/data"
 chmod 0750 "$ROOT/config"
+# ⛔⛔ 证书目录**必须归业务账号**：容器版管理页面的「更换证书」由后端写这个目录，
+#    而后端以业务 UID 运行。这一级不能跟着 config/ 留在 root 名下（config/ 本身仍归 root）。
+#    ⛔ 前端容器的 entrypoint 每次启动也会再纠一遍，覆盖「升级上来的老部署」。
+chown_biz "${BUSINESS_UID}:${BUSINESS_GID}" "$ROOT/config/tls"
+chmod 0750 "$ROOT/config/tls"
 chmod 0755 "$ROOT/data/uploads"
 
 # ⛔⛔ 进程授权锁目录必须 **0700**（属主 = 容器运行 UID，其它人零权限）。
@@ -517,10 +522,10 @@ chown_biz "${BUSINESS_UID}:${BUSINESS_GID}" "$ROOT/config/config.yml"
 chmod 0640 "$ROOT/config/config.yml"
 
 # ================================================================ 证书 ====
+TLS_DIR="$ROOT/config/tls"
 # ⛔ SAN 里必须带 IP：浏览器的证书校验只认 SAN（不看 CN），
 #    只写 CN=<IP> 的话用 IP 访问照样 ERR_CERT_COMMON_NAME_INVALID。
-log "生成自签证书（含本机 IP 的 SAN）"
-TLS_DIR="$ROOT/config/tls"
+#
 # ⛔⛔ QR_HOST 必须在这里落地。它有三个下游用途：证书 CN/SAN、安装完成提示里的
 #   访问地址、以及扫码配网的基址。原先这个变量**从来没被赋值**，
 #   在 set -u 下装到这一步直接 `QR_HOST: unbound variable` 中断 ——
@@ -535,14 +540,26 @@ if [ -z "$QR_HOST" ]; then
 else
   log "  本机 IP ${QR_HOST}（证书 SAN 与访问地址都用它）"
 fi
-"$OPENSSL_BIN" req -x509 -newkey rsa:2048 -nodes -days 3650 \
-  -subj "/CN=${QR_HOST}" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:${QR_HOST}" \
-  -keyout "$TLS_DIR/uvp.key" -out "$TLS_DIR/uvp.crt" >/dev/null 2>&1 \
-  || fail "证书生成失败"
-chmod 0644 "$TLS_DIR/uvp.crt"
-chmod 0600 "$TLS_DIR/uvp.key"
-log "  证书：$TLS_DIR/uvp.crt（自签，浏览器首次访问需选择「继续访问」）"
+
+# ⛔⛔ **已存在证书就绝不重新生成**：管理页面的「更换证书」和客户手工放的正式证书
+#   都落在这个目录里。以前这里是无条件 `openssl req`，重装/重跑脚本会把它们冲掉，
+#   症状是"升级完之后浏览器又开始报证书告警"，而且日志里一句提示都没有。
+#   只有两个文件都缺失（首次安装、或被人删了）才生成自签兜底。
+if [ -s "$TLS_DIR/uvp.crt" ] && [ -s "$TLS_DIR/uvp.key" ]; then
+  log "  已存在证书，保留原文件不覆盖：$TLS_DIR/uvp.crt"
+else
+  log "生成自签证书（含本机 IP 的 SAN）"
+  "$OPENSSL_BIN" req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -subj "/CN=${QR_HOST}" \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:${QR_HOST}" \
+    -keyout "$TLS_DIR/uvp.key" -out "$TLS_DIR/uvp.crt" >/dev/null 2>&1 \
+    || fail "证书生成失败"
+  chmod 0644 "$TLS_DIR/uvp.crt"
+  chmod 0600 "$TLS_DIR/uvp.key"
+  # ⛔ 证书本身也交给业务账号：后端容器要能原子替换（临时文件 + rename）。
+  chown_biz "${BUSINESS_UID}:${BUSINESS_GID}" "$TLS_DIR/uvp.crt" "$TLS_DIR/uvp.key"
+  log "  证书：$TLS_DIR/uvp.crt（自签，浏览器首次访问需选择「继续访问」）"
+fi
 
 # ================================================================ 建库 ====
 # ⛔⛔ 这一步**不能省，也不能交给后端自己做**：

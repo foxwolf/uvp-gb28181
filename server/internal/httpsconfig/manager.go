@@ -38,9 +38,34 @@ type ZLMEndpointStatus struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
+
+// Mode 区分两种部署形态：绿色安装包（本进程托管内置 nginx）与容器编排
+// （nginx 在另一个容器里，只共享证书目录）。
+const (
+	ModeStandalone = "standalone"
+	ModeContainer  = "container"
+)
+
+// Capabilities 告诉页面哪些操作在当前部署形态下真实可用。
+// ⛔ 容器版不能启用/关闭/改端口：端口由安装脚本按 PORT_BASE 整段推导
+// （SIP = HTTPS 端口 + 64），页面上改一个数会让设备注册端口与防火墙规则错位。
+type Capabilities struct {
+	Toggle      bool `json:"toggle"`
+	Port        bool `json:"port"`
+	Certificate bool `json:"certificate"`
+	SyncZLM     bool `json:"syncZlm"`
+}
+
+func fullCapabilities() Capabilities {
+	return Capabilities{Toggle: true, Port: true, Certificate: true, SyncZLM: true}
+}
+
 type Status struct {
 	Supported        bool                `json:"supported"`
 	Reason           string              `json:"reason,omitempty"`
+	Mode             string              `json:"mode,omitempty"`
+	Capabilities     Capabilities        `json:"capabilities"`
+	Restriction      string              `json:"restriction,omitempty"`
 	Settings         Settings            `json:"settings"`
 	HTTPPort         int                 `json:"httpPort"`
 	Certificate      *CertificateInfo    `json:"certificate,omitempty"`
@@ -55,6 +80,14 @@ type Status struct {
 }
 type Manager struct {
 	root, platform string
+	// mode 为空按绿色包处理（保持既有调用方语义不变）。
+	mode string
+	// 容器版：证书目录（两容器共享卷）与 nginx 的 HTTPS 监听端口。
+	tlsDir    string
+	httpsPort int
+	// 容器版的等待窗口做成字段，只为让测试不必真等 25 秒。
+	reloadWindow   time.Duration
+	rollbackWindow time.Duration
 	mu             sync.Mutex
 	busy           bool
 	last           *Result
@@ -65,7 +98,10 @@ type Manager struct {
 }
 
 func New(root, platform string) *Manager {
-	m := &Manager{root: root, platform: platform, checkPort: checkPort}
+	m := &Manager{
+		root: root, platform: platform, mode: ModeStandalone, checkPort: checkPort,
+		reloadWindow: containerReloadWindow, rollbackWindow: containerRollbackWindow,
+	}
 	m.run = func(ctx context.Context, name string, args ...string) error {
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = root
@@ -87,8 +123,23 @@ func (m *Manager) confPath() string {
 	return filepath.Join(m.root, "run/nginx.conf")
 }
 func (m *Manager) basePath() string { return filepath.Join(m.root, "run/nginx.base.conf") }
-func (m *Manager) certPath() string { return filepath.Join(m.root, "vendor/nginx/conf/uvp.crt") }
-func (m *Manager) keyPath() string  { return filepath.Join(m.root, "vendor/nginx/conf/uvp.key") }
+
+// certPath / keyPath 是**唯一**的证书落盘位置定义。
+// ⛔ 容器版的证书在共享卷里（$ROOT/config/tls），和绿色包不是同一个目录，
+//
+//	但文件名被前端容器 entrypoint.sh 的默认值锁着，两处必须一致。
+func (m *Manager) certPath() string {
+	if m.mode == ModeContainer {
+		return filepath.Join(m.tlsDir, containerCertName)
+	}
+	return filepath.Join(m.root, "vendor/nginx/conf/uvp.crt")
+}
+func (m *Manager) keyPath() string {
+	if m.mode == ModeContainer {
+		return filepath.Join(m.tlsDir, containerKeyName)
+	}
+	return filepath.Join(m.root, "vendor/nginx/conf/uvp.key")
+}
 func (m *Manager) zlmPEM() string {
 	if m.platform == "windows" {
 		return filepath.Join(m.root, "vendor/zlm/uvp-ssl.pem")
@@ -105,6 +156,9 @@ func (m *Manager) nginx() string {
 	return filepath.Join(m.activeRoot(), "vendor/nginx/sbin/nginx")
 }
 func (m *Manager) Supported() error {
+	if m.mode == ModeContainer {
+		return m.supportedContainer()
+	}
 	if !filepath.IsAbs(m.root) || (m.platform != "linux" && m.platform != "windows") {
 		return errors.New("仅支持由新版绿色安装包启动的内置 Nginx")
 	}
@@ -121,6 +175,10 @@ func (m *Manager) Supported() error {
 	return err
 }
 func (m *Manager) Settings() (Settings, error) {
+	if m.mode == ModeContainer {
+		// 容器版恒为 HTTPS，端口来自编排；不存在"关闭"状态。
+		return Settings{Enabled: true, Port: m.httpsPort}, nil
+	}
 	s, err := readSettings(m.settingsPath())
 	if err == nil {
 		return s, nil
@@ -192,6 +250,11 @@ func checkPort(port int) error {
 	return nil
 }
 func (m *Manager) CheckPort(port int) error {
+	// ⛔ 容器版端口由安装脚本整段推导，页面不提供修改入口；这里显式拒绝，
+	//   避免绕过前端直接调接口后把 SIP 端口与防火墙规则搞错位。
+	if m.mode == ModeContainer {
+		return errors.New("容器版的 HTTPS 端口由安装编排固定，不支持修改")
+	}
 	current, err := m.Settings()
 	if err != nil {
 		return err
@@ -260,10 +323,13 @@ func (m *Manager) waitProbe(ctx context.Context, port int, fingerprint string, t
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{}
+	status := Status{Mode: m.mode, Capabilities: fullCapabilities()}
 	if err := m.Supported(); err != nil {
 		status.Reason = err.Error()
 		return status
+	}
+	if m.mode == ModeContainer {
+		return m.statusContainer()
 	}
 	status.Supported = true
 	s, err := m.Settings()

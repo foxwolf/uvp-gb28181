@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"runtime"
 	"sync"
 
@@ -24,7 +23,9 @@ func NewHTTPSManagementController() *HTTPSManagementController { return &HTTPSMa
 func (c *HTTPSManagementController) service() *httpsconfig.Manager {
 	c.once.Do(func() {
 		if c.manager == nil {
-			c.manager = httpsconfig.New(os.Getenv("UVP_STANDALONE_ROOT"), runtime.GOOS)
+			// 部署形态由环境变量决定：绿色包（UVP_STANDALONE_ROOT）由本进程托管
+			// 内置 nginx；容器版（UVP_TLS_DIR）只共享证书目录，重载由前端容器负责。
+			c.manager = httpsconfig.NewFromEnv(runtime.GOOS)
 		}
 	})
 	return c.manager

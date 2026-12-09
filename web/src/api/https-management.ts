@@ -19,6 +19,12 @@ export interface HTTPSOperation {
 export interface HTTPSStatus {
   supported: boolean;
   reason?: string;
+  /** standalone=绿色安装包（本机托管 nginx）；container=容器编排（nginx 在另一容器） */
+  mode?: "standalone" | "container";
+  /** 当前部署形态下真实可用的操作；缺省按全部可用处理（兼容老后端） */
+  capabilities?: { toggle: boolean; port: boolean; certificate: boolean; syncZlm: boolean };
+  /** 不可用的原因，直接展示给管理员 */
+  restriction?: string;
   settings: { enabled: boolean; port: number };
   httpPort: number;
   certificate?: HTTPSCertificate;
