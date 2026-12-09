@@ -13,10 +13,20 @@
 -- ⚠️ 只用于补进**已有的开发库**；全新环境由全量脚本建库（schema.ir.json 已同步）。
 -- 幂等：MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，用 information_schema 判断后动态执行。
 -- ⛔ 存量行必须拿到安全默认值：enable_audio=1（保持原有声音）、record_enabled=0（不突然开始占磁盘）。
+--
+-- ⛔⛔ 本文件（p 开头）跑在 2026-12-05-push-ingest.sql（也是 p，但 push-ingest 排在
+--     push-ingest-media-switches 之后）之前，老库升级时 gb_zlm_push_ingest **还不存在**。
+--     因此 ALTER 必须同时判「表存在」，否则 EXECUTE 阶段报 1146 表不存在 ⇒ 启动卡死。
+--     建表语句已带这两列，新表跳过分支不影响结果。
+
+SET @push_ingest_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_push_ingest'
+);
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @push_ingest_exists = 1,
     'ALTER TABLE `gb_zlm_push_ingest` ADD COLUMN `enable_audio` tinyint(1) NOT NULL DEFAULT 1 AFTER `enabled`',
     'SELECT 1'
   )
@@ -27,7 +37,7 @@ PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @push_ingest_exists = 1,
     'ALTER TABLE `gb_zlm_push_ingest` ADD COLUMN `record_enabled` tinyint(1) NOT NULL DEFAULT 0 AFTER `enable_audio`',
     'SELECT 1'
   )

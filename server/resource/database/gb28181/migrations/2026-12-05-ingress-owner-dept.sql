@@ -14,10 +14,28 @@
 -- 幂等：MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，用 information_schema 判断后动态执行。
 -- ⛔ 存量行必须回填：owner_dept_id=0 的行在数据权限下谁都看不见（连创建人自己都看不到），
 --    等于升级后配置凭空消失。按 created_by 的部门回填，查不到人再落到根部门「总部」。
+--
+-- ⛔⛔ 本文件按文件名排序跑在「建表」之前（i 开头 < p 开头）：
+--     老库（1.1.x）升级时 gb_zlm_pull_proxy / gb_zlm_push_ingest 这两张表**还不存在**，
+--     建表由后跑的 2026-12-05-pull-proxy.sql / 2026-12-05-push-ingest.sql 完成。
+--     所以这里每条 DDL 都必须同时判「表存在」+「列/索引不存在」：
+--     只判列不存在时 COUNT(*)=0 恒成立，PREPARE 出来的 ALTER 在 EXECUTE 阶段直接报
+--     1146 Table doesn't exist，migration 失败 ⇒ 启动停在 phase=migration
+--     （2026-12-09 客户现场：1.1.20 → 1.2.0 升级报 1146，日志里就是本文件的 ALTER）。
+--     建表语句已直接带 owner_dept_id 与部门索引，新表跳过这些分支不影响结果。
+
+SET @pull_proxy_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_pull_proxy'
+);
+SET @push_ingest_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_push_ingest'
+);
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @pull_proxy_exists = 1,
     'ALTER TABLE `gb_zlm_pull_proxy` ADD COLUMN `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 AFTER `enabled`',
     'SELECT 1'
   )
@@ -28,7 +46,7 @@ PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @push_ingest_exists = 1,
     'ALTER TABLE `gb_zlm_push_ingest` ADD COLUMN `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 AFTER `record_enabled`',
     'SELECT 1'
   )
@@ -39,7 +57,7 @@ PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @pull_proxy_exists = 1,
     'ALTER TABLE `gb_zlm_pull_proxy` ADD INDEX `idx_gb_zlm_pull_proxy_dept` (`owner_dept_id`)',
     'SELECT 1'
   )
@@ -50,7 +68,7 @@ PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @ddl := (
   SELECT IF(
-    COUNT(*) = 0,
+    COUNT(*) = 0 AND @push_ingest_exists = 1,
     'ALTER TABLE `gb_zlm_push_ingest` ADD INDEX `idx_gb_zlm_push_ingest_dept` (`owner_dept_id`)',
     'SELECT 1'
   )
@@ -60,18 +78,7 @@ SET @ddl := (
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- 存量回填 1/2：按创建人的当前部门归属。
--- ⛔ 本文件按文件名排序跑在「建表」之前（i 开头 < p 开头），表还不存在时这里的
---    UPDATE 必须整体跳过 —— 否则升级直接报「表不存在」，把启动卡死。
---    建表语句已直接带 owner_dept_id，新建出来的表没有存量行，跳过不影响结果。
-SET @pull_proxy_exists := (
-  SELECT COUNT(*) FROM information_schema.TABLES
-  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_pull_proxy'
-);
-SET @push_ingest_exists := (
-  SELECT COUNT(*) FROM information_schema.TABLES
-  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_push_ingest'
-);
-
+-- 表还不存在时（老库升级）整体跳过 —— 建表语句已带 owner_dept_id，新建表没有存量行。
 SET @ddl := IF(@pull_proxy_exists = 1,
   'UPDATE `gb_zlm_pull_proxy` p JOIN `sys_users` u ON u.id = p.created_by SET p.owner_dept_id = u.dept_id WHERE p.owner_dept_id = 0 AND u.dept_id > 0',
   'SELECT 1');
