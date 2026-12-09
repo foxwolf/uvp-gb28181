@@ -48,10 +48,34 @@ router.beforeEach(async (to: any, _: any, next: any) => {
   if (!tokenExist) return next("/login");
 
   const userStore = useUserStoreHook();
+  // 路由树不持久化：刷新后必须重新注册，改密分支同样要用，所以在这里就取出来。
+  const routeStore = useRouteConfigStore(pinia);
+  const { routeTree } = storeToRefs(routeStore);
+
   // 路由状态不持久化，刷新后必须重新从后端资料接口确认初始密码状态。
   try {
     if (!userStore.initialPasswordStatusLoaded) await userStore.getUserInfo();
     if (userStore.mustChangePassword) {
+      // ⛔ 强制改密时不会走到下面第 4 段（initSetRouter），但 /home 是后端菜单下发的动态路由：
+      //    刷新后 routeTree 为空、addRoute 全失效，直接放行会落进 404 兜底路由；
+      //    而 404 是顶层静态路由、不套 layout ⇒ 改密弹窗挂不出来，用户既改不了密码也进不去。
+      //    后端 InitialPasswordMiddleware 已放行 GET /api/sysMenu/getRouters，这里注册是允许的。
+      if (!routeTree.value.length) {
+        try {
+          await routeStore.initSetRouter();
+        } catch (error: any) {
+          console.error("改密状态下获取路由信息失败:", error);
+          await userStore.logOut();
+          return next("/login");
+        }
+        if (!routeTree.value.length) {
+          console.warn("改密状态下路由初始化失败，routeTree为空");
+          return next("/401");
+        }
+        // ⛔ 注册完必须重新发起一次导航：裸 next() 放行的仍是导航开始时解析出的 404 兜底匹配。
+        //    只在这一处重导航（routeTree 已非空的分支直接放行），否则每次导航都重跳自己 ⇒ 无限重定向。
+        return to.path === "/login" ? next("/home") : next({ path: to.path, query: to.query, hash: to.hash });
+      }
       return to.path === "/login" ? next("/home") : next();
     }
   } catch (error: any) {
@@ -65,10 +89,6 @@ router.beforeEach(async (to: any, _: any, next: any) => {
     currentlyRoute(to);
     return next("/home");
   }
-
-  const routeStore = useRouteConfigStore(pinia);
-
-  const { routeTree } = storeToRefs(routeStore);
 
   // 4、去非登录页，有token，用户信息是否存在，有则放行，否则重新获取路由信息、初始化路由
   // 判断路由是否获取，先获取账号信息和路由信息，添加路由后再跳转(页面刷新时触发)
