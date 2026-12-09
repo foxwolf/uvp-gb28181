@@ -733,43 +733,49 @@ const protocolOptions: ProtocolOption[] = [
   { value: "rtsps", label: "RTSPS", browserPlayable: false }
 ];
 
-/** 真实地址里的协议前缀 → 展示名；表里没有的协议（rtmp/rtsp 等）保持原标签。 */
-const PROTOCOL_SCHEME_LABEL: Record<string, string> = { ws: "WS", wss: "WSS", http: "HTTP", https: "HTTPS" };
-const PROTOCOL_KIND_LABEL: Record<string, string> = { flv: "FLV", fmp4: "fMP4", ts: "TS", hls: "HLS" };
-
 /**
- * 地址列表里的协议名必须跟着「真实地址」走，不能跟着逻辑协议走。
- * ⛔ HTTPS 页面下 ws-flv/http-flv/hls 会被 `protocolUrlsFor` 解析到 wss/https 端点（防混合内容），
- *    若继续按逻辑名展示，下拉里就会出现「WS-FLV: wss://…」这种标签与地址互相矛盾的行，
- *    而且与 WSS-FLV / HTTPS-FLV 指向同一个地址 ⇒ 看着像协议没切换过去的 bug。
+ * 复制用地址 = 节点返回的**原始**地址，不做「HTTPS 页面换安全端点」的改写。
+ * ⛔⛔ 这份列表是给用户复制到外部播放器（VLC / ffplay / 其它客户端）用的：
+ *    页面就算跑在 HTTPS，也必须把 ws:// / http:// 显示出来并能复制，否则用户拿不到可播地址。
+ *    播放仍然走 `protocolUrls`（HTTPS 页面解析到 wss/https），两个映射各管一件事，不要合并。
  */
-function resolvedProtocolLabel(option: ProtocolOption, url: string): string {
-  let scheme = "";
-  try {
-    scheme = new URL(url).protocol.replace(":", "").toLowerCase();
-  } catch {
-    return option.label;
-  }
-  const head = PROTOCOL_SCHEME_LABEL[scheme];
-  if (!head) return option.label;
-  // 只在地址确实是安全端点、且与逻辑名不符时才重命名；ws:// / http:// 地址沿用既有命名（HLS、WS-FLV…）。
-  // WebRTC 的信令地址本来就是 http/https 两种，标签保持 WebRTC 不动。
-  if (scheme !== "https" && scheme !== "wss") return option.label;
-  if (option.value === "webrtc" || option.value === "webrtcs") return option.label;
-  if (option.value.startsWith(`${scheme}-`)) return option.label;
-  const tail = PROTOCOL_KIND_LABEL[option.value.split("-").pop() || ""];
-  return tail ? `${head}-${tail}` : option.label;
+function protocolShareUrlsFor(result: PlayResult | null | undefined): ProtocolURLMap {
+  return {
+    "ws-flv": result?.urls?.wsFlv || result?.wsflvUrl || null,
+    "http-flv": result?.urls?.httpFlv || result?.httpFlvUrl || null,
+    "wss-flv": result?.urls?.wssFlv || null,
+    "https-flv": result?.urls?.httpsFlv || null,
+    "ws-fmp4": result?.urls?.wsFmp4 || null,
+    "http-fmp4": result?.urls?.httpFmp4 || null,
+    "wss-fmp4": result?.urls?.wssFmp4 || null,
+    "https-fmp4": result?.urls?.httpsFmp4 || null,
+    hls: result?.urls?.hls || result?.hlsUrl || null,
+    "https-hls": result?.urls?.httpsHls || null,
+    "ws-ts": result?.urls?.wsTs || null,
+    "http-ts": result?.urls?.httpTs || null,
+    "wss-ts": result?.urls?.wssTs || null,
+    "https-ts": result?.urls?.httpsTs || null,
+    // WebRTC 复制的是 ZLM 信令地址，EasyPlayer 按页面协议恢复信令 URL（HTTPS 页面必须用 HTTPS 端口），
+    // 所以这一项沿用播放侧的解析结果，不做「保留原始地址」处理。
+    webrtc: protocolUrlsFor(result).webrtc,
+    webrtcs: result?.urls?.webrtcs || null,
+    rtmp: result?.urls?.rtmp || null,
+    rtmps: result?.urls?.rtmps || null,
+    rtsp: result?.urls?.rtsp || null,
+    rtsps: result?.urls?.rtsps || null
+  };
 }
+const protocolShareUrls = computed<ProtocolURLMap>(() => protocolShareUrlsFor(playResult.value));
 
 const availableProtocolOptions = computed(() => {
   const seen = new Set<string>();
   const result: ProtocolOption[] = [];
   for (const option of protocolOptions) {
-    const url = protocolUrls.value[option.value];
-    // 同一地址只留一行（首次出现的是快捷协议行），否则四个标签下一模一样的地址会重复出现。
+    const url = protocolShareUrls.value[option.value];
+    // 没有可复制的原始地址就不列；同一地址只留一行（正常节点下 ws/wss 地址本就不同，不会互相顶掉）。
     if (!url || seen.has(url)) continue;
     seen.add(url);
-    result.push({ ...option, label: resolvedProtocolLabel(option, url) });
+    result.push(option);
   }
   return result;
 });
@@ -5298,7 +5304,8 @@ function flashCopiedProtocol(proto: StreamProtocol) {
 
 async function copyProtocolUrl(proto: StreamProtocol) {
   if (!canSharePlayback.value) return;
-  let url = protocolUrls.value[proto];
+  // 复制出去的是给外部播放器用的原始地址，不能是 HTTPS 页面换出来的安全端点。
+  let url = protocolShareUrls.value[proto];
   if (!url) {
     Message.warning("当前协议地址不可用");
     return;
@@ -5311,7 +5318,7 @@ async function copyProtocolUrl(proto: StreamProtocol) {
     try {
       // 统一复用播放接口：已有固定流时只复用媒体并刷新凭据，没有流时按正常播放流程启动。
       const response = await startPlay(channel.deviceId, channel.channelId, { silent: true });
-      const authorizedURL = response.code === 0 && response.data ? protocolUrlsFor(response.data)[proto] : null;
+      const authorizedURL = response.code === 0 && response.data ? protocolShareUrlsFor(response.data)[proto] : null;
       if (!authorizedURL) {
         Message.error("播放地址刷新失败，请重试");
         return;
@@ -5799,6 +5806,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
           <PlayConsoleProtocolBar
             :protocol="protocol"
             :protocol-urls="protocolUrls"
+            :share-urls="protocolShareUrls"
             :compatibility="protocolCompatibility"
             :available-options="availableProtocolOptions"
             :shortcut-options="shortcutProtocolOptions"

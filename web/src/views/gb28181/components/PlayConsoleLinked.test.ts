@@ -1469,8 +1469,10 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
-  it("HTTPS 页面地址列表按真实协议命名并按地址去重，不出现标签与地址矛盾的行", async () => {
+  it("HTTPS 页面地址列表仍展示并复制节点的原始非安全地址", async () => {
     vi.stubGlobal("location", { ...window.location, protocol: "https:" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     api.startPlay.mockResolvedValueOnce({
       code: 0,
       message: "",
@@ -1493,16 +1495,29 @@ describe("PlayConsoleLinked 双区联动", () => {
     await flushPromises();
     await wrapper.get(".protocol-switcher select").trigger("click");
     await flushPromises();
-    // 快捷协议在 HTTPS 页面解析到 wss/https 端点：标签跟随真实地址，且同一地址只留一行。
-    const labels = wrapper.findAll(".protocol-option strong").map(label => label.text());
-    expect(labels).toEqual(["WSS-FLV:", "HTTPS-FLV:", "HTTPS-HLS:"]);
-    const urls = wrapper.findAll(".protocol-option .protocol-url").map(item => item.text());
-    expect(new Set(urls).size).toBe(urls.length);
-    expect(urls).toEqual([
+    // 列表是给用户复制到外部播放器的：不能按「HTTPS 页面」把 ws:// / http:// 换成安全端点。
+    expect(wrapper.findAll(".protocol-option strong").map(label => label.text())).toEqual([
+      "WS-FLV:",
+      "WSS-FLV:",
+      "HTTP-FLV:",
+      "HTTPS-FLV:",
+      "HLS:",
+      "HTTPS-HLS:"
+    ]);
+    expect(wrapper.findAll(".protocol-option .protocol-url").map(item => item.text())).toEqual([
+      "ws://zlm:18080/rtp/secure.live.flv",
       "wss://zlm:18443/rtp/secure.live.flv",
+      "http://zlm:18080/rtp/secure.live.flv",
       "https://zlm:18443/rtp/secure.live.flv",
+      "http://zlm:18080/rtp/secure/hls.m3u8",
       "https://zlm:18443/rtp/secure/hls.m3u8"
     ]);
+    // 播放仍然用安全端点（混流保护不变），复制的却是原始地址。
+    expect(wrapper.get("[data-testid='play-window']").attributes("data-url")).toBe("wss://zlm:18443/rtp/secure.live.flv");
+    const wsRow = wrapper.findAll(".protocol-option").find(item => item.text().includes("WS-FLV:"))!;
+    await wsRow.get(".protocol-copy-btn").trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("ws://zlm:18080/rtp/secure.live.flv");
     wrapper.unmount();
   });
 

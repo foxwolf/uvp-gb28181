@@ -10,7 +10,13 @@ interface ProtocolOption {
 
 defineProps<{
   protocol: string;
+  /** 播放用地址（HTTPS 页面已解析到 wss/https 端点），只用于快捷按钮的可用性判断。 */
   protocolUrls: Record<string, string | null>;
+  /**
+   * 复制用地址：节点返回的**原始**地址，不做「HTTPS 页面换安全端点」的改写。
+   * ⛔ 这两者必须分开：列表是给用户复制到外部播放器的，HTTPS 页面也不能把 ws:// 藏起来。
+   */
+  shareUrls: Record<string, string | null>;
   compatibility: Record<string, ProtocolCompatibility>;
   availableOptions: ProtocolOption[];
   shortcutOptions: ProtocolOption[];
@@ -52,7 +58,7 @@ const emit = defineEmits<{
         >
           <div class="protocol-option">
             <strong>{{ option.label }}:</strong>
-            <span class="protocol-url" :title="protocolUrls[option.value] || ''">{{ protocolUrls[option.value] }}</span>
+            <span class="protocol-url" :title="shareUrls[option.value] || ''">{{ shareUrls[option.value] }}</span>
             <a-button
               :disabled="!canSharePlayback"
               type="text"
