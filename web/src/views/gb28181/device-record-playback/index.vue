@@ -419,7 +419,7 @@ function handlePlayerLoading(value: boolean) {
 }
 
 function handlePlayerTimeUpdate(timestamp: number) {
-  if (playbackBuffering.value) return;
+  if (playbackBuffering.value || controlPending.value) return;
   const record = selectedRecord.value;
   const currentTime = playback.value.currentTime;
   const start = Date.parse(record?.startTime || "");

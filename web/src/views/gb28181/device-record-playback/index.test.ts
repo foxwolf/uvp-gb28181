@@ -1088,6 +1088,41 @@ describe("device record playback workspace", () => {
     expect(api.deletePlaybackSession).toHaveBeenCalledWith(31, "session-1", suppressed);
   });
 
+  it("keeps the released seek position while old media time updates arrive", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(DeviceRecordPlayback, { global: { stubs: { teleport: true } } });
+    await flushPromises();
+    const player = wrapper.findComponent({ name: "PlayWindow" });
+    player.vm.$emit("timeupdate", 10_000);
+    player.vm.$emit("timeupdate", 11_000);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:01");
+
+    let finishSeek!: (value: unknown) => void;
+    api.actionPlaybackSession.mockImplementationOnce(() => new Promise(resolve => (finishSeek = resolve)));
+    wrapper.findComponent(RecordTimeline).vm.$emit("locate", {
+      recordKey: "opaque-record-key",
+      time: "2026-08-02T08:10:42.500+08:00"
+    });
+    await flushPromises();
+    expect(api.actionPlaybackSession).toHaveBeenCalledWith(31, "session-1", { action: "seek", positionSeconds: 42.5 });
+    expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:42");
+
+    player.vm.$emit("timeupdate", 12_000);
+    await vi.advanceTimersByTimeAsync(800);
+    player.vm.$emit("timeupdate", 13_000);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:42");
+
+    finishSeek({ code: 0, data: { ...heldSession().data, state: "playing", positionSeconds: 42 } });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:42");
+    player.vm.$emit("timeupdate", 14_000);
+    player.vm.$emit("timeupdate", 15_000);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:43");
+  });
+
   it("switches recordings and starts playback from the time released on the timeline", async () => {
     api.queryDeviceRecords.mockResolvedValueOnce({
       code: 0,
