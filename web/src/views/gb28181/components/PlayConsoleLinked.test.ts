@@ -1469,6 +1469,43 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
+  it("HTTPS 页面地址列表按真实协议命名并按地址去重，不出现标签与地址矛盾的行", async () => {
+    vi.stubGlobal("location", { ...window.location, protocol: "https:" });
+    api.startPlay.mockResolvedValueOnce({
+      code: 0,
+      message: "",
+      data: {
+        streamId: "stream-secure-list",
+        ssrc: "0102030405",
+        app: "rtp",
+        urls: {
+          wsFlv: "ws://zlm:18080/rtp/secure.live.flv",
+          wssFlv: "wss://zlm:18443/rtp/secure.live.flv",
+          httpFlv: "http://zlm:18080/rtp/secure.live.flv",
+          httpsFlv: "https://zlm:18443/rtp/secure.live.flv",
+          hls: "http://zlm:18080/rtp/secure/hls.m3u8",
+          httpsHls: "https://zlm:18443/rtp/secure/hls.m3u8"
+        },
+        expireAt: 0
+      }
+    });
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    await wrapper.get(".protocol-switcher select").trigger("click");
+    await flushPromises();
+    // 快捷协议在 HTTPS 页面解析到 wss/https 端点：标签跟随真实地址，且同一地址只留一行。
+    const labels = wrapper.findAll(".protocol-option strong").map(label => label.text());
+    expect(labels).toEqual(["WSS-FLV:", "HTTPS-FLV:", "HTTPS-HLS:"]);
+    const urls = wrapper.findAll(".protocol-option .protocol-url").map(item => item.text());
+    expect(new Set(urls).size).toBe(urls.length);
+    expect(urls).toEqual([
+      "wss://zlm:18443/rtp/secure.live.flv",
+      "https://zlm:18443/rtp/secure.live.flv",
+      "https://zlm:18443/rtp/secure/hls.m3u8"
+    ]);
+    wrapper.unmount();
+  });
+
   it("在 HTTP 页面回退复制外部客户端协议地址且长地址不侵占按钮", async () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");

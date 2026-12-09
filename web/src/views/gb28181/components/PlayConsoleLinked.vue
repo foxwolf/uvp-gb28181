@@ -733,7 +733,46 @@ const protocolOptions: ProtocolOption[] = [
   { value: "rtsps", label: "RTSPS", browserPlayable: false }
 ];
 
-const availableProtocolOptions = computed(() => protocolOptions.filter(option => Boolean(protocolUrls.value[option.value])));
+/** 真实地址里的协议前缀 → 展示名；表里没有的协议（rtmp/rtsp 等）保持原标签。 */
+const PROTOCOL_SCHEME_LABEL: Record<string, string> = { ws: "WS", wss: "WSS", http: "HTTP", https: "HTTPS" };
+const PROTOCOL_KIND_LABEL: Record<string, string> = { flv: "FLV", fmp4: "fMP4", ts: "TS", hls: "HLS" };
+
+/**
+ * 地址列表里的协议名必须跟着「真实地址」走，不能跟着逻辑协议走。
+ * ⛔ HTTPS 页面下 ws-flv/http-flv/hls 会被 `protocolUrlsFor` 解析到 wss/https 端点（防混合内容），
+ *    若继续按逻辑名展示，下拉里就会出现「WS-FLV: wss://…」这种标签与地址互相矛盾的行，
+ *    而且与 WSS-FLV / HTTPS-FLV 指向同一个地址 ⇒ 看着像协议没切换过去的 bug。
+ */
+function resolvedProtocolLabel(option: ProtocolOption, url: string): string {
+  let scheme = "";
+  try {
+    scheme = new URL(url).protocol.replace(":", "").toLowerCase();
+  } catch {
+    return option.label;
+  }
+  const head = PROTOCOL_SCHEME_LABEL[scheme];
+  if (!head) return option.label;
+  // 只在地址确实是安全端点、且与逻辑名不符时才重命名；ws:// / http:// 地址沿用既有命名（HLS、WS-FLV…）。
+  // WebRTC 的信令地址本来就是 http/https 两种，标签保持 WebRTC 不动。
+  if (scheme !== "https" && scheme !== "wss") return option.label;
+  if (option.value === "webrtc" || option.value === "webrtcs") return option.label;
+  if (option.value.startsWith(`${scheme}-`)) return option.label;
+  const tail = PROTOCOL_KIND_LABEL[option.value.split("-").pop() || ""];
+  return tail ? `${head}-${tail}` : option.label;
+}
+
+const availableProtocolOptions = computed(() => {
+  const seen = new Set<string>();
+  const result: ProtocolOption[] = [];
+  for (const option of protocolOptions) {
+    const url = protocolUrls.value[option.value];
+    // 同一地址只留一行（首次出现的是快捷协议行），否则四个标签下一模一样的地址会重复出现。
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    result.push({ ...option, label: resolvedProtocolLabel(option, url) });
+  }
+  return result;
+});
 const shortcutProtocolOptions = computed(() => protocolOptions.filter(option => option.shortcut));
 const currentProtocolOption = computed(() => protocolOptions.find(option => option.value === protocol.value));
 
