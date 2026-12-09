@@ -113,7 +113,11 @@ type sipgoPlaybackDialog struct {
 }
 
 func (d *sipgoPlaybackDialog) WaitAnswer(ctx context.Context) error {
-	return d.session.WaitAnswer(ctx, sipgo.AnswerOptions{})
+	if err := d.session.WaitAnswer(ctx, sipgo.AnswerOptions{}); err != nil {
+		return err
+	}
+	useNATResponseRoute(d.session)
+	return nil
 }
 func (d *sipgoPlaybackDialog) Ack(ctx context.Context) error { return d.session.Ack(ctx) }
 func (d *sipgoPlaybackDialog) Do(ctx context.Context, req *sip.Request) (*sip.Response, error) {

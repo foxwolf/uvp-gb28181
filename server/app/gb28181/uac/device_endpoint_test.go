@@ -106,7 +106,7 @@ func TestLiveByeEndpointTrustBoundary(t *testing.T) {
 }
 
 func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
-	for _, kind := range []string{"live", "talk"} {
+	for _, kind := range []string{"live", "talk", "playback"} {
 		for _, tc := range []struct{ name, contact, source, route, want string }{
 			{"private contact", "192.168.124.5:59396", "192.0.2.20:47081", "", "192.0.2.20:47081"},
 			{"public contact", "198.51.100.10:5060", "192.0.2.20:47081", "", "198.51.100.10:5060"},
@@ -120,7 +120,7 @@ func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
 				t.Cleanup(func() { _ = ua.Close() })
 				u, err := New(ua, testPlatformID, "3402000000", "192.0.2.1", 5061, false)
 				require.NoError(t, err)
-				var ack, bye *sip.Request
+				var ack, bye, info *sip.Request
 				u.client.TxRequester = &siptest.ClientTxRequester{OnRequest: func(req *sip.Request) *sip.Response {
 					res := sip.NewResponseFromRequest(req, sip.StatusOK, "OK", nil)
 					switch req.Method {
@@ -135,6 +135,8 @@ func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
 						ack = req.Clone()
 					case sip.BYE:
 						bye = req.Clone()
+					case sip.INFO:
+						info = req.Clone()
 					}
 					return res
 				}}
@@ -148,10 +150,20 @@ func TestNATContactKeepsURIAndUsesTrustedResponseRoute(t *testing.T) {
 					_, err = u.InviteTracked(ctx, m, s, "v=0\r\n")
 					require.NoError(t, err)
 					require.NoError(t, u.Bye(ctx, m, s.StreamID))
-				} else {
+				} else if kind == "talk" {
 					meta, e := u.InviteTalk(ctx, TalkInviteRequest{DeviceID: testDeviceID, ChannelID: testDeviceID, Destination: "192.0.2.20:47081", Transport: "UDP", SSRC: "0100000001", SDP: "v=0\r\n"})
 					require.NoError(t, e)
 					require.NoError(t, u.ByeTalk(ctx, meta.CallID))
+				} else {
+					meta, e := u.InvitePlayback(ctx, PlaybackInviteRequest{DeviceID: testDeviceID, ChannelID: testDeviceID, Destination: "192.0.2.20:47081", Transport: "UDP", SSRC: "1000000001", SDP: "v=0\r\ns=Playback\r\n"})
+					require.NoError(t, e)
+					_, e = u.SendPlaybackInfo(ctx, meta.CallID, PlaybackInfoRequest{Action: PlaybackInfoPause})
+					require.NoError(t, e)
+					e = u.TeardownPlayback(ctx, meta.CallID)
+					require.NoError(t, e)
+					require.NotNil(t, info)
+					require.Equal(t, tc.want, info.Destination())
+					require.Equal(t, "sip:channel@"+tc.contact, info.Recipient.String())
 				}
 				require.NotNil(t, ack)
 				require.NotNil(t, bye)
