@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -23,6 +24,36 @@ type rangePlaybackInviter struct {
 	fakeInvite
 	value string
 	err   error
+}
+
+type wholeSecondPlaybackInviter struct {
+	fakeInvite
+	position float64
+}
+
+func (f *wholeSecondPlaybackInviter) Action(_ context.Context, _, _ string, position, scale float64, _ time.Duration) (float64, float64, error) {
+	f.position = position
+	if position != math.Floor(position) {
+		return 0, 0, errors.New("device rejected fractional seek")
+	}
+	return position, scale, nil
+}
+
+func TestPlaybackNumericSeekUsesWholeSecondsAndReportsActualPosition(t *testing.T) {
+	for _, position := range []float64{0, 0.5, 120, 120.5, 180.125, 1199.999} {
+		t.Run(time.Duration(position*float64(time.Second)).String(), func(t *testing.T) {
+			invite := &wholeSecondPlaybackInviter{}
+			s := NewService(NewRegistry(RegistryConfig{}), &fakeNodePicker{node: NodeInfo{ID: "1", RecvIP: "192.0.2.10", ServerID: "34020000002000000001"}}, &fakeRTP{}, invite, &fakeMedia{}, ServiceConfig{})
+			request := validCreate(time.Now())
+			request.SegmentEnd = request.SegmentStart.Add(20 * time.Minute)
+			created, err := s.Create(context.Background(), request)
+			require.NoError(t, err)
+			updated, err := s.Action(context.Background(), created.Session.ID, "u1", ActionRequest{Action: "seek", PositionSeconds: position})
+			require.NoError(t, err)
+			require.Equal(t, math.Floor(position), invite.position)
+			require.Equal(t, invite.position, updated.PositionSeconds)
+		})
+	}
 }
 
 func (f *rangePlaybackInviter) ActionRange(_ context.Context, _ string, value string, _ time.Duration) error {
@@ -64,6 +95,8 @@ func TestPlaybackRangeRejectsInvalidValuesBeforeDeviceAction(t *testing.T) {
 	require.NoError(t, err)
 	for _, request := range []ActionRequest{
 		{Action: "seek", PositionSeconds: math.NaN()},
+		{Action: "seek", PositionSeconds: -0.5},
+		{Action: "seek", PositionSeconds: 60.125},
 		{Action: "seek", RangeValue: "npt=10-61"},
 		{Action: "seek", RangeValue: "npt=20-10"},
 		{Action: "pause", RangeValue: "npt=10-20"},

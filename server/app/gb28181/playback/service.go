@@ -778,6 +778,11 @@ func (s *Service) Action(ctx context.Context, sessionID, ownerID string, request
 	if request.Action != "pause" && request.Action != "resume" && request.Action != "seek" && request.Action != "scale" {
 		return nil, ErrInvalidSession
 	}
+	// Device timelines use whole seconds: some NVRs reject fractional NPT.
+	// Validate the original position first and preserve explicit Range requests.
+	if request.Action == "seek" && request.RangeValue == "" {
+		request.PositionSeconds = math.Floor(request.PositionSeconds)
+	}
 	position, scale := request.PositionSeconds, request.Scale
 	if owner, managed := session.Resources.(*playbackIntentOwner); managed {
 		command := playauth.DeviceSIPINFOCommand{Action: request.Action}
