@@ -1117,8 +1117,10 @@ describe("device record playback workspace", () => {
     finishSeek({ code: 0, data: { ...heldSession().data, state: "playing", positionSeconds: 42 } });
     await flushPromises();
     expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:42");
-    player.vm.$emit("timeupdate", 14_000);
-    player.vm.$emit("timeupdate", 15_000);
+    const positionedPlayer = wrapper.findComponent({ name: "PlayWindow" });
+    expect(positionedPlayer.vm).not.toBe(player.vm);
+    positionedPlayer.vm.$emit("timeupdate", 14_000);
+    positionedPlayer.vm.$emit("timeupdate", 15_000);
     await flushPromises();
     expect(wrapper.get('[data-testid="timeline-playhead"]').text()).toContain("08:10:43");
   });

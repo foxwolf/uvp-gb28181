@@ -91,6 +91,7 @@ const result = ref<RecordQueryResult | null>(null);
 const records = ref<RecordQueryItem[]>([]);
 const playback = ref(createPlaybackState());
 const playbackMediaUrl = ref("");
+const playbackMediaRevision = ref(0);
 const playbackSource = ref<PlaybackSource | null>(null);
 const playbackHasAudio = ref(false);
 const playbackBuffering = ref(false);
@@ -571,6 +572,7 @@ async function sendPlaybackAction(action: PlaybackActionRequest, syncPosition = 
   controlPending.value = true;
   try {
     const response = await actionPlaybackSession(playbackChannelId.value, sessionId, action);
+    if (token === sessionToken && action.action === "seek") playbackMediaRevision.value += 1;
     applySession(response.data, token, syncPosition);
   } catch (error) {
     if (token === sessionToken) playback.value = { ...playback.value, error: playbackErrorMessage(error) };
@@ -778,6 +780,7 @@ onUnmounted(() => {
               <div ref="viewport" class="playback-viewport" data-testid="playback-viewport">
                 <PlayWindow
                   v-if="playbackMediaUrl"
+                  :key="playbackMediaRevision"
                   data-testid="playback-player"
                   :data-media-url="playbackMediaUrl"
                   :url="playbackMediaUrl"

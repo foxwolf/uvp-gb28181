@@ -424,6 +424,9 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (out Create
 	if playFrom.IsZero() {
 		playFrom = start
 	}
+	if playFrom.Before(start) || !playFrom.Before(end) {
+		return CreateResult{}, s.fail(ctx, session.ID, "invite", "invalid_sdp", ErrInvalidSession, resources)
+	}
 	serverID := node.ServerID
 	if serverID == "" {
 		serverID = s.config.ServerID
@@ -439,7 +442,7 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (out Create
 			DownloadSpeed: session.DownloadSpeed, RecordingURI: session.RecordingURI, Extended: gbconfig.SDPExtensionEnabled()})
 	} else {
 		body, err = sdp.BuildPlaybackSDP(sdp.PlaybackParams{ServerID: serverID, ChannelID: sipChannelID, RecvIP: node.RecvIP,
-			RecvPort: allocation.Port, SSRC: ssrc, TCPMode: tcpMode, Start: start, End: end, PlayFrom: playFrom,
+			RecvPort: allocation.Port, SSRC: ssrc, TCPMode: tcpMode, Start: start, End: end, PlayFrom: start,
 			RecordingURI: session.RecordingURI, Extended: gbconfig.SDPExtensionEnabled()})
 	}
 	if err != nil {
@@ -527,10 +530,33 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (out Create
 	if err := ctx.Err(); err != nil {
 		return CreateResult{}, s.fail(ctx, session.ID, "media_wait", "cancelled", err, resources)
 	}
+	// Keep NPT zero at the recording segment start for the entire dialog.
+	// A mid-segment start is a seek, not a different INVITE time origin.
+	position := float64(0)
+	if session.Mode == ModePlayback && playFrom.After(start) {
+		position = math.Floor(playFrom.Sub(start).Seconds())
+		if position > 0 {
+			if owner != nil {
+				// Create owns initialization; owner.action would wait for this
+				// very initializer to publish its ready signal.
+				err = owner.sip.SendINFO(ctx, playauth.DeviceSIPINFOCommand{Action: "seek", PositionNanos: int64(time.Duration(position) * time.Second), SegmentDurationNanos: int64(end.Sub(start))})
+			} else if actioner, ok := s.inviter.(PlaybackActioner); ok {
+				position, _, err = actioner.Action(ctx, dialog.CallID, "seek", position, 1, end.Sub(start))
+			} else {
+				err = ErrRTPUnavailable
+			}
+			if err != nil {
+				cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), playbackMediaWaitCleanupTimeout)
+				defer cancelCleanup()
+				return CreateResult{}, s.fail(cleanupCtx, session.ID, "seek", "initial_position", err, resources)
+			}
+		}
+	}
 	if err := s.registry.Update(session.ID, func(value *Session) error {
 		selected := playurl.Select(playurl.FromMap(ready.URLs), request.DefaultProtocol, request.Secure)
 		value.MediaURLs, value.HasAudio, value.State = ready.URLs, ready.HasAudio, StatePlaying
 		value.DefaultProtocol, value.Protocol, value.URL, value.ZLMWebRTC = request.DefaultProtocol, selected.Protocol, selected.URL, selected.ZLMWebRTC
+		value.PositionSeconds = position
 		return nil
 	}); err != nil {
 		return CreateResult{}, err
