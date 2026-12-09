@@ -1794,9 +1794,16 @@ func singleValue(values url.Values, key string) (string, bool) {
 	return returnValue, ok && len(items) == 1 && returnValue != ""
 }
 
+// validAutoOnDemandSchema 限定「哪些播放协议允许触发按需点播」。
+//
+// ⛔ 判据是「平台自己会不会把这个地址发给外部」，不是「协议常不常见」：
+// playurl.Build 会下发 hls/ts 地址，所以外部系统拿到的链接必须能自己拉起来。
+// ⛔ 曾漏掉 hls/ts ⇒ 外部拿固定地址播放时 ZLM 触发 on_stream_not_found 被拒，
+// 等满 maxStreamWaitMS 后 404（平台自己的播放器走 ws-flv 用不到这条分支，
+// 所以测不出来）。新增下发协议时必须同步这里，见 auto_on_demand_schema_test.go。
 func validAutoOnDemandSchema(schema string) bool {
 	switch strings.ToLower(strings.TrimSpace(schema)) {
-	case "fmp4", "http", "https", "ws", "wss", "rtsp", "rtsps", "rtmp", "rtmps", "webrtc":
+	case "fmp4", "http", "https", "ws", "wss", "rtsp", "rtsps", "rtmp", "rtmps", "webrtc", "hls", "ts":
 		return true
 	default:
 		return false
