@@ -742,3 +742,26 @@ describe("状态列的两个徽标不许被压成竖排", () => {
     expect(hasRuleBlock(source, ".status-cell", "flex-direction: column;")).toBe(true);
   });
 });
+
+describe("列表模式的表格高度", () => {
+  // 老板 2026-12-11：只有一条通道时，表体里冒出纵向滚动条、那一行被裁掉一半，
+  // 而卡片底部还空着一大片。
+  // 根因：`.arco-table-body` 被 `height: calc(100% - 15px)` 钉死，父容器只有一行高（105px），
+  // 减去表头和横向滚动条后表体只剩 44px，行高 59px ⇒ 必然裁切并溢出。
+  it("never pins the table body to a percentage height", () => {
+    const blocks = ruleBlocks(source, ".uvp-data-table :deep(.arco-table-body.arco-scrollbar-container)");
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks.some(block => /(^|[;\s])height:\s*calc/.test(block))).toBe(false);
+  });
+
+  it("lets the card fill the table root and leave room for the pagination", () => {
+    expect(hasRuleBlock(source, ".uvp-data-table :deep(.arco-table-container)", "flex: 1 1 auto;", "min-height: 0;")).toBe(true);
+  });
+
+  it("reserves the 15px strip the floating horizontal scrollbar occupies", () => {
+    // 横向滚动条是 absolute 悬浮在表体底部，不留这 15px 就会压住最后一行。
+    expect(hasRuleBlock(source, ".uvp-data-table :deep(.arco-table-body.arco-scrollbar-container)", "margin-bottom: 15px;")).toBe(
+      true
+    );
+  });
+});

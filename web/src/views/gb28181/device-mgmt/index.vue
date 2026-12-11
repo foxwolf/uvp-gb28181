@@ -6846,8 +6846,21 @@ $status-online: #10b981;
   flex-direction: column;
   gap: 10px;
 }
+
+/* 卡片撑满表格根（根高 - 分页 32px）；表体本身不设固定高度，
+   数据少时按内容高度、卡片内留白，数据多时表体内滚动。
+   ⛔ 不要给表体写固定 height：根高是 flex 撑出来的，写死会把高度算到别的参照上。 */
+.uvp-data-table :deep(.arco-table-container) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 横向滚动条是 absolute 悬浮在表体底部（实测高 15px），会压住最后一行。
+   ⛔ 原来这里是 height: calc(100% - 15px)，数据只有一两行时把表体硬压到 44px，
+   整行被裁掉一半、还多出一条纵向滚动条（老板 2026-12-11 截图）。
+   改成给表体让出底部 15px：内容多时滚到底最后一行完整，内容少时只多一条 15px 底距。 */
 .uvp-data-table :deep(.arco-table-body.arco-scrollbar-container) {
-  height: calc(100% - 15px);
+  margin-bottom: 15px;
 }
 .thumb {
   display: grid;
