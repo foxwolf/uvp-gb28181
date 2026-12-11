@@ -382,6 +382,54 @@ describe("row action palette", () => {
   });
 });
 
+describe("workspace action bar palette", () => {
+  // ⛔ 老板 2026-12-11：「我想给这几个按钮也用上不同的颜色」。
+  // ⛔⛔ 同一天踩过的坑：tone 类加齐了页面却**一点没变** —— 因为整排颜色只认 `--action-color`，
+  //    而默认值那条 `.device-action.arco-btn` 跟 tone 规则**同为 (0,4,0)**，它排在后面就把
+  //    每个按钮的色又碾回 `var(--uvp-brand)`。所以下面第三条专门盯「声明先后」。
+  const markup = source.slice(0, source.indexOf("<style"));
+  const used = [...new Set([...markup.matchAll(/tone-([a-z]+)/g)].map(m => m[1]))];
+  const baseIndex = source.indexOf(".device-context-actions :deep(.device-action.arco-btn) {");
+
+  it("gives every workspace action its own colour", () => {
+    expect(used.length).toBeGreaterThan(3);
+    const colours = new Map<string, string>();
+    for (const tone of used) {
+      const rule = source.match(
+        new RegExp(
+          `\\.device-context-actions :deep\\(\\.device-action\\.arco-btn\\.tone-${tone}\\)\\s*\\{[^}]*--action-color:\\s*([^;]+);`
+        )
+      );
+      expect(rule, `操作条 tone-${tone} 没有 --action-color 规则（会退回品牌色，跟别的动作撞色）`).toBeTruthy();
+      colours.set(tone, rule![1].trim());
+    }
+    const summary = [...colours].map(([k, v]) => `${k}=${v}`).join(", ");
+    expect(new Set(colours.values()).size, `有两个动作用了同一个颜色：${summary}`).toBe(colours.size);
+  });
+
+  it("keeps a dark-mode variant for every coloured workspace action", () => {
+    // tone-back 是中性灰、走 --uvp-text-secondary，暗色由 token 自己翻，不需要单独分支。
+    for (const tone of used.filter(tone => tone !== "back")) {
+      const rule = source.match(
+        new RegExp(`:global\\(body\\[arco-theme="dark"\\] \\.device-context-actions \\.device-action\\.tone-${tone}\\)\\s*\\{`)
+      );
+      expect(rule, `操作条 tone-${tone} 缺暗色分支（暗底上会发闷）`).toBeTruthy();
+    }
+  });
+
+  it("declares the tones after the base rule so they actually win the cascade", () => {
+    // ⛔ 两条选择器权重相同（0,4,0），谁在后面谁赢 —— tone 规则必须排在默认值之后。
+    expect(baseIndex).toBeGreaterThan(-1);
+    for (const tone of used) {
+      const toneIndex = source.indexOf(`.device-action.arco-btn.tone-${tone}) {`);
+      expect(toneIndex, `tone-${tone} 没有规则块`).toBeGreaterThan(-1);
+      expect(toneIndex, `tone-${tone} 排在默认 --action-color 之前，会被品牌色覆盖（页面上等于没改色）`).toBeGreaterThan(
+        baseIndex
+      );
+    }
+  });
+});
+
 describe("offline status pill", () => {
   // 老板 2026-11-08：设备管理页「当前设备」头部的「离线」胶囊要红色，不能是灰色。
   // `.status-pill` 的默认态就是非 online（离线），同页「运行监控」弹窗的离线态
