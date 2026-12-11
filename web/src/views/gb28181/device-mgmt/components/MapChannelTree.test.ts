@@ -73,7 +73,13 @@ function mountTree(props: Record<string, unknown> = {}) {
     global: {
       stubs: {
         "a-spin": { template: "<div><slot /></div>" },
-        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' }
+        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' },
+        // 分页器桩成真按钮：点一下发 change(current + 1)，用于验证"翻页真的换了一批设备"
+        "a-pagination": {
+          props: ["current", "pageSize", "total", "disabled"],
+          emits: ["change"],
+          template: `<div class="stub-pagination" :data-current="current"><button data-testid="page-next" :disabled="disabled" @click="$emit('change', current + 1)">下一页</button></div>`
+        }
       }
     }
   });
@@ -84,7 +90,7 @@ describe("MapChannelTree", () => {
     getMapChannelTree.mockReset().mockResolvedValue({ code: 0, data: structuredClone(channelTree) });
   });
 
-  it("只渲染后端给的可定位通道，并报出未设置位置的数量", async () => {
+  it("只渲染后端给的可定位通道，不再报未设置位置的数量", async () => {
     const wrapper = mountTree();
     await flushPromises();
 
@@ -95,10 +101,12 @@ describe("MapChannelTree", () => {
     // 通道默认展开：点位目录折叠起来等于多点一次
     expect(wrapper.text()).toContain("通道 一");
     expect(wrapper.text()).toContain("西门");
-    expect(wrapper.text()).toContain("另有 2 个通道未设置位置");
+    // 2026-12-11 老板要求去掉这条提示：底部只留「共 N 台」+ 分页器
+    expect(wrapper.text()).not.toContain("未设置位置");
     expect(wrapper.text()).not.toContain("点位过多");
+    expect(wrapper.get(".device-total").text()).toContain("共 2 台");
 
-    // 无坐标的通道根本不进树（后端保证），前端只负责把数量提示出来
+    // 无坐标的通道根本不进树（后端保证）
     // 左栏已无「范围」下拉：查询只带关键词与状态，不能凭空带目录筛选参数
     expect(getMapChannelTree).toHaveBeenCalledWith({ q: undefined, status: undefined });
     wrapper.unmount();
@@ -172,6 +180,51 @@ describe("MapChannelTree", () => {
     expect(block, "必须存在 .mct-channel-row 样式块").not.toBeNull();
     const padding = Number(block![1].match(/padding-left:\s*(\d+)px/)![1]);
     expect(padding).toBeGreaterThan(22);
+  });
+
+  it("设备多时按页渲染，底部分页条给出总台数并可翻页", async () => {
+    // 一台设备带一路通道，共 12 台 ⇒ 每页 10 台，第二页剩 2 台。
+    const devices = Array.from({ length: 12 }, (_, index) => {
+      const deviceId = `340200000020000000${String(index).padStart(2, "0")}`;
+      return {
+        deviceId,
+        name: `设备 ${index + 1}`,
+        alias: "",
+        online: true,
+        channels: [
+          {
+            id: 100 + index,
+            channelId: `3701120000131000${String(index).padStart(4, "0")}`,
+            deviceId,
+            name: `通道 ${index + 1}`,
+            alias: "",
+            status: 1,
+            longitude: 117,
+            latitude: 36,
+            positionSource: "manual"
+          }
+        ]
+      };
+    });
+    getMapChannelTree.mockResolvedValueOnce({ code: 0, data: { devices, total: 12, truncated: false, noCoordCount: 0 } });
+    const wrapper = mountTree();
+    await flushPromises();
+
+    expect(wrapper.findAll(".directory-row-device")).toHaveLength(10);
+    expect(wrapper.get(".device-total").text()).toContain("共 12 台");
+
+    await wrapper.get("[data-testid='page-next']").trigger("click");
+    expect(wrapper.findAll(".directory-row-device")).toHaveLength(2);
+    expect(wrapper.text()).toContain("设备 12");
+    expect(wrapper.text()).not.toContain("设备 1 ");
+    wrapper.unmount();
+  });
+
+  it("设备不足一页时分页器禁用", async () => {
+    const wrapper = mountTree();
+    await flushPromises();
+    expect(wrapper.get("[data-testid='page-next']").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
   });
 
   it("状态变化会带进查询", async () => {

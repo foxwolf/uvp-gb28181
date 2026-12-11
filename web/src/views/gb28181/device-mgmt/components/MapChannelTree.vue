@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChevronRight, Circle, MapPin, MapPinned, RefreshCcw, Search } from "@lucide/vue";
 import { Message } from "@arco-design/web-vue";
 import { getMapChannelTree, type MapTreeChannel, type MapTreeDevice } from "../api";
@@ -43,10 +43,29 @@ const emit = defineEmits<{
 const devices = ref<MapTreeDevice[]>([]);
 const total = ref(0);
 const truncated = ref(false);
-const noCoordCount = ref(0);
 const loading = ref(false);
 const keyword = ref(props.keyword ?? "");
 const collapsed = ref<Set<string>>(new Set());
+
+/**
+ * 设备分页（照多屏播放设备树底部那条「共 N 台 + 分页器」的做法）。
+ *
+ * 分页在**前端**做：后端 `map/channel-tree` 一次就把全量（上限 1000 通道）连同
+ * 设备分组一起给了，再按页去请求反而要多一轮往返。这里只切「当前渲染哪几台设备」，
+ * 展开状态、选中高亮都按 deviceId 记，翻页来回不会丢。
+ */
+const devicePageSize = 10;
+const devicePage = ref(1);
+const totalDevices = computed(() => devices.value.length);
+const maxDevicePage = computed(() => Math.max(1, Math.ceil(totalDevices.value / devicePageSize)));
+const pagedDevices = computed(() => {
+  const start = (devicePage.value - 1) * devicePageSize;
+  return devices.value.slice(start, start + devicePageSize);
+});
+
+function changeDevicePage(page: number) {
+  devicePage.value = Math.min(Math.max(1, page), maxDevicePage.value);
+}
 
 let requestSeq = 0;
 let keywordTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +105,8 @@ async function load() {
     devices.value = response.data?.devices || [];
     total.value = response.data?.total || 0;
     truncated.value = !!response.data?.truncated;
-    noCoordCount.value = response.data?.noCoordCount || 0;
+    // 换了搜索/状态后设备可能变少：当前页越界就收敛到最后一页，别停在一张空页上
+    if (devicePage.value > maxDevicePage.value) devicePage.value = maxDevicePage.value;
   } catch (error: any) {
     if (disposed || seq !== requestSeq) return;
     Message.error(error?.message || "点位加载失败");
@@ -103,7 +123,10 @@ defineExpose({ refresh });
 
 watch(
   () => props.status,
-  () => void load()
+  () => {
+    devicePage.value = 1;
+    void load();
+  }
 );
 
 // 顶部搜索框改了关键词，左栏要跟着走（双向同步，见 props.keyword 注释）
@@ -117,6 +140,8 @@ watch(
 
 watch(keyword, value => {
   emit("update:keyword", value);
+  // 搜新词要回到第一页：否则命中项在第 1 页、视图还停在第 5 页 ⇒ 看起来"没搜到"
+  devicePage.value = 1;
   clearTimeout(keywordTimer);
   keywordTimer = setTimeout(() => void load(), 300);
 });
@@ -157,7 +182,7 @@ onBeforeUnmount(() => {
 
     <a-spin :loading="loading" class="directory-tree-wrap">
       <div class="directory-tree" role="tree">
-        <template v-for="device in devices" :key="device.deviceId">
+        <template v-for="device in pagedDevices" :key="device.deviceId">
           <div class="directory-row directory-row-device">
             <button
               class="twist-button"
@@ -196,18 +221,30 @@ onBeforeUnmount(() => {
         </template>
         <div v-if="!loading && !devices.length" class="directory-empty">
           <template v-if="keyword.trim()">没有匹配的可定位通道</template>
-          <template v-else>当前范围还没有设置位置信息的通道<br />可在通道详情里手动标一个位置</template>
+          <template v-else>还没有设置位置信息的通道<br />可在通道详情里手动标一个位置</template>
         </div>
       </div>
     </a-spin>
 
-    <div v-if="truncated || noCoordCount > 0" class="mct-foot">
-      <a-tooltip v-if="truncated" content="命中点位过多，只列出前 1000 个；用搜索或范围收窄" position="top">
+    <div v-if="truncated" class="mct-foot">
+      <a-tooltip content="命中点位过多，只列出前 1000 个；用搜索收窄" position="top">
         <span class="mct-hint mct-hint-warn">点位过多，仅显示前 {{ total }} 个</span>
       </a-tooltip>
-      <a-tooltip v-if="noCoordCount > 0" content="这些通道没有经纬度，地图上没有点位；可在通道详情里设置位置" position="top">
-        <span class="mct-hint">另有 {{ noCoordCount }} 个通道未设置位置</span>
-      </a-tooltip>
+    </div>
+
+    <!-- 与多屏播放设备树同款：左边「共 N 台」、右边简易分页器。
+         分页按**设备**切（一台设备带多路通道，按通道切会把一台设备劈成两页）。 -->
+    <div class="tree-pagination" :aria-label="`共 ${totalDevices} 台设备`">
+      <span class="device-total">共 {{ totalDevices }} 台</span>
+      <a-pagination
+        simple
+        size="mini"
+        :current="devicePage"
+        :page-size="devicePageSize"
+        :total="Math.max(1, totalDevices)"
+        :disabled="totalDevices <= devicePageSize"
+        @change="changeDevicePage"
+      />
     </div>
   </aside>
 </template>
@@ -248,6 +285,27 @@ onBeforeUnmount(() => {
 
 .mct-hint-warn {
   color: var(--uvp-warning);
+}
+
+/* 底部分页条：与多屏播放设备树（ChannelSourceTree 的 .tree-pagination）同款观感 ——
+ * 左边「共 N 台」、右边简易分页器，顶上一条分隔线。 */
+.tree-pagination {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 25px;
+  padding: 0 12px;
+  border-top: 1px solid var(--uvp-panel-border);
+}
+
+.device-total {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--uvp-text-tertiary);
 }
 
 /* 与设备目录树共用一套观感（类名、间距、颜色变量都沿用 DirectoryPanel） */
