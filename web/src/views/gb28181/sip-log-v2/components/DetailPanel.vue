@@ -11,13 +11,14 @@ type DetailTab = "structured" | "raw" | "sdp" | "xml";
 const props = defineProps<{
   message: TraceMessageDetail | null;
   loading?: boolean;
+  initialTab?: DetailTab;
 }>();
 
 const emit = defineEmits<{
   (e: "step", delta: 1 | -1): void;
 }>();
 
-const detailTab = ref<DetailTab>("structured");
+const detailTab = ref<DetailTab>(props.initialTab ?? "structured");
 
 const parsedPayload = computed(() => (props.message ? parsePayload(props.message.payload) : null));
 

@@ -6,19 +6,25 @@ import { formatFullTime, highlightSipPayload } from "../helpers";
 
 // SSE 推送里的一条报文,payload 已在后端 RedactSIP 脱敏
 interface StreamMessage extends TraceMessageSummary {
-  payload: string;
-  sensitive: boolean;
+  payload?: string;
+  sensitive?: boolean;
 }
 
 const props = defineProps<{
   deviceIds?: string[];
   callId?: string;
+  messages?: StreamMessage[];
+  follow?: boolean;
 }>();
+
+const emit = defineEmits<{ select: [message: StreamMessage]; follow: [value: boolean] }>();
+const managed = computed(() => props.messages !== undefined);
 
 const paused = ref(false);
 const autoScroll = ref(true);
 const scrollRef = ref<HTMLElement | null>(null);
 const stream = ref<StreamMessage[]>([]);
+const displayed = computed(() => props.messages ?? stream.value);
 const connected = ref(false);
 let eventSource: EventSource | null = null;
 
@@ -66,7 +72,7 @@ function openStream() {
 }
 
 onMounted(() => {
-  openStream();
+  if (!managed.value) openStream();
 });
 
 onBeforeUnmount(() => {
@@ -77,6 +83,7 @@ onBeforeUnmount(() => {
 watch(
   () => [props.deviceIds, props.callId],
   () => {
+    if (managed.value) return;
     stream.value = [];
     openStream();
   },
@@ -85,9 +92,9 @@ watch(
 
 // 自动滚到底部
 watch(
-  () => stream.value.length,
+  () => [displayed.value.length, displayed.value.at(-1)?.eventId, props.follow],
   async () => {
-    if (paused.value || !autoScroll.value) return;
+    if (managed.value ? !props.follow : paused.value || !autoScroll.value) return;
     await nextTick();
     if (scrollRef.value) scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
   }
@@ -97,6 +104,7 @@ function onScroll() {
   if (!scrollRef.value) return;
   const el = scrollRef.value;
   autoScroll.value = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  if (managed.value) emit("follow", autoScroll.value);
 }
 
 function jumpToBottom() {
@@ -138,8 +146,8 @@ function headerLine(msg: StreamMessage): string {
 </script>
 
 <template>
-  <div class="terminal-view">
-    <div class="terminal-head">
+  <div class="terminal-view" :class="{ managed }">
+    <div v-if="!managed" class="terminal-head">
       <div class="terminal-dot-group">
         <span class="term-dot red" />
         <span class="term-dot yellow" />
@@ -167,20 +175,23 @@ function headerLine(msg: StreamMessage): string {
       </div>
     </div>
     <div ref="scrollRef" class="terminal-body" @scroll="onScroll">
-      <div v-if="!stream.length" class="terminal-empty mono">
+      <div v-if="!displayed.length" class="terminal-empty mono">
         $ tail -f sip-trace.log
         <br />
         <span class="dim"># 等待报文流入...</span>
       </div>
-      <div v-for="msg in stream" :key="msg.eventId" :class="['msg-block', `dir-${msg.direction}`]">
+      <div v-for="msg in displayed" :key="msg.eventId" :class="['msg-block', `dir-${msg.direction}`]">
         <div class="msg-meta mono">
           <span class="meta-time">{{ formatFullTime(msg.occurredAt) }}</span>
           <span :class="['meta-dir', msg.direction]">{{ headerLine(msg) }}</span>
         </div>
-        <pre class="msg-payload mono" v-html="highlightSipPayload(msg.payload)" />
+        <pre v-if="msg.payload !== undefined" class="msg-payload mono" v-html="highlightSipPayload(msg.payload)" />
+        <button v-else type="button" class="history-payload" @click="emit('select', msg)">
+          {{ msg.statusCode || msg.method }} · {{ msg.businessType }} · 点击查看历史报文原文
+        </button>
       </div>
     </div>
-    <div class="terminal-footer">
+    <div v-if="!managed" class="terminal-footer">
       <span class="mono">$ sip-trace-daemon --filter port=5060 --format=raw</span>
       <span class="footer-tip">滚动到底部恢复自动跟随 · 缓冲区保留最近 500 条</span>
     </div>
@@ -446,5 +457,72 @@ function headerLine(msg: StreamMessage): string {
 }
 .footer-tip {
   font-size: 11px;
+}
+
+/* Embedded console follows the application theme; the standalone terminal keeps its original skin. */
+.terminal-view.managed {
+  color: var(--uvp-text-primary);
+  background: var(--uvp-panel-bg);
+  border: 0;
+  border-radius: 0;
+}
+.managed .terminal-body {
+  padding: 8px 14px;
+  scrollbar-color: var(--uvp-scrollbar-thumb) transparent;
+}
+.managed .msg-block {
+  border-color: var(--uvp-panel-border);
+}
+.managed .msg-payload {
+  color: var(--uvp-text-primary);
+  word-break: normal;
+  white-space: pre;
+}
+.managed .meta-time,
+.managed .terminal-empty,
+.managed .terminal-empty .dim {
+  color: var(--uvp-text-tertiary);
+}
+.managed .meta-dir.inbound {
+  color: var(--uvp-success);
+}
+.managed .meta-dir.outbound {
+  color: var(--uvp-brand);
+}
+.managed .msg-payload :deep(.tok-method),
+.managed .msg-payload :deep(.tok-callid),
+.managed .msg-payload :deep(.tok-status-danger) {
+  color: var(--uvp-danger);
+}
+.managed .msg-payload :deep(.tok-uri),
+.managed .msg-payload :deep(.tok-uri-line),
+.managed .msg-payload :deep(.tok-ip),
+.managed .msg-payload :deep(.tok-status-info) {
+  color: var(--uvp-brand);
+}
+.managed .msg-payload :deep(.tok-header-key),
+.managed .msg-payload :deep(.tok-xml-tag),
+.managed .msg-payload :deep(.tok-sdp-key),
+.managed .msg-payload :deep(.tok-status-success) {
+  color: var(--uvp-success);
+}
+.managed .msg-payload :deep(.tok-number),
+.managed .msg-payload :deep(.tok-port),
+.managed .msg-payload :deep(.tok-status-warning) {
+  color: var(--uvp-warning);
+}
+.managed .msg-payload :deep(.tok-version),
+.managed .msg-payload :deep(.tok-xml-attr),
+.managed .msg-payload :deep(.tok-xml-string) {
+  color: var(--uvp-text-secondary);
+}
+.history-payload {
+  padding: 6px 0;
+  font: inherit;
+  color: var(--uvp-brand);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
 }
 </style>
