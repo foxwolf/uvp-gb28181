@@ -182,6 +182,11 @@ describe("OpenAPI client page", () => {
     });
     await flushPromises();
     expect(wrapper.findAll("th").map(cell => cell.text())).toContain("归属部门与数据范围");
+    expect(wrapper.findAll("th").map(cell => cell.text())).toContain("创建时间");
+    expect(wrapper.findAll("th").map(cell => cell.text())).toContain("修改时间");
+    // 台账要看得到「什么时候建的 / 最后一次改动」，且必须是格式化后的本地时间，
+    // 不能把 RFC3339 原串直接甩上来。
+    expect(wrapper.find(".openapi-client-table__time").text()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     // ⛔ 防回归：数据范围必须在这列里**看得见**（每个客户端各自配置的，
     //    不是全表统一的），否则操作员无从判断这个 AK 能碰到多少设备。
     //    以前这里写死"不含下级 / 共享设备"，对 dataScope=4 的客户端是错的。
@@ -223,12 +228,16 @@ describe("OpenAPI client page", () => {
   it("keeps the compact action column and semantic action colors", async () => {
     const source = await import("./index.vue?raw");
     expect(source.default).toContain('<a-table-column title="客户端" :width="240">');
-    expect(source.default).toContain('<a-table-column title="归属部门与数据范围" :width="230">');
+    expect(source.default).toContain('<a-table-column title="归属部门与数据范围" :width="180">');
     expect(source.default).toContain('<a-table-column title="负责人" :width="230">');
     expect(source.default).toContain('<a-table-column title="调用 / 观看限制" :width="190">');
     expect(source.default).toContain('<a-table-column title="认证状态" :width="120">');
     expect(source.default).toContain('<a-table-column title="密钥版本" data-index="secretVersion" :width="110" />');
+    expect(source.default).toContain('<a-table-column title="创建时间" :width="170">');
+    expect(source.default).toContain('<a-table-column title="修改时间" :width="170">');
     expect(source.default).toContain('<a-table-column title="操作" :width="290" align="center" fixed="right">');
+    // ⛔ minWidth 小于列宽和时 Arco 会等比压缩各列（不是横向滚动），新增列必须同步抬。
+    expect(source.default).toContain('const tableScroll = computed(() => ({ x: "100%", minWidth: 1700 }));');
     expect(source.default).toContain("justify-content: center");
     expect(source.default).toContain('<Ban :size="15" />');
     expect(source.default).toContain('<Eye :size="15" />');

@@ -36,6 +36,7 @@ import {
 import OpenAPIClientCreateDialog from "./OpenAPIClientCreateDialog.vue";
 import OpenAPIClientOverviewDialog from "./OpenAPIClientOverviewDialog.vue";
 import OpenAPISecretDialog from "./OpenAPISecretDialog.vue";
+import { formatClientTime as formatTime } from "./openapiClientTime";
 
 type StatusAction = "enable" | "disable" | "revoke";
 
@@ -78,7 +79,9 @@ const pagination = reactive({
   showPageSize: true,
   pageSizeOptions: [10, 20, 50, 100]
 });
-const tableScroll = computed(() => ({ x: "100%", minWidth: 1500 }));
+// ⛔ minWidth 必须 ≥ 各列宽之和（240+180+230+190+120+110+170+170+290=1700）：
+//    小于列宽和时 Arco 会把各列**等比压缩**到容器宽度，而不是横向滚动。
+const tableScroll = computed(() => ({ x: "100%", minWidth: 1700 }));
 
 const createVisible = ref(false);
 const createLoading = ref(false);
@@ -552,12 +555,17 @@ defineExpose({
                 <code class="openapi-client-table__ak">{{ record.ak }}</code>
               </template>
             </a-table-column>
-            <a-table-column title="归属部门与数据范围" :width="230">
+            <a-table-column title="归属部门与数据范围" :width="180">
               <template #cell="{ record }">
-                <span>{{ departmentName(record.ownerDeptId) }}</span>
-                <a-tag v-if="dataScopeLabel(record.dataScope)" size="small" class="openapi-client-table__scope">{{
-                  dataScopeLabel(record.dataScope)
-                }}</a-tag>
+                <!-- 部门名与数据范围标签分两行：并排时两者互相挤，部门名一长标签就被压走形 -->
+                <div class="openapi-client-table__owner">
+                  <span class="openapi-client-table__dept" :title="departmentName(record.ownerDeptId)">{{
+                    departmentName(record.ownerDeptId)
+                  }}</span>
+                  <a-tag v-if="dataScopeLabel(record.dataScope)" size="small" class="openapi-client-table__scope">{{
+                    dataScopeLabel(record.dataScope)
+                  }}</a-tag>
+                </div>
               </template>
             </a-table-column>
             <a-table-column title="负责人" :width="230">
@@ -588,6 +596,16 @@ defineExpose({
               >
             </a-table-column>
             <a-table-column title="密钥版本" data-index="secretVersion" :width="110" />
+            <a-table-column title="创建时间" :width="170">
+              <template #cell="{ record }"
+                ><span class="openapi-client-table__time">{{ formatTime(record.createdAt) }}</span></template
+              >
+            </a-table-column>
+            <a-table-column title="修改时间" :width="170">
+              <template #cell="{ record }"
+                ><span class="openapi-client-table__time">{{ formatTime(record.updatedAt) }}</span></template
+              >
+            </a-table-column>
             <a-table-column title="操作" :width="290" align="center" fixed="right">
               <template #cell="{ record }">
                 <div class="openapi-client-table__actions">
@@ -771,8 +789,30 @@ defineExpose({
   overflow-wrap: anywhere;
 }
 
+.openapi-client-table__owner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.openapi-client-table__dept {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-1);
+  white-space: nowrap;
+}
+
 .openapi-client-table__scope {
-  margin-left: 6px;
+  margin: 0;
+}
+
+.openapi-client-table__time {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-2);
+  white-space: nowrap;
 }
 
 .openapi-client-table__responsible,

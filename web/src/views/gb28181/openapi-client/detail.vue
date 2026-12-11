@@ -19,6 +19,7 @@ import {
   type OpenAPIScopeView
 } from "@/api/gb28181-openapi";
 import OpenAPICapabilityWorkbench from "./OpenAPICapabilityWorkbench.vue";
+import { formatClientTime as formatTime } from "./openapiClientTime";
 
 type DetailTab = "capabilities" | "logs";
 type AuditResultFilter = "all" | "success" | "failure";
@@ -382,16 +383,6 @@ function statusLabel(status: OpenAPIClientView["status"]) {
 
 function dataScopeLabel() {
   return OPENAPI_CLIENT_DATA_SCOPE_OPTIONS.find(option => option.value === client.value?.dataScope)?.label || "-";
-}
-
-function formatTime(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
-    date.getMinutes()
-  )}:${pad(date.getSeconds())}`;
 }
 </script>
 
