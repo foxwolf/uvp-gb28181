@@ -4754,11 +4754,12 @@ onUnmounted(() => {
                       <Camera :size="13" /></button
                   ></a-tooltip>
                   <a-tooltip content="查看详情" position="top"
-                    ><button class="icon-btn small framed" type="button" @click.stop="openDevice(item)"><Eye :size="13" /></button
+                    ><button class="icon-btn small framed detail" type="button" @click.stop="openDevice(item)">
+                      <Eye :size="13" /></button
                   ></a-tooltip>
                   <a-tooltip :content="item.online ? '刷新通道目录' : '设备离线,无法刷新'" position="top">
                     <button
-                      class="icon-btn small framed info uvp-refresh-btn"
+                      class="icon-btn small framed refresh uvp-refresh-btn"
                       type="button"
                       :disabled="refreshingCatalog[item.id] || !item.online || !canRefreshCatalog"
                       @click.stop="handleRefreshDeviceCatalog(item)"
@@ -7308,15 +7309,45 @@ onUnmounted(() => {
   background: #6b4f9b;
   border-color: #6b4f9b;
 }
-.icon-btn.framed.info {
-  color: var(--uvp-brand-cyan);
-  background: color-mix(in srgb, var(--uvp-brand-cyan) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--uvp-brand-cyan) 20%, var(--uvp-search-secondary-btn-border));
+
+/* ⭐ 卡片视图「查看详情」以前是裸 `.icon-btn.framed`（灰），一排按钮里就它没有身份
+   （老板 2026-12-11 截图：「查看详情按钮能换个颜色吗」）。按表格视图的色相分工给它**青**，
+   两个视图同一个动作同一个颜色。
+   ⛔ 顺手把卡片里的「刷新」从青（原 `.info`）让成**绿**：详情拿青之后两者左右相邻、
+   同属青绿族，13px 图标下会糊成「两个一样的青按钮」——之前订阅撞品牌蓝就被否过一次。 */
+.icon-btn.framed.detail {
+  color: #0f7490;
+  background: rgb(15 116 144 / 8%);
+  border: 1px solid rgb(15 116 144 / 22%);
 }
-.icon-btn.framed.info:hover {
+.icon-btn.framed.detail:hover:not(:disabled) {
   color: #ffffff;
-  background: var(--uvp-brand-cyan);
-  border-color: var(--uvp-brand-cyan);
+  background: #0f7490;
+  border-color: #0f7490;
+}
+.icon-btn.framed.refresh {
+  color: #15803d;
+  background: rgb(21 128 61 / 8%);
+  border: 1px solid rgb(21 128 61 / 22%);
+}
+.icon-btn.framed.refresh:hover:not(:disabled) {
+  color: #ffffff;
+  background: #15803d;
+  border-color: #15803d;
+}
+.icon-btn.framed.refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+:global(body[arco-theme="dark"] .icon-btn.framed.detail) {
+  color: #67e8f9;
+  background: rgb(103 232 249 / 12%);
+  border-color: rgb(103 232 249 / 28%);
+}
+:global(body[arco-theme="dark"] .icon-btn.framed.refresh) {
+  color: #4ade80;
+  background: rgb(74 222 128 / 12%);
+  border-color: rgb(74 222 128 / 28%);
 }
 .icon-btn.framed.warning {
   color: #f59e0b;

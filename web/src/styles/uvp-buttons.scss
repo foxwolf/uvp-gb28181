@@ -480,7 +480,7 @@
 //    而 hover 态因 `:not([disabled])` 抬到 0,3,0 才反超 ⇒ 只有悬浮才有色。
 // 修法：给图标键单独一条 0,2,1 的规则（`[class]` 抬一档 + `button` 元素一档），
 //      只写「色 / 底 / 边」，一个尺寸声明都不写（尺寸仍归页面的 .icon-btn 一族）。
-// ⚠️ 设备卡片那个 `.icon-btn.framed.info`（0,4,0）比这条高，仍走它自己的青蓝配色，不受影响。
+// ⚠️ 设备卡片那个 `.icon-btn.framed.refresh`（0,4,0）比这条高，仍走它自己的绿色配色，不受影响。
 button.uvp-refresh-btn[class]:where(.icon-btn, .icon-button, .tree-icon-button) {
   color: var(--uvp-refresh-btn-text);
   background: var(--uvp-refresh-btn-bg);
