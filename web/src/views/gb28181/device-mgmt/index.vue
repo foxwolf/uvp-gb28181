@@ -1240,6 +1240,64 @@ async function loadPtzTypeDict() {
 }
 
 /**
+ * 定位预览针：从左侧通道树点过来时，**起飞前**先把目标点位钉在地图上。
+ *
+ * ⛔⛔ 为什么必须有它：地图点位是「按当前视野查 + moveend 才重画」的（见 loadMapData）。
+ *    flyTo 动画期间一次 moveend 都不会来，而目标点所在的视野**还没被查过** ⇒
+ *    整段动画里地图上一个摄像头图标都没有，镜头落位、请求回来之后才"啪"地冒出来。
+ *    用户看到的就是「点了通道，地图空着飞半天，最后突然出现一个点」。
+ *    预览针在起飞前钉好，跟着地图一起飞，动画全程都看得见。
+ * ⛔ 不能塞进 `mapMarkers`：那个 Map 的键就是通道 id，真实点位回来时会用同一个键再
+ *    `set` 一遍，旧元素不会被 remove ⇒ DOM 里留一个永远摘不掉的幽灵图标。
+ * ⛔ 退役时机是「**起飞之后**那次数据已经回来、且查到了这个通道」，不是 moveend ——
+ *    moveend 到接口返回之间还有几百毫秒，那时收针等于原样复现这个 bug。
+ */
+type LocatePin = { marker: MarkerPoint; longitude: number; latitude: number };
+let locatePins: LocatePin[] = [];
+let locatePinMarkers: MapLibreMarker[] = [];
+/** 登记预览针时的数据代次：只有比它更新的数据才算"真实点位回来了"。 */
+let locatePinDataSeq = 0;
+
+/** 摘掉一个标记点。图标是 Vue 渲染进去的，只 remove 元素不会卸载 vnode。 */
+function disposeMapMarker(marker: MapLibreMarker) {
+  const icon = marker.getElement().querySelector(".map-channel-pip");
+  if (icon) render(null, icon);
+  marker.remove();
+}
+
+function removeLocatePinMarkers() {
+  locatePinMarkers.forEach(disposeMapMarker);
+  locatePinMarkers = [];
+}
+
+function clearLocatePins() {
+  removeLocatePinMarkers();
+  locatePins = [];
+}
+
+function drawLocatePins() {
+  removeLocatePinMarkers();
+  if (!mapInstance || !locatePins.length) return;
+  // 起飞前那一轮渲染（数据还是旧的）不能收针，否则目标本来就在视野里时等于没钉
+  if (mapDataSeq > locatePinDataSeq) {
+    locatePins = locatePins.filter(pin => !markers.value.some(item => item.id === pin.marker.id));
+  }
+  locatePinMarkers = locatePins.map(pin => {
+    const element = createMarkerElement(pin.marker, undefined, { longitude: pin.longitude, latitude: pin.latitude });
+    element.classList.add("is-locate-pin");
+    return new MapLibreMarker({ element, anchor: "center" }).setLngLat([pin.longitude, pin.latitude]).addTo(mapInstance!);
+  });
+}
+
+/** 起飞前登记目标点位（一次定位可以有多路，例如按设备框住它的全部通道）。 */
+function setLocatePins(pins: LocatePin[]) {
+  clearLocatePins();
+  locatePins = pins;
+  locatePinDataSeq = mapDataSeq;
+  drawLocatePins();
+}
+
+/**
  * 左栏点通道 → 飞到那个点，并弹出点位卡片（播放 / 轨迹 / 改位置都在卡片上）。
  *
  * ⛔ 坐标必须由通道自带：markers 是**按视野**查的，视野外的通道在 markers 里根本不存在，
@@ -1248,21 +1306,21 @@ async function loadPtzTypeDict() {
  */
 function locateMapChannel(channel: MapTreeChannel) {
   if (!mapInstance) return;
+  const point = {
+    id: channel.id,
+    channelId: channel.channelId,
+    deviceId: channel.deviceId,
+    name: channel.name,
+    status: channel.status
+  };
+  // 先钉图标再起飞：否则整段飞行动画里地图上没有这个点位（见 LocatePin）
+  setLocatePins([{ marker: point, longitude: channel.longitude, latitude: channel.latitude }]);
   mapInstance.flyTo({
     center: [channel.longitude, channel.latitude],
     zoom: Math.max(mapInstance.getZoom(), mapSinglePointFitZoom),
     essential: true
   });
-  openMarkerCard(
-    {
-      id: channel.id,
-      channelId: channel.channelId,
-      deviceId: channel.deviceId,
-      name: channel.name,
-      status: channel.status
-    },
-    { longitude: channel.longitude, latitude: channel.latitude }
-  );
+  openMarkerCard(point, { longitude: channel.longitude, latitude: channel.latitude });
 }
 
 /** 左栏点设备：只有一个点位就直接飞过去，多个就框住它们（执法仪通常只有一路）。 */
@@ -1272,6 +1330,20 @@ function focusMapDevice(device: MapTreeDevice) {
     locateMapChannel(device.channels[0]);
     return;
   }
+  // 多路设备同样要先钉针：fitBounds 也是一段动画，期间视野数据还没回来
+  setLocatePins(
+    device.channels.map(channel => ({
+      marker: {
+        id: channel.id,
+        channelId: channel.channelId,
+        deviceId: channel.deviceId,
+        name: channel.name,
+        status: channel.status
+      },
+      longitude: channel.longitude,
+      latitude: channel.latitude
+    }))
+  );
   const bounds = new LngLatBounds();
   device.channels.forEach(channel => bounds.extend([channel.longitude, channel.latitude]));
   mapInstance.fitBounds(bounds, { padding: 80, maxZoom: mapSinglePointFitZoom, essential: true });
@@ -1509,14 +1581,12 @@ function searchMapCameras() {
 }
 
 function removeMapMarkers() {
-  mapMarkers.forEach(marker => {
-    const icon = marker.getElement().querySelector(".map-channel-pip");
-    if (icon) render(null, icon);
-    marker.remove();
-  });
+  mapMarkers.forEach(disposeMapMarker);
   mapMarkers.clear();
   mapClusters.forEach(marker => marker.remove());
   mapClusters.clear();
+  // 定位预览针也要摘：它的使命到「真实点位画出来」为止，重绘时由 drawLocatePins 重新钉
+  removeLocatePinMarkers();
 }
 
 function destroyMap() {
@@ -1546,6 +1616,8 @@ function destroyMap() {
   // 选点态跨实例不保留：reset 掉状态、摘掉针、恢复光标（否则重建后的地图还是十字准星）
   stopMapCenterPicking();
   removeMapMarkers();
+  // 预览针状态跨实例不保留：留着下次建图会对着旧坐标钉一个幽灵图标
+  clearLocatePins();
   mapInstance?.remove();
   mapInstance = null;
   mapReady.value = false;
@@ -1795,6 +1867,9 @@ function renderMapOverlays() {
           .addTo(mapInstance!)
       );
     });
+    // ⛔ 两个分支都画完之后才能补定位针：它在任何层级都要以「图标」出现，
+    //    不能被聚合成气泡（用户点的是某一台通道，看到一个写着 3 的球等于没定位）。
+    drawLocatePins();
     return;
   }
   // 按屏幕距离合并会遮挡彼此的标记；数量仍是通道数，不按设备或坐标去重。
@@ -1851,6 +1926,7 @@ function renderMapOverlays() {
       new MapLibreMarker({ element, anchor: "center" }).setLngLat([marker.longitude, marker.latitude]).addTo(mapInstance!)
     );
   });
+  drawLocatePins();
 }
 
 // ── 从地图卡片起播 ─────────────────────────────────────────────────────
@@ -8832,6 +8908,17 @@ $status-online: #10b981;
   color: #ffffff;
   background: rgb(8 132 117 / 94%);
   border-color: rgb(178 255 238 / 92%);
+}
+
+/* 定位预览针：起飞前钉在目标通道上的那一个图标（见 setLocatePins）。
+ * 加一圈淡青辉光，一是让它压在聚合气泡之上，二是让用户一眼看出「这就是要去的地方」。
+ * 真实点位回来接管后它就被摘掉，所以这圈辉光只在飞行途中出现。 */
+:deep(.map-channel-marker.is-locate-pin) {
+  z-index: 3;
+  box-shadow:
+    0 0 0 5px rgb(8 132 117 / 20%),
+    0 0 0 1px rgb(4 23 35 / 35%),
+    0 2px 6px rgb(0 0 0 / 34%);
 }
 
 :deep(.map-channel-pip) {

@@ -1438,6 +1438,50 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
+  it("点通道后飞行动画期间就钉好目标图标，不用等 moveend", async () => {
+    // 点位是「按视野查 + moveend 才重画」的：flyTo 动画期间一次 moveend 都不会来，
+    // 目标所在视野也还没被查过 ⇒ 早先整段动画里地图上一个摄像头图标都没有，
+    // 镜头落位、请求回来后才"啪"地冒出来（用户原话：缩放过程中标记点一直不显示）。
+    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    const wrapper = mountPage();
+    await flushPromises();
+    const map = mapInstances.at(-1)!;
+    // 模拟"飞行还没结束"：只记调用、不落位（真实地图此刻不会发 moveend）
+    map.flyTo = (options: { center: [number, number]; zoom: number }) => {
+      map.flyToCalls.push(options);
+    };
+    markerInstances.length = 0;
+
+    await wrapper.get('[data-testid="map-tree-locate"]').trigger("click");
+    await flushPromises();
+
+    const pins = markerInstances.filter(instance => instance.element.classList.contains("is-locate-pin"));
+    expect(pins).toHaveLength(1);
+    expect(pins[0].lngLat).toEqual([117.05, 36.685]);
+    // 必须是完整的通道图标，不能是个空壳
+    expect(pins[0].element.querySelector(".map-channel-pip")).not.toBeNull();
+    wrapper.unmount();
+  });
+
+  it("落位后由真实点位接管，预览针不留在图上", async () => {
+    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+    api.listMapMarkers
+      .mockReset()
+      .mockResolvedValue(
+        okList(1, [{ ...coordinatedChannel, id: 3539, longitude: 117.05, latitude: 36.685, deviceId: "34020000002000000001" }])
+      );
+    const wrapper = mountPage();
+    await flushPromises();
+    markerInstances.length = 0;
+
+    await wrapper.get('[data-testid="map-tree-locate"]').trigger("click");
+    await flushPromises();
+
+    // 同一点上留两个图标（针 + 真点位）是这次最容易踩的回归
+    expect(markerInstances.map(instance => instance.element.className)).toEqual(["map-channel-marker online"]);
+    wrapper.unmount();
+  });
+
   it("地图左栏点设备：多个点位用包围盒框住", async () => {
     window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
     const wrapper = mountPage();
