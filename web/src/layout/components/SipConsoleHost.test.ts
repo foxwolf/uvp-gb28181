@@ -67,8 +67,44 @@ describe("SIP floating console host", () => {
     wrapper.unmount();
   });
 
+  it("closes on Escape, releases the stream and leaves background Escape handlers untouched when closed", async () => {
+    const wrapper = mount(SipConsoleHost, { global: { stubs: { teleport: true, DetailPanel: true, TerminalView: true } } });
+    const store = useSipConsoleStore();
+    store.open({ deviceId: "device-a", name: "北门设备" });
+    await flushPromises();
+    const backgroundKeydown = vi.fn();
+    window.addEventListener("keydown", backgroundKeydown);
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(store.device).not.toBeNull();
+      backgroundKeydown.mockClear();
+      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      document.dispatchEvent(escape);
+      await flushPromises();
+      expect(store.device).toBeNull();
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+      expect(Source.all[0].closed).toBe(true);
+      expect(escape.defaultPrevented).toBe(true);
+      expect(backgroundKeydown).not.toHaveBeenCalled();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(backgroundKeydown).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+      store.open({ deviceId: "device-b", name: "南门设备" });
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(store.device?.deviceId).toBe("device-b");
+    } finally {
+      window.removeEventListener("keydown", backgroundKeydown);
+      wrapper.unmount();
+    }
+  });
+
   it("drags from the title area, clamps to the viewport, and exposes native resize", async () => {
     const source = readFileSync(resolve(process.cwd(), "src/layout/components/SipConsoleHost.vue"), "utf8");
+    expect(source).toContain("right: 24px");
+    expect(source).toContain("width: min(460px, calc(100vw - 296px))");
+    expect(source).toContain("console-action--pause");
+    expect(source).toContain("console-action--clear");
+    expect(source).toContain("console-action--download");
     const wrapper = mount(SipConsoleHost, { global: { stubs: { DetailPanel: true, TerminalView: true } } });
     useSipConsoleStore().open({ deviceId: "device-a", name: "北门设备" });
     await flushPromises();

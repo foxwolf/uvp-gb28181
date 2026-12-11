@@ -3,7 +3,15 @@ import { computed, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { ArrowDown, ArrowUp, Code2, Copy, FileText, List } from "lucide-vue-next";
 import type { TraceMessageDetail } from "@/api/gb28181-trace";
-import { highlightSdp, highlightSipHeaderValue, highlightSipPayload, highlightXml, isKeyHeader, parsePayload } from "../helpers";
+import {
+  formatXmlForDisplay,
+  highlightSdp,
+  highlightSipHeaderValue,
+  highlightSipPayload,
+  highlightXml,
+  isKeyHeader,
+  parsePayload
+} from "../helpers";
 import { writeTextToClipboard } from "@/utils/app";
 
 type DetailTab = "structured" | "raw" | "sdp" | "xml";
@@ -43,7 +51,7 @@ const sdpHtml = computed(() => {
 
 const xmlHtml = computed(() => {
   if (!parsedPayload.value) return "";
-  return highlightXml(parsedPayload.value.body);
+  return highlightXml(formatXmlForDisplay(parsedPayload.value.body));
 });
 
 const startLineHtml = computed(() => {
@@ -56,7 +64,7 @@ const startLineHtml = computed(() => {
 const structuredBodyHtml = computed(() => {
   if (!parsedPayload.value) return "";
   const type = parsedPayload.value.bodyType;
-  if (type === "xml") return highlightXml(parsedPayload.value.body);
+  if (type === "xml") return highlightXml(formatXmlForDisplay(parsedPayload.value.body));
   if (type === "sdp") return highlightSdp(parsedPayload.value.body);
   return "";
 });

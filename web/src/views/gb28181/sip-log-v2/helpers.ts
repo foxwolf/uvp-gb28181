@@ -48,6 +48,15 @@ export function methodLabel(message: TraceMessage): string {
   return message.method || message.cseqMethod || "?";
 }
 
+export function messageBusinessLabel(
+  message: Pick<TraceMessage, "businessType" | "method" | "cseqMethod" | "statusCode" | "malformed">
+): string {
+  if (message.malformed) return "报文解析失败";
+  if (message.businessType && message.businessType !== "未知业务") return message.businessType;
+  const method = message.cseqMethod || message.method || "SIP";
+  return `${method} ${message.statusCode ? "应答" : "请求"}`;
+}
+
 export type StatusTone = "success" | "warning" | "danger" | "neutral" | "info" | "accent";
 
 export function statusTone(code: number): StatusTone {
@@ -282,6 +291,119 @@ export function highlightSipPayload(payload: string): string {
     }
   }
   return result.join("\n");
+}
+
+function readXmlMarkupEnd(text: string, start: number, doctype: boolean): number {
+  let quote = "";
+  let subsetDepth = 0;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (quote) {
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (doctype && char === "[") subsetDepth++;
+    else if (doctype && char === "]") subsetDepth--;
+    else if (char === ">" && subsetDepth === 0) return index + 1;
+  }
+  return -1;
+}
+
+function tokenizeXml(text: string): string[] | null {
+  const tokens: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== "<") {
+      const nextMarkup = text.indexOf("<", index);
+      const end = nextMarkup < 0 ? text.length : nextMarkup;
+      tokens.push(text.slice(index, end));
+      index = end;
+      continue;
+    }
+
+    let end = -1;
+    if (text.startsWith("<!--", index)) {
+      const marker = text.indexOf("-->", index + 4);
+      if (marker >= 0) end = marker + 3;
+    } else if (text.startsWith("<![CDATA[", index)) {
+      const marker = text.indexOf("]]>", index + 9);
+      if (marker >= 0) end = marker + 3;
+    } else if (text.startsWith("<?", index)) {
+      const marker = text.indexOf("?>", index + 2);
+      if (marker >= 0) end = marker + 2;
+    } else {
+      end = readXmlMarkupEnd(text, index, /^<!DOCTYPE\b/i.test(text.slice(index)));
+    }
+    if (end < 0) return null;
+    tokens.push(text.slice(index, end));
+    index = end;
+  }
+  return tokens;
+}
+
+function xmlElementName(tag: string): string {
+  return /^<\/?([^\s/>]+)/.exec(tag)?.[1]?.replace(/^</, "") ?? "";
+}
+
+function hasBalancedXmlElements(tokens: string[]): boolean {
+  const stack: string[] = [];
+  let roots = 0;
+  for (const token of tokens) {
+    if (!token.startsWith("<") || /^<\?|^<!/.test(token)) continue;
+    if (/^<\//.test(token)) {
+      if (stack.pop() !== xmlElementName(token)) return false;
+      continue;
+    }
+    if (!stack.length) roots++;
+    if (!/\/\s*>$/.test(token)) stack.push(xmlElementName(token));
+  }
+  return stack.length === 0 && roots === 1;
+}
+
+/** Pretty-print XML for the detail view only; the raw SIP tab remains byte-for-byte unchanged. */
+export function formatXmlForDisplay(text: string): string {
+  const source = text.trim();
+  const tokens = tokenizeXml(source);
+  if (!tokens || !hasBalancedXmlElements(tokens)) return text;
+
+  const lines: string[] = [];
+  let depth = 0;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (!token.startsWith("<")) {
+      if (token.trim()) lines.push(`${"  ".repeat(depth)}${token.trim()}`);
+      continue;
+    }
+    if (/^<\//.test(token)) {
+      depth = Math.max(0, depth - 1);
+      lines.push(`${"  ".repeat(depth)}${token.trim()}`);
+      continue;
+    }
+    if (/^<\?|^<!/.test(token) || /\/\s*>$/.test(token)) {
+      lines.push(`${"  ".repeat(depth)}${token.trim()}`);
+      continue;
+    }
+
+    const nextText = tokens[index + 1];
+    const nextClose = tokens[index + 2];
+    if (
+      nextText !== undefined &&
+      !nextText.startsWith("<") &&
+      nextClose?.startsWith("</") &&
+      xmlElementName(nextClose) === xmlElementName(token)
+    ) {
+      lines.push(`${"  ".repeat(depth)}${token}${nextText}${nextClose}`.trimEnd());
+      index += 2;
+      continue;
+    }
+    lines.push(`${"  ".repeat(depth)}${token.trim()}`);
+    depth++;
+  }
+  return lines.join("\n");
 }
 
 export function highlightXml(text: string): string {

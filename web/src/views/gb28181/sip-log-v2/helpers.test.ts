@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareOccurredAt } from "./helpers";
+import { compareOccurredAt, formatXmlForDisplay, messageBusinessLabel } from "./helpers";
 
 // 会话详情页的时序图依赖这个比较器：报文时间戳是 RFC3339Nano，
 // 用 Date（毫秒）重排会把同一毫秒内的请求/应答顺序抹平。
@@ -48,5 +48,40 @@ describe("compareOccurredAt", () => {
       "2026-10-29T03:45:06.050262081Z",
       "2026-10-29T03:45:06.055417132Z"
     ]);
+  });
+});
+
+describe("formatXmlForDisplay", () => {
+  it("indents nested elements and keeps simple element text on its own line", () => {
+    const xml =
+      '<?xml version="1.0" encoding="GB18030"?><Notify><CmdType>MobilePosition</CmdType><SN>566</SN><DeviceID>34020000001320000001</DeviceID></Notify>';
+    expect(formatXmlForDisplay(xml)).toBe(
+      '<?xml version="1.0" encoding="GB18030"?>\n<Notify>\n  <CmdType>MobilePosition</CmdType>\n  <SN>566</SN>\n  <DeviceID>34020000001320000001</DeviceID>\n</Notify>'
+    );
+  });
+
+  it("handles namespaced tags, attributes containing angle brackets, comments and cdata", () => {
+    const xml = '<root xmlns:x="urn:test"><x:item value="a>b">left<![CDATA[<raw>]]>right</x:item><!--done--></root>';
+    expect(formatXmlForDisplay(xml)).toBe(
+      '<root xmlns:x="urn:test">\n  <x:item value="a>b">\n    left\n    <![CDATA[<raw>]]>\n    right\n  </x:item>\n  <!--done-->\n</root>'
+    );
+  });
+
+  it("leaves malformed XML visible instead of returning a partial formatted body", () => {
+    const malformed = "<Notify><CmdType>Catalog</Notify";
+    expect(formatXmlForDisplay(malformed)).toBe(malformed);
+    const mismatched = "<Notify><CmdType>Catalog</SN></Notify>";
+    expect(formatXmlForDisplay(mismatched)).toBe(mismatched);
+  });
+});
+
+describe("messageBusinessLabel", () => {
+  it("preserves a correlated business and describes unclassified responses without guessing", () => {
+    const response = { businessType: "未知业务", statusCode: 200, cseqMethod: "MESSAGE", method: "MESSAGE", malformed: false };
+    expect(messageBusinessLabel(response)).toBe("MESSAGE 应答");
+    expect(messageBusinessLabel({ ...response, businessType: "心跳保持" })).toBe("心跳保持");
+    expect(messageBusinessLabel({ ...response, statusCode: 0 })).toBe("MESSAGE 请求");
+    expect(messageBusinessLabel({ ...response, malformed: true })).toBe("报文解析失败");
+    expect(messageBusinessLabel({ ...response, businessType: "", method: "", cseqMethod: "" })).toBe("SIP 应答");
   });
 });

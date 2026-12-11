@@ -21,7 +21,7 @@ import { useSipConsoleStore } from "@/store/modules/sip-console";
 import { registerUserLogoutCleanup } from "@/store/modules/user";
 import { hasPermission } from "@/hooks/usePermission";
 import { useDeviceSipFeed, type FeedMessage, type FeedStatus } from "@/views/gb28181/sip-log-v2/useDeviceSipFeed";
-import { formatFullTime } from "@/views/gb28181/sip-log-v2/helpers";
+import { formatFullTime, messageBusinessLabel } from "@/views/gb28181/sip-log-v2/helpers";
 import DetailPanel from "@/views/gb28181/sip-log-v2/components/DetailPanel.vue";
 import TerminalView from "@/views/gb28181/sip-log-v2/components/TerminalView.vue";
 import { clampPanelPosition, movePanelPosition } from "./floatingPanelGeometry";
@@ -51,6 +51,7 @@ const consoleRef = ref<HTMLElement | null>(null);
 const panelPosition = ref<{ left: number | null; top: number | null }>({ left: null, top: null });
 const panelStyle = computed(() => ({
   left: panelPosition.value.left === null ? undefined : `${panelPosition.value.left}px`,
+  right: panelPosition.value.left === null ? undefined : "auto",
   top: panelPosition.value.top === null ? undefined : `${panelPosition.value.top}px`,
   bottom: panelPosition.value.top === null ? undefined : "auto"
 }));
@@ -122,10 +123,19 @@ watch(
   { flush: "post" }
 );
 window.addEventListener("resize", keepPanelInViewport);
+function handleEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !store.device || event.isComposing) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  stopDrag();
+  store.close();
+}
+window.addEventListener("keydown", handleEscape, true);
 onScopeDispose(() => {
   stopDrag();
   resizeObserver?.disconnect();
   window.removeEventListener("resize", keepPanelInViewport);
+  window.removeEventListener("keydown", handleEscape, true);
 });
 const statusText: Record<FeedStatus, string> = {
   idle: "未连接",
@@ -175,7 +185,7 @@ function download() {
     "# SIP 日志（脱敏）；仅包含当前缓冲，历史原文按需加载，缺失原文以摘要标明。",
     ...feed.messages.value.map(
       message =>
-        `[${formatFullTime(message.occurredAt)}] ${message.direction === "inbound" ? "设备 → 平台" : "平台 → 设备"} ${message.transport} ${message.deviceId} Call-ID=${message.callId} CSeq=${message.cseq} ${message.cseqMethod}\n${message.payload ?? `[原文未加载] ${message.method} ${message.statusCode || ""} ${message.businessType}`}`
+        `[${formatFullTime(message.occurredAt)}] ${message.direction === "inbound" ? "设备 → 平台" : "平台 → 设备"} ${message.transport} ${message.deviceId} Call-ID=${message.callId} CSeq=${message.cseq} ${message.cseqMethod}\n${message.payload ?? `[原文未加载] ${message.method} ${message.statusCode || ""} ${messageBusinessLabel(message)}`}`
     )
   ].join("\n\n");
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -236,16 +246,22 @@ function configure() {
             >
           </div>
           <span class="toolbar-spacer" />
-          <a-button size="mini" :disabled="unavailable" @click="feed.togglePause()"
+          <a-button class="console-action console-action--pause" size="mini" :disabled="unavailable" @click="feed.togglePause()"
             ><Play v-if="paused" :size="13" /><Pause v-else :size="13" />{{
               paused ? `恢复${pending ? ` (${pending})` : ""}` : "暂停显示"
             }}</a-button
           >
-          <a-button size="mini" aria-label="清空窗口日志" title="仅清空当前窗口" @click="feed.clear()"
+          <a-button
+            class="console-action console-action--clear"
+            size="mini"
+            aria-label="清空窗口日志"
+            title="仅清空当前窗口"
+            @click="feed.clear()"
             ><Eraser :size="13"
           /></a-button>
           <a-button
             v-if="canExport"
+            class="console-action console-action--download"
             size="mini"
             aria-label="下载窗口日志"
             title="下载当前缓冲的脱敏日志"
@@ -310,7 +326,7 @@ function configure() {
                 <strong>{{
                   message.statusCode ? `${message.statusCode} ${message.cseqMethod || message.method}` : message.method
                 }}</strong>
-                <span class="business">{{ message.businessType || "未知业务" }}</span>
+                <span class="business">{{ messageBusinessLabel(message) }}</span>
                 <small>{{ message.deviceId === deviceId ? "设备" : message.deviceId }} · CSeq {{ message.cseq }}</small>
               </button>
             </div>
@@ -349,17 +365,17 @@ function configure() {
 <style scoped>
 .sip-console {
   position: fixed;
-  bottom: 20px;
-  left: calc(var(--uvp-sidebar-width, 256px) + 20px);
+  top: 88px;
+  right: 24px;
   z-index: 1050;
   display: flex;
   flex-direction: column;
-  width: min(780px, calc(100vw - 296px));
+  width: min(460px, calc(100vw - 296px));
   min-width: 380px;
   max-width: calc(100vw - 296px);
-  height: min(710px, calc(100dvh - 90px));
+  height: min(710px, calc(100dvh - 112px));
   min-height: 360px;
-  max-height: calc(100dvh - 90px);
+  max-height: calc(100dvh - 112px);
   overflow: hidden;
   color: var(--uvp-text-primary);
   resize: both;
@@ -456,6 +472,34 @@ function configure() {
   display: inline-flex;
   gap: 5px;
   align-items: center;
+}
+.console-toolbar :deep(.console-action) {
+  border-style: solid;
+  border-width: 1px;
+}
+.console-toolbar :deep(.console-action--pause) {
+  color: var(--uvp-brand);
+  background: var(--uvp-brand-soft);
+  border-color: var(--uvp-brand);
+}
+.console-toolbar :deep(.console-action--pause:hover:not(:disabled)) {
+  background: var(--uvp-brand-soft);
+}
+.console-toolbar :deep(.console-action--clear) {
+  color: var(--uvp-warning);
+  background: var(--uvp-warning-soft);
+  border-color: var(--uvp-warning);
+}
+.console-toolbar :deep(.console-action--clear:hover:not(:disabled)) {
+  background: var(--uvp-warning-soft);
+}
+.console-toolbar :deep(.console-action--download) {
+  color: var(--uvp-success);
+  background: var(--uvp-success-soft);
+  border-color: var(--uvp-success);
+}
+.console-toolbar :deep(.console-action--download:hover:not(:disabled)) {
+  background: var(--uvp-success-soft);
 }
 .console-warning {
   display: flex;
@@ -605,14 +649,15 @@ function configure() {
 
 @media (width <= 700px) {
   .sip-console {
-    bottom: 8px;
+    top: 72px;
+    right: 8px;
     left: 8px;
     width: calc(100vw - 16px);
     min-width: 280px;
     max-width: calc(100vw - 16px);
-    height: min(710px, calc(100dvh - 68px));
+    height: min(710px, calc(100dvh - 84px));
     min-height: 320px;
-    max-height: calc(100dvh - 68px);
+    max-height: calc(100dvh - 84px);
   }
   .sip-console.minimized {
     width: calc(100vw - 16px);

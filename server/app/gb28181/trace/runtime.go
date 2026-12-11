@@ -41,6 +41,7 @@ type Module struct {
 	diagnosis         *diagnosis.Service
 	diagnosisFallback diagnosis.HealthSnapshot
 	streamHub         *StreamHub
+	liveBusiness      liveBusinessCache
 	// platformAddr 是 SIP 服务实际的 AdvertiseIP:Port,用于替换采集拿到的
 	// wildcard socket 地址([::]:5062 / 0.0.0.0:5062),这样 Source/Destination
 	// 显示给用户的是真实的平台端点而不是绑定通配符。

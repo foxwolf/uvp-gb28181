@@ -65,4 +65,21 @@ describe("DetailPanel structured view", () => {
     expect(firstRow.get("dd").text()).toBe("SIP/2.0/UDP 192.168.10.205:5060;rport");
     expect(firstRow.get("dd").text()).not.toContain("Via:");
   });
+
+  it("indents XML in both structured and XML views while preserving raw SIP", async () => {
+    const wrapper = mountPanel();
+    const formatted = "<Notify>\n  <CmdType>Keepalive</CmdType>\n</Notify>";
+    expect(wrapper.get(".body-code").element.textContent).toBe(formatted);
+    await wrapper
+      .findAll(".detail-tab")
+      .find(tab => tab.text() === "XML")!
+      .trigger("click");
+    expect(wrapper.get(".raw-code").element.textContent).toBe(formatted);
+    await wrapper
+      .findAll(".detail-tab")
+      .find(tab => tab.text() === "原文")!
+      .trigger("click");
+    expect(wrapper.get(".raw-code").element.textContent).toContain("<Notify><CmdType>Keepalive</CmdType></Notify>");
+    expect(wrapper.props("message")?.payload).toBe(payload);
+  });
 });

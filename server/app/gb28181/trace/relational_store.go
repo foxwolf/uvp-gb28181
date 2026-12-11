@@ -153,25 +153,8 @@ func correlateEmptyBodyResponses(ctx context.Context, tx *gorm.DB, events []Stor
 				matches = append(matches, candidate)
 			}
 		}
-		if len(matches) == 0 {
-			continue
-		}
-		business := rowBusiness(matches[0])
-		if business.Code == BusinessUnknown || business.Confidence == "none" {
-			continue
-		}
-		conflict := false
-		for _, candidate := range matches[1:] {
-			other := rowBusiness(candidate)
-			if other.Code != business.Code || other.Label != business.Label || other.Confidence == "none" {
-				conflict = true
-				break
-			}
-			if other.Confidence == "high" {
-				business.Confidence = "high"
-			}
-		}
-		if conflict {
+		business, ok := uniqueRequestBusiness(matches)
+		if !ok {
 			continue
 		}
 		rows[responseIndex].BusinessCode = string(business.Code)
@@ -179,6 +162,26 @@ func correlateEmptyBodyResponses(ctx context.Context, tx *gorm.DB, events []Stor
 		rows[responseIndex].BusinessConfidence = business.Confidence
 	}
 	return nil
+}
+
+func uniqueRequestBusiness(matches []gbmodels.GbSipTraceMessage) (businessClassification, bool) {
+	if len(matches) == 0 {
+		return businessClassification{}, false
+	}
+	business := rowBusiness(matches[0])
+	if business.Code == BusinessUnknown || business.Confidence == "none" {
+		return businessClassification{}, false
+	}
+	for _, candidate := range matches[1:] {
+		other := rowBusiness(candidate)
+		if other.Code != business.Code || other.Label != business.Label || other.Confidence == "none" {
+			return businessClassification{}, false
+		}
+		if other.Confidence == "high" {
+			business.Confidence = "high"
+		}
+	}
+	return business, true
 }
 
 func (s *RelationalStore) Prune(ctx context.Context, cutoff time.Time, batchSize int) (int64, error) {

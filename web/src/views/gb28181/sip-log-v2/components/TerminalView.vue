@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CircleDot, Download, Eraser, Pause, Play } from "lucide-vue-next";
 import { buildTraceStreamUrl, type TraceMessageSummary } from "@/api/gb28181-trace";
-import { formatFullTime, highlightSipPayload } from "../helpers";
+import { formatFullTime, highlightSipPayload, messageBusinessLabel } from "../helpers";
 
 // SSE 推送里的一条报文,payload 已在后端 RedactSIP 脱敏
 interface StreamMessage extends TraceMessageSummary {
@@ -187,7 +187,7 @@ function headerLine(msg: StreamMessage): string {
         </div>
         <pre v-if="msg.payload !== undefined" class="msg-payload mono" v-html="highlightSipPayload(msg.payload)" />
         <button v-else type="button" class="history-payload" @click="emit('select', msg)">
-          {{ msg.statusCode || msg.method }} · {{ msg.businessType }} · 点击查看历史报文原文
+          {{ msg.statusCode || msg.method }} · {{ messageBusinessLabel(msg) }} · 点击查看历史报文原文
         </button>
       </div>
     </div>
