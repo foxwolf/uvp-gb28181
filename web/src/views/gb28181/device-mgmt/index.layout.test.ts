@@ -665,3 +665,33 @@ describe("通道页双击空白返回设备列表", () => {
     expect(source).toContain("再双击空白处回到设备列表");
   });
 });
+
+describe("云端录像列只留开关", () => {
+  // 老板 2026-12-11：「云端录像不要文字只要滑纽就可以」——「已关闭」这类文案把窄列占满，
+  // 开关被挤到边上。文案收进开关自己的 tooltip / aria-label，另外用一颗小圆点着色区分非中性态。
+  const flat = squash(source);
+  const columnStart = flat.indexOf('title="云端录像"');
+  const column = flat.slice(columnStart, flat.indexOf("</a-table-column>", columnStart));
+
+  it("renders no visible state label inside the cell", () => {
+    expect(columnStart).toBeGreaterThan(-1);
+    expect(column).not.toContain("cloud-recording-state");
+    expect(column).not.toContain("recordingMeta(record).label}}");
+  });
+
+  it("keeps the state readable for screen readers and on hover", () => {
+    expect(column).toContain(':aria-label="`云端录像:${recordingMeta(record).label}`"');
+    expect(column).toContain(squash("recordingMeta(record).tooltip || recordingMeta(record).label"));
+  });
+
+  it("shows the tone dot only for non-neutral states", () => {
+    // 每行都挂一个灰点会变成噪点；中性（已关闭）只留开关。
+    expect(column).toContain(squash("recordingMeta(record).tone !== 'neutral'"));
+    expect(column).toContain("cloud-recording-tone");
+    expect(hasRuleBlock(source, ".cloud-recording-tone.tone-danger", "background: var(--uvp-danger);")).toBe(true);
+  });
+
+  it("still disables the switch for viewers without update permission", () => {
+    expect(column).toContain(squash("!canUpdateRecording || recordingMeta(record).loading"));
+  });
+});

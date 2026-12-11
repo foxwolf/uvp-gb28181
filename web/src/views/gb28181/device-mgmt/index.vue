@@ -4363,22 +4363,26 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="云端录像" :width="160">
                 <template #cell="{ record }">
+                  <!-- 只留开关，不再写「已关闭/录像中」这类文案（列很窄，文案把开关挤到边缘）。
+                       状态文案与错误原因收进开关自己的 tooltip（aria-label 同步带上），
+                       非中性态（录像中/等待/失败…）另用一颗小圆点着色区分，不占字宽。 -->
                   <div class="cloud-recording-control">
-                    <template v-if="canUpdateRecording">
+                    <a-tooltip :content="recordingMeta(record).tooltip || recordingMeta(record).label" position="top">
                       <a-switch
                         :model-value="record.cloudRecordingEnabled"
                         :loading="recordingMeta(record).loading"
-                        :disabled="recordingMeta(record).loading"
+                        :disabled="!canUpdateRecording || recordingMeta(record).loading"
                         :aria-label="`云端录像:${recordingMeta(record).label}`"
                         size="small"
                         @change="(value: boolean) => handleCloudRecordingChange(record.id, value)"
                       />
-                    </template>
-                    <a-tooltip :content="recordingMeta(record).tooltip || recordingMeta(record).label" position="top">
-                      <span class="cloud-recording-state" :class="`tone-${recordingMeta(record).tone}`">
-                        {{ recordingMeta(record).label }}
-                      </span>
                     </a-tooltip>
+                    <span
+                      v-if="recordingMeta(record).tone !== 'neutral'"
+                      class="cloud-recording-tone"
+                      :class="`tone-${recordingMeta(record).tone}`"
+                      aria-hidden="true"
+                    />
                   </div>
                 </template>
               </a-table-column>
@@ -7777,6 +7781,28 @@ onUnmounted(() => {
 }
 .channel-card-switches .switch-item .tone-danger {
   color: var(--uvp-danger);
+}
+.cloud-recording-control {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.cloud-recording-tone {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--uvp-text-tertiary);
+  border-radius: 50%;
+}
+.cloud-recording-tone.tone-success {
+  background: var(--uvp-success, #10b981);
+}
+.cloud-recording-tone.tone-warning {
+  background: var(--uvp-warning);
+}
+.cloud-recording-tone.tone-danger {
+  background: var(--uvp-danger);
 }
 .channel-card-actions {
   gap: 7px;
