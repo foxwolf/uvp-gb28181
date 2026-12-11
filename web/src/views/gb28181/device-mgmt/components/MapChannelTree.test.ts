@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import MapChannelTree from "./MapChannelTree.vue";
@@ -157,6 +159,19 @@ describe("MapChannelTree", () => {
     await flushPromises();
     expect(wrapper.findAll(".mct-channel-row")).toHaveLength(3);
     wrapper.unmount();
+  });
+
+  it("通道行必须比设备行再缩进一级（否则看上去像同一层）", () => {
+    // 设备行开头是 22px 的展开箭头，通道行没有箭头 ⇒ padding-left 若也写 22px，
+    // 通道图标会**和设备图标对齐**，层级感直接消失（老板截图反馈过）。
+    const source = readFileSync(
+      resolvePath(process.cwd(), "src/views/gb28181/device-mgmt/components/MapChannelTree.vue"),
+      "utf8"
+    );
+    const block = source.match(/\.mct-channel-row\s*\{([^}]*)\}/);
+    expect(block, "必须存在 .mct-channel-row 样式块").not.toBeNull();
+    const padding = Number(block![1].match(/padding-left:\s*(\d+)px/)![1]);
+    expect(padding).toBeGreaterThan(22);
   });
 
   it("状态变化会带进查询", async () => {

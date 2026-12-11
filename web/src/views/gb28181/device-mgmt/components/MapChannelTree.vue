@@ -218,9 +218,13 @@ onBeforeUnmount(() => {
   min-width: 240px;
 }
 
+/* 通道是设备的子级，必须比设备名再缩进一级。
+ * ⛔ 原来写 22px —— 那正好等于设备行展开箭头的宽度，通道图标会**和设备图标对齐**，
+ *    看上去像同一层（老板反馈"通道节点没有缩进"）。这里按 DirectoryPanel 的层级步长
+ *    （每级 14px）往后让一格：设备图标 x≈24 ⇒ 通道 x≈38。 */
 .mct-channel-row {
   height: 30px;
-  padding-left: 22px;
+  padding-left: 36px;
 }
 
 .mct-foot {
