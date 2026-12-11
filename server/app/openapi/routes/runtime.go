@@ -92,7 +92,9 @@ func InitializeRuntimeWithBindings(ctx context.Context, db *gorm.DB, permissions
 	if err != nil {
 		return nil, nil, auth.ErrUnavailable
 	}
-	return gate, controllers.NewClientAdminController(db, service, permissions), nil
+	// Same value the gateway verifies with: the one-time credential response
+	// hands it to integrators instead of making them read config.yml.
+	return gate, controllers.NewClientAdminController(db, service, permissions, settings.GetString("openapi.audience")), nil
 }
 
 // Read-only, zero-row probes check actual columns, not merely table existence.

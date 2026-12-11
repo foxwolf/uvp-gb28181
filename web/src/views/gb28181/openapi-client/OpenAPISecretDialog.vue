@@ -6,6 +6,9 @@ const props = defineProps<{
   visible: boolean;
   accessKey: string;
   secretKey: string;
+  // 部署固定的服务标识：签名串最后一行（第 11 行）。不随客户端变化，
+  // 也不是机密，只在这一次下发里连同 AK/SK 一起交给接入方。
+  audience: string;
   operation: "create" | "rotate";
 }>();
 
@@ -51,6 +54,14 @@ function close() {
       <code>{{ secretKey }}</code>
       <a-button type="text" size="small" aria-label="复制 SK" @click="copy(secretKey, 'SK')">复制</a-button>
     </div>
+    <div v-if="audience" class="openapi-secret-dialog__field">
+      <span class="openapi-secret-dialog__label">服务标识</span>
+      <span class="openapi-secret-dialog__value">
+        <code>{{ audience }}</code>
+        <small class="openapi-secret-dialog__hint">签名串最后一行（第 11 行）填这个值，不随客户端变化</small>
+      </span>
+      <a-button type="text" size="small" aria-label="复制服务标识" @click="copy(audience, '服务标识')">复制</a-button>
+    </div>
     <div class="openapi-secret-dialog__actions">
       <a-button @click="close">我已安全保存</a-button>
       <a-button v-if="operation === 'create'" type="primary" @click="emit('configure')">继续配置能力</a-button>
@@ -76,9 +87,27 @@ function close() {
 }
 
 .openapi-secret-dialog__label {
-  flex: 0 0 32px;
+  flex: 0 0 56px;
   font-weight: 600;
   color: var(--color-text-2);
+}
+
+.openapi-secret-dialog__value {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.openapi-secret-dialog__value code {
+  flex: none;
+}
+
+.openapi-secret-dialog__hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-3);
 }
 
 .openapi-secret-dialog__field code {

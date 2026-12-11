@@ -29,10 +29,15 @@ type ClientAdminController struct {
 	db          *gorm.DB
 	service     *client.Service
 	permissions client.ManagementPermissionAuthorizer
+	// audience is the deployment-fixed value the gateway signs into every
+	// canonical string. It is echoed only on the one-time credential response so
+	// integrators can build a correct signature; it is never client-supplied and
+	// must not be presented as a per-client setting.
+	audience string
 }
 
-func NewClientAdminController(db *gorm.DB, service *client.Service, permissions client.ManagementPermissionAuthorizer, _ ...any) *ClientAdminController {
-	return &ClientAdminController{db: db, service: service, permissions: permissions}
+func NewClientAdminController(db *gorm.DB, service *client.Service, permissions client.ManagementPermissionAuthorizer, audience string) *ClientAdminController {
+	return &ClientAdminController{db: db, service: service, permissions: permissions, audience: audience}
 }
 
 // Handler is mounted only by the explicit protected admin registrar. Claims are
@@ -129,7 +134,7 @@ func (a *ClientAdminController) Handler(action string) gin.HandlerFunc {
 				adminError(c, err)
 				return
 			}
-			writeOpenAPISuccess(c, gin.H{"client": view, "secretKey": secret})
+			writeOpenAPISuccess(c, gin.H{"client": view, "secretKey": secret, "audience": a.audience})
 			return
 		}
 		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -195,7 +200,7 @@ func (a *ClientAdminController) Handler(action string) gin.HandlerFunc {
 					adminError(c, err)
 					return
 				}
-				writeOpenAPISuccess(c, gin.H{"client": updated, "secretKey": secret})
+				writeOpenAPISuccess(c, gin.H{"client": updated, "secretKey": secret, "audience": a.audience})
 				return
 			}
 			status := map[string]string{"enable": models.StatusActive, "disable": models.StatusDisabled, "revoke": models.StatusRevoked}[action]

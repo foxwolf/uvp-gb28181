@@ -9,9 +9,13 @@ const stubs = {
   "a-button": { template: "<button v-bind='$attrs'><slot /></button>" }
 };
 
-function mountDialog(accessKey = "uvp_0123456789abcdef0123456789abcdef", secretKey = "sk-one-time-secret") {
+function mountDialog(
+  accessKey = "uvp_0123456789abcdef0123456789abcdef",
+  secretKey = "sk-one-time-secret",
+  audience = "prod-env-audience"
+) {
   return mount(OpenAPISecretDialog, {
-    props: { visible: true, accessKey, secretKey, operation: "create" },
+    props: { visible: true, accessKey, secretKey, audience, operation: "create" },
     global: { stubs }
   });
 }
@@ -90,5 +94,37 @@ describe("OpenAPISecretDialog 一次性密钥复制", () => {
 
     expect(error).toHaveBeenCalledWith("复制失败，请手动复制");
     expect(success).not.toHaveBeenCalled();
+  });
+
+  // 部署固定的服务标识必须和 AK/SK 一起出现，否则接入方算不出签名串最后一行。
+  it("一次性密钥里展示服务标识并给出签名串位置说明", () => {
+    const wrapper = mountDialog();
+
+    expect(wrapper.text()).toContain("AK");
+    expect(wrapper.text()).toContain("SK");
+    expect(wrapper.text()).toContain("服务标识");
+    expect(wrapper.text()).toContain("prod-env-audience");
+    expect(wrapper.text()).toContain("第 11 行");
+  });
+
+  it("服务标识可单独复制", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const success = vi.spyOn(Message, "success");
+
+    const wrapper = mountDialog();
+    await wrapper.find('button[aria-label="复制服务标识"]').trigger("click");
+    await flushPromises();
+
+    expect(writeText).toHaveBeenCalledWith("prod-env-audience");
+    expect(success).toHaveBeenCalledWith("服务标识已复制");
+  });
+
+  // 服务端永远不该给出空值（空值启动即失败），但前端也不能因此渲染一行空白字段。
+  it("服务标识为空时不渲染该行", () => {
+    const wrapper = mountDialog(undefined, undefined, "");
+
+    expect(wrapper.text()).not.toContain("服务标识");
+    expect(wrapper.find('button[aria-label="复制服务标识"]').exists()).toBe(false);
   });
 });

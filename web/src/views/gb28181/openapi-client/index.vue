@@ -84,7 +84,7 @@ const createVisible = ref(false);
 const createLoading = ref(false);
 const createError = ref("");
 
-const secretPayload = ref<{ clientId: number; accessKey: string; secretKey: string } | null>(null);
+const secretPayload = ref<{ clientId: number; accessKey: string; secretKey: string; audience: string } | null>(null);
 const secretOperation = ref<"create" | "rotate">("create");
 const secretVisible = computed(() => secretPayload.value !== null);
 const overviewClient = ref<OpenAPIClientView | null>(null);
@@ -283,7 +283,12 @@ async function performCreate(input: OpenAPIClientCreateInput) {
     const failure = responseError(result, "创建 OpenAPI 客户端失败");
     if (failure || !result.data?.client || !result.data.secretKey) throw failure || new Error("创建响应缺少一次性 SK");
     secretOperation.value = "create";
-    secretPayload.value = { clientId: result.data.client.id, accessKey: result.data.client.ak, secretKey: result.data.secretKey };
+    secretPayload.value = {
+      clientId: result.data.client.id,
+      accessKey: result.data.client.ak,
+      secretKey: result.data.secretKey,
+      audience: result.data.audience || ""
+    };
     createLoading.value = false;
     closeCreate();
     Message.success("客户端创建成功，请安全保存一次性 SK");
@@ -308,7 +313,12 @@ async function performRotate(record: OpenAPIClientView) {
     const failure = responseError(result, "轮换 SK 失败");
     if (failure || !result.data?.client || !result.data.secretKey) throw failure || new Error("轮换响应缺少一次性 SK");
     secretOperation.value = "rotate";
-    secretPayload.value = { clientId: result.data.client.id, accessKey: result.data.client.ak, secretKey: result.data.secretKey };
+    secretPayload.value = {
+      clientId: result.data.client.id,
+      accessKey: result.data.client.ak,
+      secretKey: result.data.secretKey,
+      audience: result.data.audience || ""
+    };
     updateListClient(result.data.client);
     Message.success("SK 已轮换，请安全保存新的密钥");
   } catch (cause: unknown) {
@@ -660,6 +670,7 @@ defineExpose({
       :visible="secretVisible"
       :access-key="secretPayload?.accessKey || ''"
       :secret-key="secretPayload?.secretKey || ''"
+      :audience="secretPayload?.audience || ''"
       :operation="secretOperation"
       @close="closeSecret"
       @configure="configureCreatedClient"

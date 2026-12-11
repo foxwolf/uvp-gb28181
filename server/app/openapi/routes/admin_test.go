@@ -15,7 +15,7 @@ func TestOpenAPIAdminExplicitProtectedRoutes(t *testing.T) {
 	router := gin.New()
 	group := router.Group("/api")
 	group.Use(func(c *gin.Context) { c.Header("X-Protected-Group", "yes"); c.Next() })
-	RegisterAdminRoutes(group, controllers.NewClientAdminController(nil, nil, nil, nil))
+	RegisterAdminRoutes(group, controllers.NewClientAdminController(nil, nil, nil, ""))
 	expected := map[string]bool{
 		"GET /api/gb28181/openapi-clients":                      true,
 		"POST /api/gb28181/openapi-clients":                     true,

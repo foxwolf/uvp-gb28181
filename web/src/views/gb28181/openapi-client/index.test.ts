@@ -144,8 +144,8 @@ describe("OpenAPI client page", () => {
       .mockResolvedValue(
         ok({ items: [client], page: 1, pageSize: 10, total: 1, ownerDepartments: [{ id: 10, name: "平台运维部" }] })
       );
-    api.create.mockReset().mockResolvedValue(ok({ client, secretKey: "one-time-secret" }));
-    api.rotate.mockReset().mockResolvedValue(ok({ client, secretKey: "rotated-secret" }));
+    api.create.mockReset().mockResolvedValue(ok({ client, secretKey: "one-time-secret", audience: "prod-env-audience" }));
+    api.rotate.mockReset().mockResolvedValue(ok({ client, secretKey: "rotated-secret", audience: "prod-env-audience" }));
     api.enable.mockReset().mockResolvedValue(ok({ client }));
     api.disable.mockReset().mockResolvedValue({ ...ok({ client, revocationStatus: "pending" }), status: 202 });
     api.revoke.mockReset().mockResolvedValue({ ...ok({ client, revocationStatus: "pending" }), status: 202 });
@@ -276,7 +276,8 @@ describe("OpenAPI client page", () => {
     expect((wrapper.vm as any).secretPayload).toEqual({
       clientId: client.id,
       accessKey: client.ak,
-      secretKey: "one-time-secret"
+      secretKey: "one-time-secret",
+      audience: "prod-env-audience"
     });
     await (wrapper.vm as any).closeSecret();
     expect((wrapper.vm as any).secretPayload).toBeNull();
@@ -342,7 +343,7 @@ describe("OpenAPI client page", () => {
     const createTask = (wrapper.vm as any).performCreate({ name: "新客户端", ownerDeptId: 10 });
     await flushPromises();
     await (wrapper.vm as any).closeCreate();
-    pending.resolve(ok({ client, secretKey: "late-secret" }));
+    pending.resolve(ok({ client, secretKey: "late-secret", audience: "prod-env-audience" }));
     await createTask;
     await flushPromises();
     expect((wrapper.vm as any).secretPayload).toBeNull();
@@ -418,7 +419,12 @@ describe("OpenAPI client page", () => {
     const vm = page.vm as any;
     await vm.performRotate(client);
     await flushPromises();
-    expect(vm.secretPayload).toEqual({ clientId: client.id, accessKey: client.ak, secretKey: "rotated-secret" });
+    expect(vm.secretPayload).toEqual({
+      clientId: client.id,
+      accessKey: client.ak,
+      secretKey: "rotated-secret",
+      audience: "prod-env-audience"
+    });
 
     const pending = deferred<ReturnType<typeof ok>>();
     api.rotate.mockReturnValueOnce(pending.promise);
@@ -508,7 +514,12 @@ describe("OpenAPI client page", () => {
     await vm.performRotate(client);
     userStore.account.permissions = [...userStore.account.permissions];
     await nextTick();
-    expect(vm.secretPayload).toEqual({ clientId: client.id, accessKey: client.ak, secretKey: "rotated-secret" });
+    expect(vm.secretPayload).toEqual({
+      clientId: client.id,
+      accessKey: client.ak,
+      secretKey: "rotated-secret",
+      audience: "prod-env-audience"
+    });
   });
 
   it.each(["list", "create", "rotate", "disable"])("invalidates cached access on a %s HTTP denial", async endpoint => {

@@ -122,12 +122,15 @@ func TestOpenAPIAdminRootRealHTTPBoundary(t *testing.T) {
 		Data struct {
 			Client    client.ClientView `json:"client"`
 			SecretKey string            `json:"secretKey"`
+			Audience  string            `json:"audience"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(create.body, &createBody))
 	require.True(t, createBody.Data.Client.ID > 0)
 	require.True(t, createBody.Data.SecretKey != "")
 	require.Equal(t, 1, strings.Count(string(create.body), `"secretKey"`))
+	// 一次性凭据响应必须带上部署固定的服务标识，接入方否则无法算出正确签名。
+	require.Equal(t, "admin-http-audience", createBody.Data.Audience)
 	initialSecret := createBody.Data.SecretKey
 
 	insertHiddenAdminClient(t, fixture.db)
@@ -151,6 +154,8 @@ func TestOpenAPIAdminRootRealHTTPBoundary(t *testing.T) {
 	require.EqualValues(t, 10, listBody.Data.OwnerDepartments[0].ID)
 	require.False(t, strings.Contains(string(list.body), "hidden-admin-client"))
 	require.False(t, strings.Contains(string(list.body), initialSecret))
+	// 服务标识只在一次性凭据响应里出现；列表/详情带出来会被误当成每客户端配置。
+	require.False(t, strings.Contains(string(list.body), `"audience"`))
 
 	clientPath := "/api/gb28181/openapi-clients/" + strconv.FormatInt(createBody.Data.Client.ID, 10)
 	detail := fixture.do(t, fixture.adminToken, http.MethodGet, clientPath, "")
@@ -158,6 +163,7 @@ func TestOpenAPIAdminRootRealHTTPBoundary(t *testing.T) {
 	require.Contains(t, string(detail.body), `"ownerDeptName":"现场部门"`)
 	require.False(t, strings.Contains(string(detail.body), `"secretKey"`))
 	require.False(t, strings.Contains(string(detail.body), initialSecret))
+	require.False(t, strings.Contains(string(detail.body), `"audience"`))
 
 	hiddenDetail := fixture.do(t, fixture.adminToken, http.MethodGet, "/api/gb28181/openapi-clients/90", "")
 	require.Equal(t, http.StatusNotFound, hiddenDetail.status)
@@ -171,6 +177,7 @@ func TestOpenAPIAdminRootRealHTTPBoundary(t *testing.T) {
 	var rotateBody struct {
 		Data struct {
 			SecretKey string `json:"secretKey"`
+			Audience  string `json:"audience"`
 			Client    struct {
 				RowVersion int64 `json:"rowVersion"`
 			} `json:"client"`
@@ -179,6 +186,7 @@ func TestOpenAPIAdminRootRealHTTPBoundary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rotate.body, &rotateBody))
 	require.True(t, rotateBody.Data.SecretKey != "")
 	require.True(t, rotateBody.Data.SecretKey != initialSecret)
+	require.Equal(t, "admin-http-audience", rotateBody.Data.Audience)
 	require.Equal(t, 1, strings.Count(string(rotate.body), `"secretKey"`))
 	require.Equal(t, int64(3), rotateBody.Data.Client.RowVersion)
 	rotatedSecret := rotateBody.Data.SecretKey

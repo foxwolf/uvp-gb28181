@@ -124,6 +124,9 @@ export interface OpenAPIClientCreateInput {
 export interface OpenAPIClientSecretResult {
   client: OpenAPIClientView;
   secretKey: string;
+  // 部署固定的服务标识（签名串最后一行）。只在一次性密钥响应里下发，
+  // 不是每个客户端的独立配置，也不允许接入方自行填写。
+  audience: string;
 }
 
 export interface OpenAPIClientStatusResult {
