@@ -7145,15 +7145,16 @@ onUnmounted(() => {
 
 /* ⭐ 行内操作按钮一律「一个动作一个颜色」（老板 2026-11-04：「这些按钮都需要用不同的颜色，
    我不想让它用统一的颜色」——曾经试过统一成一支紫，被否）。
-   2026-12-11 老板再收紧口径：「尽量做到这几个按钮颜色全都不一样」——青/青绿/绿 三档太近，
-   一眼分不开，于是把**青绿族整族撤掉**，改成下面这套，一排之内任意两个色相距离 ≥ 40°：
-   · 通道表：播放=蓝、录像=紫、操作=灰、停止=橙、详情=粉、编辑=琥珀、删除=红
-   · 设备表：通道=蓝、刷新=绿、订阅=紫、详情=粉、编辑=琥珀、删除=红、维护=灰
+   2026-12-11 老板再收紧口径：「尽量做到这几个按钮颜色全都不一样」——青/青绿/绿 太近，
+   一眼分不开，于是把**青绿族整族撤掉**，改成下面这套：
+   · 通道表：播放=蓝、录像=紫、操作=灰、停止=橙、详情=洋红、编辑=琥珀、删除=红
+   · 设备表：通道=蓝、刷新=绿、订阅=紫、详情=洋红、编辑=琥珀、删除=红、维护=灰
    · 卡片视图与表格视图同色（同一个动作全页一个颜色）。
    ⛔ 订阅原来是品牌蓝，跟「通道/播放」的蓝几乎同色，看不出区别 ⇒ 改紫。
    ⛔ 停止原来是红、删除又是默认蓝，一红一蓝跟语义不搭 ⇒ 停止让橙（中断），红留给删除（危险）。
-   ⛔ 详情原来是青 #0f7490，跟「刷新」的绿只差 51°，老板两次打回 ⇒ 换粉 #db2777；
-      粉的色相已经被撤下来的「操作/维护」让出来了（那两个改成灰）。
+   ⛔ 详情这个色被否过两次：青 #0f7490 跟刷新(绿) 只差 51°；粉 #db2777 跟删除(红) 只差 27°。
+      现在用洋红 #c026d3：离红 69°、离紫 30°、离蓝 70°。「紫/洋红」这一对是本排最窄的
+      （30°，非相邻、中间隔着刷新），再动请优先动它。
    ⛔ 别再把详情放回青绿族，也别把「操作/维护」这种菜单触发器重新上色抢色相。
    新增动作请挑一个本表没被占用的色相，别复用。 */
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview) {
@@ -7178,11 +7179,11 @@ onUnmounted(() => {
   background: rgb(71 85 105 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail) {
-  color: #db2777;
+  color: #c026d3;
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail:hover) {
-  color: #be185d;
-  background: rgb(219 39 119 / 8%);
+  color: #a21caf;
+  background: rgb(192 38 211 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--sync) {
   color: #15803d;
@@ -7232,7 +7233,7 @@ onUnmounted(() => {
   color: #94a3b8;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--detail) {
-  color: #f9a8d4;
+  color: #f0abfc;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--sync) {
   color: #4ade80;
@@ -7317,19 +7318,17 @@ onUnmounted(() => {
 
 /* ⭐ 卡片视图「查看详情」以前是裸 `.icon-btn.framed`（灰），一排按钮里就它没有身份
    （老板 2026-12-11 截图：「查看详情按钮能换个颜色吗」）。
-   第一版给的**青**，老板又打回：「和那个刷新通道的按钮颜色有些相近」——卡里要求
-   **一排之内所有按钮颜色全不一样**，所以详情改用**粉**（#db2777），青绿族整族让给刷新。
-   ⛔ 别再把详情放回青/青绿：#db2777 与蓝(通道)、绿(刷新)、紫(订阅)、琥珀(编辑)、红(删除)
-   任意一个的色相距离都 ≥ 60°，13px 图标下也能一眼分开。 */
+   被否过两次：青 #0f7490 跟刷新(绿) 像；粉 #db2777 跟删除(红) 像 ⇒ 定稿**洋红 #c026d3**。
+   ⛔ 别放回青绿族，也别放回红/粉族（红已经给删除），洋红是这一排剩下的最大空档。 */
 .icon-btn.framed.detail {
-  color: #db2777;
-  background: rgb(219 39 119 / 8%);
-  border: 1px solid rgb(219 39 119 / 22%);
+  color: #c026d3;
+  background: rgb(192 38 211 / 8%);
+  border: 1px solid rgb(192 38 211 / 22%);
 }
 .icon-btn.framed.detail:hover:not(:disabled) {
   color: #ffffff;
-  background: #db2777;
-  border-color: #db2777;
+  background: #c026d3;
+  border-color: #c026d3;
 }
 .icon-btn.framed.refresh {
   color: #15803d;
@@ -7346,9 +7345,9 @@ onUnmounted(() => {
   opacity: 0.5;
 }
 :global(body[arco-theme="dark"] .icon-btn.framed.detail) {
-  color: #f9a8d4;
-  background: rgb(249 168 212 / 12%);
-  border-color: rgb(249 168 212 / 28%);
+  color: #f0abfc;
+  background: rgb(240 171 252 / 12%);
+  border-color: rgb(240 171 252 / 28%);
 }
 :global(body[arco-theme="dark"] .icon-btn.framed.refresh) {
   color: #4ade80;
