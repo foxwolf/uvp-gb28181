@@ -7035,13 +7035,19 @@ onUnmounted(() => {
 }
 .status-inline {
   display: inline-flex;
+
+  /* 状态列只有 84px、左右各 16px 内边距 ⇒ 内容区 52px。
+     ⛔ 不加这两条，flex 子项会被压到逐字换行：「直播中」竖成一根红条（2026-12-11 老板截图）。 */
+  flex: 0 0 auto;
   gap: 6px;
   align-items: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--uvp-text-secondary);
+  white-space: nowrap;
 }
 .status-inline .status-dot {
+  flex: 0 0 auto;
   width: 8px;
   height: 8px;
   background: #ef4444;
@@ -7054,23 +7060,22 @@ onUnmounted(() => {
   background: #10b981;
 }
 
-// 直播中徽章:红色 + 浅红底,跟"在线绿点"呼应
+// 直播中:红点 + 红字,跟"在线绿点"同构
+// ⚠️ 原来是「红色文字 + 浅红底胶囊」，胶囊含内边距共 66px，塞不进 52px 的内容区 ⇒ 字被压成竖条。
+// 底色块在这么窄的列里也没法保留，所以退回纯文字形态，红点 + 红字已经够醒目。
 .status-inline.playing {
-  padding: 2px 8px;
   color: #d14343;
-  background: rgb(209 67 67 / 8%);
-  border-radius: 10px;
 }
 .status-inline.playing .status-dot {
   background: #d14343;
 }
 
-// 状态列容器:让"在线/离线"+ "直播中"两个徽章水平排列
+// 状态列容器:两个状态各占一行（52px 内容区放不下"在线"+"直播中"并排），左对齐
 .status-cell {
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
 }
 .status-trigger {
   flex-wrap: nowrap;

@@ -715,3 +715,23 @@ describe("云端录像列只留开关", () => {
     expect(column).toContain(squash("!canUpdateRecording || recordingMeta(record).loading"));
   });
 });
+
+describe("状态列的两个徽标不许被压成竖排", () => {
+  // 老板 2026-12-11 截图：「在线」下面是「直播中」，但「直 / 播 / 中」被挤成三行竖条。
+  // 根因是状态列 84px、左右各 16px 内边距 ⇒ 内容区只有 52px，
+  // 而原来那个带内边距的浅红胶囊占 66px，flex 子项被压到逐字换行。
+  it("never lets a chip wrap per character", () => {
+    expect(hasRuleBlock(source, ".status-inline", "white-space: nowrap;")).toBe(true);
+    expect(hasRuleBlock(source, ".status-inline", "flex: 0 0 auto;")).toBe(true);
+    expect(hasRuleBlock(source, ".status-inline .status-dot", "flex: 0 0 auto;")).toBe(true);
+  });
+
+  it("drops the padded pill that cannot fit the 52px content box", () => {
+    expect(source).not.toContain("rgb(209 67 67 / 8%)");
+    expect(hasRuleBlock(source, ".status-inline.playing", "border-radius: 10px;")).toBe(false);
+  });
+
+  it("stacks the two chips so both fit one at a time", () => {
+    expect(hasRuleBlock(source, ".status-cell", "flex-direction: column;")).toBe(true);
+  });
+});
