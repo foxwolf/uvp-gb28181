@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChevronRight, Circle, MapPin, MapPinned, RefreshCcw, Search } from "@lucide/vue";
 import { Message } from "@arco-design/web-vue";
-import { getMapChannelTree, listDirectoryTree, type DirectoryNode, type MapTreeChannel, type MapTreeDevice } from "../api";
+import { getMapChannelTree, type MapTreeChannel, type MapTreeDevice } from "../api";
 
 /**
  * 地图视角左栏的「可定位通道树」。
@@ -13,20 +13,16 @@ import { getMapChannelTree, listDirectoryTree, type DirectoryNode, type MapTreeC
  *
  * ⛔ 数据必须走后端 `map/channel-tree`，**不能拿地图上已有的 marker 反推**：
  *    markers 是按当前视野查的，用户一拖地图左侧就会凭空出现/消失一批设备。
- * ⛔ 搜索/状态/范围三个条件的口径必须与 markers 完全一致（后端共用同一套过滤），
+ * ⛔ 搜索/状态两个条件的口径必须与 markers 完全一致（后端共用同一套过滤），
  *    否则会出现"地图上有点、左侧树里没有"的两套口径。
  * ⛔ 搜索走后端（`q`），不做页内过滤：这棵树有 1000 条上限，页内过滤会让
  *    "被上限挤掉的通道"与"不存在"表现完全一样。
+ * ⛔ 这里**没有「范围」下拉**（2026-12-11 移除）：地图是"全部可定位通道"的点位目录，
+ *    不再跟列表页的部门/业务分组范围走。保留一个界面上改不掉的条件收窄，
+ *    只会让人以为"点位丢了"。想按目录看走列表页。
  */
-export type MapScopeSelection = { view: "department" | "business"; node: DirectoryNode };
-
-type ScopeOption = { value: string; label: string; view: "department" | "business"; node: DirectoryNode };
 
 const props = defineProps<{
-  /** 当前生效的范围，形如 `department|<key>`；空串=全部。由父级按 directoryState 派生。 */
-  scopeValue: string;
-  /** 当前范围的可读名（范围是行政区划时下拉里没有对应项，靠它补一个选项）。 */
-  scopeLabel?: string;
   /** 地图上当前选中的通道 id，用于高亮。 */
   selectedChannelId?: number | null;
   /** 与页面顶部一致的在线状态筛选。 */
@@ -41,7 +37,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   locate: [channel: MapTreeChannel];
   focus: [device: MapTreeDevice];
-  scopeChange: [payload: MapScopeSelection | null];
   "update:keyword": [value: string];
 }>();
 
@@ -52,19 +47,10 @@ const noCoordCount = ref(0);
 const loading = ref(false);
 const keyword = ref(props.keyword ?? "");
 const collapsed = ref<Set<string>>(new Set());
-const scopeGroups = ref<Array<{ label: string; options: ScopeOption[] }>>([]);
 
 let requestSeq = 0;
 let keywordTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
-
-/** 范围里如果有"下拉表达不了"的取值（例如行政区划），补一个选项：
- *  否则下拉会显示"全部通道"，而地图其实已被过滤 —— 界面自相矛盾。 */
-const externalScopeLabel = computed(() => {
-  if (!props.scopeValue || !props.scopeLabel) return "";
-  const known = scopeGroups.value.some(group => group.options.some(option => option.value === props.scopeValue));
-  return known ? "" : props.scopeLabel;
-});
 
 function channelName(channel: MapTreeChannel) {
   return channel.alias?.trim() || channel.name?.trim() || channel.channelId;
@@ -87,22 +73,11 @@ function toggle(deviceId: string) {
   collapsed.value = next;
 }
 
-function scopeQuery() {
-  if (!props.scopeValue) return {};
-  const [view, ...rest] = props.scopeValue.split("|");
-  const key = rest.join("|");
-  // 三种目录视图都要透传（行政区划也能筛地图），否则会出现
-  // "地图被行政区划收窄、左栏还列着全国通道"的两套口径。
-  if (!key || (view !== "administrative" && view !== "department" && view !== "business")) return {};
-  return { directoryView: view as "administrative" | "department" | "business", directoryKey: key };
-}
-
 async function load() {
   const seq = ++requestSeq;
   loading.value = true;
   try {
     const response = await getMapChannelTree({
-      ...scopeQuery(),
       q: keyword.value.trim() || undefined,
       status: props.status || undefined
     });
@@ -120,58 +95,6 @@ async function load() {
   }
 }
 
-/**
- * 范围下拉候选：部门 + 业务分组，各取前两层。
- * 再深的层级不是"范围"而是"定位到某个节点"，塞进下拉只会让人翻半分钟。
- */
-async function loadScopeOptions() {
-  const groups: Array<{ label: string; options: ScopeOption[] }> = [];
-  const flatten = (nodes: DirectoryNode[], view: "department" | "business", depth: number, out: ScopeOption[]) => {
-    for (const node of nodes) {
-      // ⛔ 设备叶子不是「范围」：它的 key 形如 <view>:device:<父>:<设备ID>，
-      //    早前后端目录筛选接口不认这类 key，选中后 devices / channels / markers /
-      //    clusters / channel-tree 会一起 400「目录筛选参数错误」。全新安装时设备还
-      //    挂在「未分配部门 / 未知行政区」下，下拉里几乎只有这一项可点，最易踩。
-      //    想按设备看走列表页点设备（切 deviceId 过滤），语义也更准。
-      if (node.type === "device") continue;
-      out.push({ value: `${view}|${node.key}`, label: `${"— ".repeat(depth)}${node.name}`, view, node });
-      if (depth < 1 && node.children?.length) flatten(node.children, view, depth + 1, out);
-    }
-    return out;
-  };
-  for (const [view, label] of [
-    ["department", "部门"],
-    ["business", "业务分组"]
-  ] as const) {
-    try {
-      const response = await listDirectoryTree(view);
-      if (disposed) return;
-      if (response.code !== 0) continue;
-      const options = flatten(response.data?.list || [], view, 0, []);
-      if (options.length) groups.push({ label, options });
-    } catch {
-      // 范围只是辅助条件：拿不到就少一个下拉分组，不影响点位列表本身
-    }
-  }
-  scopeGroups.value = groups;
-}
-
-function onScopeSelect(value: unknown) {
-  const next = typeof value === "string" ? value : "";
-  if (!next) {
-    emit("scopeChange", null);
-    return;
-  }
-  for (const group of scopeGroups.value) {
-    const option = group.options.find(item => item.value === next);
-    if (option) {
-      emit("scopeChange", { view: option.view, node: option.node });
-      return;
-    }
-  }
-  // 选中"当前外部范围"（行政区划，下拉里没有这一项）：不做切换，保持原样
-}
-
 async function refresh() {
   await load();
 }
@@ -179,7 +102,7 @@ async function refresh() {
 defineExpose({ refresh });
 
 watch(
-  () => [props.scopeValue, props.status],
+  () => props.status,
   () => void load()
 );
 
@@ -199,8 +122,7 @@ watch(keyword, value => {
 });
 
 onMounted(async () => {
-  await loadScopeOptions();
-  if (!disposed) await load();
+  await load();
 });
 
 onBeforeUnmount(() => {
@@ -220,28 +142,6 @@ onBeforeUnmount(() => {
           </button>
         </a-tooltip>
       </div>
-    </div>
-
-    <!-- ⛔ 不能用 <label> 包 Arco 控件：label 的隐式激活会让下拉刚点开就被第二下关掉
-         （原生 <select> 不看重复 click，所以以前没暴露）。 -->
-    <div class="mct-scope">
-      <span class="mct-scope__label">范围</span>
-      <a-select
-        class="mct-scope__select"
-        size="small"
-        :model-value="scopeValue"
-        :bordered="false"
-        :trigger-props="{ autoFitPopupMinWidth: true }"
-        data-testid="map-scope-select"
-        aria-label="地图范围"
-        @change="onScopeSelect"
-      >
-        <a-option value="">全部通道</a-option>
-        <a-option v-if="externalScopeLabel" :value="scopeValue">{{ externalScopeLabel }}</a-option>
-        <a-optgroup v-for="group in scopeGroups" :key="group.label" :label="group.label">
-          <a-option v-for="option in group.options" :key="option.value" :value="option.value">{{ option.label }}</a-option>
-        </a-optgroup>
-      </a-select>
     </div>
 
     <label class="directory-search">
@@ -316,52 +216,6 @@ onBeforeUnmount(() => {
 .map-channel-tree {
   width: 240px;
   min-width: 240px;
-}
-
-.mct-scope {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 7px;
-  align-items: center;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 9px;
-  margin: 8px 12px 0;
-  font-size: 12px;
-  color: var(--uvp-text-tertiary);
-  background: var(--uvp-page-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 6px;
-}
-
-/* ⛔ 这条不能写成 `.mct-scope > span`：Arco select 的根元素**就是 span**，
- *    会被一起套上 `flex: 0 0 auto` ⇒ 下拉不肯收缩、直接顶出小盒子（实测溢出 21px）。 */
-.mct-scope__label {
-  flex: 0 0 auto;
-}
-
-.mct-scope__select {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-  font-size: 12px;
-}
-
-/* 收起态要和旁边那行「范围」文字同色同高：Arco 默认带灰底和描边，
- * 塞进这个已经画好边框的小盒子里会变成"盒中盒"。
- * ⛔ Arco select 的根元素自己就带 `.arco-select-view`，必须写成同一元素上的两个类；
- *    写成后代选择器（`:deep`）匹配不到自己，灰底会一直在。 */
-.mct-scope__select.arco-select-view {
-  height: 24px;
-  padding: 0;
-  font-size: 12px;
-  color: var(--uvp-text-primary);
-  background: transparent;
-}
-
-.mct-scope__select :deep(.arco-select-view-value) {
-  padding: 0;
-  font-size: 12px;
 }
 
 .mct-channel-row {

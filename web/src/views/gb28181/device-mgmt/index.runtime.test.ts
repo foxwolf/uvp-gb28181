@@ -506,12 +506,12 @@ function mountPage(options: { teleport?: boolean } = {}) {
           </section>`
         },
         SubscriptionDialog: true,
-        // 地图视角左栏换成可定位通道树：桩要能广播 locate / focus / scopeChange，
+        // 地图视角左栏换成可定位通道树：桩要能广播 locate / focus，
         // 否则"点击定位"整条链路在 index 层没有覆盖（组件自身有独立用例）。
         MapChannelTree: {
           name: "MapChannelTree",
-          props: ["scopeValue", "scopeLabel", "selectedChannelId", "status", "keyword"],
-          emits: ["locate", "focus", "scopeChange", "update:keyword"],
+          props: ["selectedChannelId", "status", "keyword"],
+          emits: ["locate", "focus", "update:keyword"],
           setup(_props: any, { emit }: { emit: (event: string, ...args: any[]) => void }) {
             const patrolChannel = {
               id: 3539,
@@ -537,27 +537,12 @@ function mountPage(options: { teleport?: boolean } = {}) {
                     patrolChannel,
                     { ...patrolChannel, id: 3540, channelId: "34020000001320000011", longitude: 117.12, latitude: 36.71 }
                   ]
-                }),
-              chooseScope: () =>
-                emit("scopeChange", {
-                  view: "department",
-                  node: {
-                    key: "department:dept:3",
-                    name: "园区",
-                    type: "organization",
-                    readOnly: true,
-                    count: 1,
-                    onlineCount: 1,
-                    depth: 0,
-                    children: []
-                  }
                 })
             };
           },
           template: `<section>
             <button data-testid="map-tree-locate" @click="locateFirst">定位通道</button>
             <button data-testid="map-tree-focus" @click="focusDevice">定位设备</button>
-            <button data-testid="map-tree-scope" @click="chooseScope">选范围</button>
           </section>`
         },
         CustomGroupEditor: true,
@@ -1468,20 +1453,26 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
-  it("左栏范围下拉复用目录状态，地图查询同步收窄", async () => {
-    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "map");
+  it("地图查询不带目录范围：左栏已无「范围」下拉，不能被看不见的条件收窄", async () => {
+    // 先在列表视角选一个目录（directoryState 被收窄），再切到地图。
+    // 地图视角已经没有范围控件，若还带着这个条件，用户会看到"点位莫名少了一大半"。
+    window.localStorage.setItem("uvp.gb28181.device-mgmt.view-mode", "list");
     const wrapper = mountPage();
     await flushPromises();
-
-    await wrapper.get('[data-testid="map-tree-scope"]').trigger("click");
+    await wrapper.get('[data-testid="directory-department"]').trigger("click");
+    await wrapper.get('[data-testid="select-directory"]').trigger("click");
     await flushPromises();
 
-    expect(api.listMapMarkers).toHaveBeenLastCalledWith(
-      expect.objectContaining({ directoryView: "department", directoryKey: "department:dept:3" })
-    );
-    expect(api.listMapClusters).toHaveBeenLastCalledWith(
-      expect.objectContaining({ directoryView: "department", directoryKey: "department:dept:3" })
-    );
+    await wrapper.get('[aria-label="地图视图"]').trigger("click");
+    await flushPromises();
+
+    const markerQuery = api.listMapMarkers.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    const clusterQuery = api.listMapClusters.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    for (const query of [markerQuery, clusterQuery]) {
+      expect(query).not.toHaveProperty("directoryView");
+      expect(query).not.toHaveProperty("directoryKey");
+      expect(query).not.toHaveProperty("deviceId");
+    }
     wrapper.unmount();
   });
 

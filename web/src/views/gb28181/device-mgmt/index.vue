@@ -106,7 +106,7 @@ import { buildFactChannelOptions } from "./deviceFactChannel";
 import { createMaintenanceActivity, isRebootPending, isUpgradeUnresolved } from "./maintenanceActivity";
 import DirectoryPanel from "./components/DirectoryPanel.vue";
 import HeartbeatTable from "./components/HeartbeatTable.vue";
-import MapChannelTree, { type MapScopeSelection } from "./components/MapChannelTree.vue";
+import MapChannelTree from "./components/MapChannelTree.vue";
 import TrafficTrend from "./components/TrafficTrend.vue";
 import ViewerTable from "./components/ViewerTable.vue";
 import { cloudRecordingStateMeta, mergeCloudRecordingState } from "./cloudRecordingState";
@@ -142,7 +142,6 @@ import {
   findDirectoryNode,
   normalizeDirectoryView,
   selectDirectory,
-  switchDirectoryView,
   type DirectoryState
 } from "./directoryState";
 import { normalizeProtocolOverride, protocolOverrideAfterSave } from "./protocolOverrideState";
@@ -277,27 +276,14 @@ const toggleCatalogCollapsed = () => {
 /** 从左侧通道树点过来、正在地图上高亮的那一路通道。 */
 const mapSelectedChannelId = ref<number | null>(null);
 /**
- * 地图左栏「范围」下拉的值，形如 `department|<key>`。
+ * 地图视角的查询范围。
  *
- * 刻意从 directoryState 派生而不是另存一份：范围一改，markers / clusters /
- * 可定位通道树 三处必须同时收窄，多存一份状态就迟早漂成两套口径。
+ * ⛔ 地图**不跟列表页的目录范围走**（2026-12-11 移除了左栏「范围」下拉）：
+ *    那个条件在地图视角既看不见也改不掉，带着它收窄只会让人以为"点位丢了"。
+ *    想看某个部门就去列表页。
+ * 下钻到某台设备时仍按它过滤 —— 那个条件在页面上是明确可见的。
  */
-const mapScopeValue = computed(() => {
-  const view = directoryState.value.view;
-  const node = selectedDirectories.value[view];
-  // 行政区划也算（它同样能筛地图）；下拉里没有对应项时由 mapScopeLabel 补一项。
-  return node ? `${view}|${node.key}` : "";
-});
-/**
- * 范围的可读名。行政区划也能筛地图，但下拉里只放 部门/业务分组（行政区划层级深、条目多），
- * 所以行政区划生效时靠这个标签在下拉里补一项，避免"下拉写着全部、地图却只显示一个区"。
- */
-const mapScopeLabel = computed(() => {
-  const node = selectedDirectory.value;
-  if (!node) return "";
-  const viewLabel = { administrative: "行政区划", department: "部门", business: "业务分组" }[directoryState.value.view];
-  return `${viewLabel} / ${node.name}`;
-});
+const mapScope = computed(() => (navigationMode.value === "device" ? { deviceId: deviceIdFilter.value || undefined } : {}));
 const drawerVisible = ref(false);
 const subscriptionDialogVisible = ref(false);
 const subscriptionDevice = ref<DeviceVO | null>(null);
@@ -1251,28 +1237,6 @@ async function loadPtzTypeDict() {
   } catch (error: any) {
     console.error("摄像头类型字典加载失败:", error);
   }
-}
-
-/**
- * 地图左栏「范围」下拉：复用列表页同一份目录状态。
- *
- * ⛔ 不另起一套 mapScope 状态 —— markers/clusters/通道树 都从 directoryQuery 取范围，
- *    多一份状态就一定会有"树里收窄了、地图没变"的时刻。
- */
-function applyMapScope(payload: MapScopeSelection | null) {
-  if (!canViewDevices.value) return;
-  navigationMode.value = "directory";
-  ++directoryDeviceRequestVersion;
-  selectedDevice.value = null;
-  selectedDeviceSummary.value = null;
-  deviceIdFilter.value = "";
-  if (!payload) {
-    clearDirectorySelection();
-    return;
-  }
-  directoryState.value = selectDirectory(switchDirectoryView(directoryState.value, payload.view), payload.node.key);
-  selectedDirectories.value = { ...selectedDirectories.value, [payload.view]: payload.node };
-  changeChannelScope();
 }
 
 /**
@@ -2693,7 +2657,7 @@ async function loadMapData() {
     const query = {
       ...(autoFitPending ? {} : mapBoundsParams()),
       q: keyword.value.trim() || undefined,
-      ...channelScope.value,
+      ...mapScope.value,
       status: statusFilter.value
     };
     const [markerRes, clusterRes] = await Promise.all([
@@ -2725,7 +2689,9 @@ async function refreshStats() {
   const isDevice = assetKind.value === "device";
   const scope = {
     q: keyword.value.trim() || undefined,
-    ...(isDevice ? directoryQuery(directoryState.value) : channelScope.value),
+    // 地图视角的统计口径必须和地图点位一致：地图不再按目录范围收窄，
+    // 环里若还按目录算就会变成"环里 12 路、地图上 300 个点"。
+    ...(viewMode.value === "map" ? mapScope.value : isDevice ? directoryQuery(directoryState.value) : channelScope.value),
     // 环形图要跟筛选口径一致：筛了 NVR 却还在显示全部设备的在线率，会让人以为筛选没生效。
     ...(isDevice ? { deviceType: deviceTypeFilter.value } : {})
   };
@@ -4054,13 +4020,10 @@ onUnmounted(() => {
           v-if="canViewDevices && viewMode === 'map'"
           ref="mapChannelTreeRef"
           v-model:keyword="keyword"
-          :scope-value="mapScopeValue"
-          :scope-label="mapScopeLabel"
           :selected-channel-id="mapSelectedChannelId"
           :status="statusFilter || ''"
           @locate="locateMapChannel"
           @focus="focusMapDevice"
-          @scope-change="applyMapScope"
         />
         <DirectoryPanel
           v-else-if="canViewDevices"

@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import MapChannelTree from "./MapChannelTree.vue";
 
 const getMapChannelTree = vi.fn();
-const listDirectoryTree = vi.fn();
 
 vi.mock("../api", () => ({
-  getMapChannelTree: (...args: unknown[]) => getMapChannelTree(...args),
-  listDirectoryTree: (...args: unknown[]) => listDirectoryTree(...args)
+  getMapChannelTree: (...args: unknown[]) => getMapChannelTree(...args)
 }));
 
 const channelTree = {
@@ -67,31 +65,13 @@ const channelTree = {
   noCoordCount: 2
 };
 
-const departmentTree = [
-  { key: "department:dept:10", name: "保卫部", type: "department", readOnly: true, count: 1, onlineCount: 1, depth: 0 },
-  { key: "department:dept:20", name: "巡特警", type: "department", readOnly: true, count: 2, onlineCount: 1, depth: 0 }
-];
-const businessTree = [
-  { key: "business:catalog:1", name: "一组", type: "biz_group", readOnly: true, count: 1, onlineCount: 0, depth: 0 }
-];
-
 function mountTree(props: Record<string, unknown> = {}) {
   return mount(MapChannelTree, {
-    props: { scopeValue: "", status: "", ...props },
+    props: { status: "", ...props },
     global: {
       stubs: {
         "a-spin": { template: "<div><slot /></div>" },
-        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' },
-        // 范围下拉已经换成 Arco：桩成真 <select> 才能继续用 setValue 驱动"选一项"，
-        // 同时把 data-testid 等 attrs 透到 <select> 上（组件里它们挂在 a-select 上）。
-        "a-select": {
-          inheritAttrs: false,
-          props: ["modelValue"],
-          emits: ["update:modelValue", "change"],
-          template: `<select v-bind="$attrs" :value="modelValue" @change="$emit('change', $event.target.value); $emit('update:modelValue', $event.target.value)"><slot /></select>`
-        },
-        "a-option": { props: ["value"], template: '<option :value="value"><slot /></option>' },
-        "a-optgroup": { props: ["label"], template: '<optgroup :label="label"><slot /></optgroup>' }
+        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' }
       }
     }
   });
@@ -100,11 +80,6 @@ function mountTree(props: Record<string, unknown> = {}) {
 describe("MapChannelTree", () => {
   beforeEach(() => {
     getMapChannelTree.mockReset().mockResolvedValue({ code: 0, data: structuredClone(channelTree) });
-    listDirectoryTree
-      .mockReset()
-      .mockImplementation((view: string) =>
-        Promise.resolve({ code: 0, data: { list: view === "department" ? departmentTree : businessTree } })
-      );
   });
 
   it("只渲染后端给的可定位通道，并报出未设置位置的数量", async () => {
@@ -122,7 +97,7 @@ describe("MapChannelTree", () => {
     expect(wrapper.text()).not.toContain("点位过多");
 
     // 无坐标的通道根本不进树（后端保证），前端只负责把数量提示出来
-    // 没有范围时不能凭空带上 directoryView：后端会把它当成一次目录筛选
+    // 左栏已无「范围」下拉：查询只带关键词与状态，不能凭空带目录筛选参数
     expect(getMapChannelTree).toHaveBeenCalledWith({ q: undefined, status: undefined });
     wrapper.unmount();
   });
@@ -184,87 +159,15 @@ describe("MapChannelTree", () => {
     wrapper.unmount();
   });
 
-  it("范围与状态变化会带进查询，行政区划这类下拉表达不了的范围补一个选项", async () => {
-    const wrapper = mountTree({ scopeValue: "department|department:dept:10" });
+  it("状态变化会带进查询", async () => {
+    const wrapper = mountTree();
     await flushPromises();
-    expect(getMapChannelTree).toHaveBeenCalledWith(
-      expect.objectContaining({ directoryView: "department", directoryKey: "department:dept:10" })
-    );
+    expect(getMapChannelTree).toHaveBeenCalledWith({ q: undefined, status: undefined });
 
     getMapChannelTree.mockClear();
     await wrapper.setProps({ status: "online" });
     await flushPromises();
     expect(getMapChannelTree).toHaveBeenCalledWith(expect.objectContaining({ status: "online" }));
-
-    // 行政区划生效时下拉里没有该项 ⇒ 用 scopeLabel 补一个，不能显示成"全部通道"
-    const wrapper2 = mountTree({ scopeValue: "administrative|administrative:area:370100", scopeLabel: "行政区划 / 济南市" });
-    await flushPromises();
-    expect(wrapper2.get("[data-testid='map-scope-select']").text()).toContain("行政区划 / 济南市");
-    // 行政区划同样要透传给后端，否则地图被收窄、左栏还列着全国通道
-    expect(getMapChannelTree).toHaveBeenCalledWith(
-      expect.objectContaining({ directoryView: "administrative", directoryKey: "administrative:area:370100" })
-    );
-    wrapper.unmount();
-    wrapper2.unmount();
-  });
-
-  it("范围下拉不放设备叶子：选了它后端会 400「目录筛选参数错误」", async () => {
-    // 全新安装时部门/业务分组树里往往只有一台挂在「未分配部门」下的设备，
-    // 设备叶子曾是下拉里唯一可点的项，一选就让五个接口一起 400、轮询刷屏。
-    listDirectoryTree.mockReset().mockImplementation((view: string) =>
-      Promise.resolve({
-        code: 0,
-        data: {
-          list:
-            view === "department"
-              ? [
-                  {
-                    key: "department:dept:10",
-                    name: "总部",
-                    type: "department",
-                    readOnly: true,
-                    count: 1,
-                    onlineCount: 1,
-                    depth: 0,
-                    children: [
-                      {
-                        key: "department:device:10:7",
-                        name: "UVP-Sim-Desktop",
-                        type: "device",
-                        readOnly: true,
-                        count: 1,
-                        onlineCount: 1,
-                        depth: 1
-                      }
-                    ]
-                  }
-                ]
-              : []
-        }
-      })
-    );
-    const wrapper = mountTree();
-    await flushPromises();
-
-    const select = wrapper.get("[data-testid='map-scope-select']");
-    expect(select.text()).toContain("总部");
-    expect(select.text()).not.toContain("UVP-Sim-Desktop");
-    expect(select.html()).not.toContain("department:device:10:7");
-    wrapper.unmount();
-  });
-
-  it("切换范围下拉会带上节点本身，清空则回 null", async () => {
-    const wrapper = mountTree();
-    await flushPromises();
-
-    await wrapper.get("[data-testid='map-scope-select']").setValue("department|department:dept:10");
-    expect(wrapper.emitted("scopeChange")?.[0]?.[0]).toMatchObject({
-      view: "department",
-      node: { key: "department:dept:10", name: "保卫部" }
-    });
-
-    await wrapper.get("[data-testid='map-scope-select']").setValue("");
-    expect(wrapper.emitted("scopeChange")?.[1]?.[0]).toBeNull();
     wrapper.unmount();
   });
 
