@@ -365,10 +365,39 @@ function handlePtzActionChange(value: { channelId: number; action: string } | nu
   ptzMotion.value = value && direction ? { channelId: value.channelId, direction } : null;
 }
 
-function openConsole(slot: PlaybackSlot) {
+/**
+ * 收掉视频墙全屏。
+ *
+ * ⛔ 全屏下**不能**直接开控制台：控制台是挂在 `body` 上的 Arco 弹窗，而浏览器进入
+ *    元素全屏后只渲染「全屏元素及其子树」——弹窗其实是打开了，只是根本没被画出来，
+ *    用户看到的就是"点了「打开通道控制台」一点反应都没有"。
+ *    同一个坑对 `Message` 提示、控制台里的二级弹窗/抽屉同样成立，所以这里不去逐个
+ *    把弹层搬进全屏元素（迟早漏一个），而是按产品既有口径「全屏只用于观看、要操作
+ *    先退出全屏」先退全屏，再开面板。
+ *
+ * @returns 是否真的退了一次全屏（没在全屏里就返回 false，调用方不需要等）
+ */
+async function exitWallFullscreen() {
+  if (!document.fullscreenElement) return false;
+  try {
+    await document.exitFullscreen();
+  } catch {
+    // 浏览器已经自己退出、或拒绝了这个请求：不阻断后续操作，弹窗照开
+  }
+  syncFullscreenState();
+  return true;
+}
+
+async function openConsole(slot: PlaybackSlot) {
   if (!canStartPlayback.value || !slot.channel) return;
+  const channel = slot.channel;
   focusSlot(slot);
-  playbackConsole.open(slot.channel);
+  // 不在全屏里时 `exitWallFullscreen()` 同步返回 false，这条路径不加任何延迟
+  if (await exitWallFullscreen()) {
+    // 退全屏后当前 slot 可能已经被清掉（Esc 退出/页面切换），别再开一个空控制台
+    if (slot.channel?.id !== channel.id) return;
+  }
+  playbackConsole.open(channel);
 }
 
 function setLayout(value: LayoutSize) {
@@ -469,6 +498,8 @@ async function openFavorites() {
     Message.info("请先播放至少一路通道，再收藏当前播放通道");
     return;
   }
+  // 收藏弹窗挂在左侧设备树里（同属 body 层的 Arco 弹窗），全屏下一样画不出来
+  if ((await exitWallFullscreen()) && !slots.some(slot => slot.channel)) return;
   sourceTreeRef.value?.openFavoriteDialogForChannels?.(channels);
 }
 

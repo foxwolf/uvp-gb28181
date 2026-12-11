@@ -413,6 +413,43 @@ describe("multi-screen playback page", () => {
     expect(consoleStore.channel?.channelId).toBe("channel-1");
   });
 
+  /**
+   * 全屏下点「打开通道控制台」以前完全没反应：控制台是挂在 body 上的 Arco 弹窗，
+   * 而浏览器进入元素全屏后只渲染「全屏元素及其子树」，弹窗开了却不被画出来。
+   * 现在的口径是「全屏只用于观看，要操作先退全屏」，所以必须先退全屏再开面板。
+   */
+  it("exits the video wall fullscreen before opening the channel console", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await wrapper.get("[data-test=source-channel-1]").trigger("click");
+    await flushPromises();
+
+    let fullscreenElement: Element | null = wrapper.get(".monitor-area").element;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
+    const exitFullscreen = vi.fn(async () => {
+      fullscreenElement = null;
+    });
+    Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exitFullscreen });
+
+    try {
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await nextTick();
+      expect(wrapper.get(".monitor-area").classes()).toContain("fullscreen");
+
+      await wrapper.get("[data-test=slot-console-0]").trigger("click");
+      await flushPromises();
+
+      expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      expect(wrapper.get(".monitor-area").classes()).not.toContain("fullscreen");
+      const consoleStore = usePlaybackConsoleStore();
+      expect(consoleStore.visible).toBe(true);
+      expect(consoleStore.channel).toEqual(expect.objectContaining({ channelId: "channel-1" }));
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+      delete (document as unknown as Record<string, unknown>).exitFullscreen;
+      wrapper.unmount();
+    }
+  });
+
   it("opens the favorite group dialog for current playback without changing playback", async () => {
     const wrapper = mount(MultiScreenPlayback);
     expect(wrapper.get("[data-test=my-favorites]").attributes("aria-label")).toBe("收藏当前播放通道");
