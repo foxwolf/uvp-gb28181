@@ -297,6 +297,20 @@ describe("multi-screen playback page", () => {
     expect(source).toMatch(/\.monitor-toolbar\s*\{[^}]*flex:\s*0 0 auto;/s);
   });
 
+  /**
+   * 全屏底色必须是**实心深色**。
+   * `.monitor-area` 自己带 16px padding 且背景透明，本页的 `--zlm-bg` 也是 transparent，
+   * 所以底色一旦留空就会一路漏到外层布局的浅色底：全屏时画面四周出现一圈白边
+   * （2026-12-11 老板截图）。这里是源码级门禁，别把 background 改回变量/透明。
+   */
+  it("paints a solid dark backdrop behind the fullscreen video wall", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/multi-screen-playback/index.vue"), "utf8");
+
+    const wallRule = source.match(/\.multi-screen-page\.wall-fullscreen\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(wallRule).toMatch(/background:\s*#0e1014;/);
+    expect(wallRule).not.toMatch(/var\(--zlm-bg\)/);
+  });
+
   it("collapses the monitor toolbar in fullscreen and reveals it from the top edge", async () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/multi-screen-playback/index.vue"), "utf8");
 

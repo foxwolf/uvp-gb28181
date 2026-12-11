@@ -1114,14 +1114,18 @@ onBeforeUnmount(() => {
       挂在 body 上的控制台弹窗 / 抽屉 / Message 提示会整片消失（"点按钮没反应"）。
    ⭐ z-index 900 压住布局骨架（骨架里最高的是页签的 z-index:1）；
       Arco 弹窗容器从 1000 起、Message 从 5000 起 ⇒ 控制台和提示条自然浮在墙上面。
-   ⭐ 单列 + 藏掉设备树：全屏是"只看不动"的形态，左侧源树不参与，和以前的观感一致。 */
+   ⭐ 单列 + 藏掉设备树：全屏是"只看不动"的形态，左侧源树不参与，和以前的观感一致。
+   ⛔ 底色不能写 `var(--zlm-bg)`：本页该变量是 transparent（见 uvp-ui-language 的 .gb28181-page），
+      而 `.monitor-area` 自己带 16px padding、又是透明的 ⇒ 那圈 padding 会一路漏到外层布局的
+      浅色底，全屏时四周就是一圈白边（2026-12-11 老板截图）。全屏必须给一块**实心深色**，
+      和格子底色（.screen-slot 的 #0e1014）同色，肉眼看就是一面无缝的墙。 */
 .multi-screen-page.wall-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 900;
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
-  background: var(--zlm-bg);
+  background: #0e1014;
 }
 .multi-screen-page.wall-fullscreen .source-panel {
   display: none;
