@@ -112,6 +112,7 @@ export interface TraceMessageQuery {
   from: string;
   to: string;
   deviceId?: string;
+  includeChannels?: boolean;
   deviceIds?: string;
   callId?: string;
   keyword?: string;
@@ -246,6 +247,7 @@ export const fetchTraceSessionStats = (params: TraceSessionQuery) =>
 export function buildTraceStreamUrl(
   params: {
     deviceId?: string;
+    includeChannels?: boolean;
     callId?: string;
     method?: string;
     sensitive?: boolean;
@@ -259,6 +261,7 @@ export function buildTraceStreamUrl(
     search.set("token", tokenData.accessToken);
   }
   if (params.deviceId) search.set("deviceId", params.deviceId);
+  if (params.includeChannels) search.set("includeChannels", "true");
   if (params.callId) search.set("callId", params.callId);
   if (params.method) search.set("method", params.method);
   if (params.sensitive) {

@@ -80,5 +80,8 @@ describe("GB28181 SIP trace API contract", () => {
     const url = buildTraceStreamUrl({ deviceId: "device-a", callId: "call-a", method: "INVITE" });
     expect(url).toBe("/api/gb28181/sip-traces/stream?token=token+value&deviceId=device-a&callId=call-a&method=INVITE");
     expect(url).not.toContain("storage");
+
+    const deviceScopeUrl = buildTraceStreamUrl({ deviceId: "device-a", includeChannels: true });
+    expect(deviceScopeUrl).toBe("/api/gb28181/sip-traces/stream?token=token+value&deviceId=device-a&includeChannels=true");
   });
 });

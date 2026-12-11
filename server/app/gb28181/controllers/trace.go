@@ -51,9 +51,28 @@ type TraceAdminAccess interface {
 	IsSystemAdmin(context.Context, uint) bool
 }
 
+type traceDeviceScopeAccess interface {
+	ListTraceIdentities(context.Context, string) ([]string, error)
+}
+
 type GormTraceAdminAccess struct{ db *gorm.DB }
 
 func NewGormTraceAdminAccess(db *gorm.DB) *GormTraceAdminAccess { return &GormTraceAdminAccess{db: db} }
+
+// Refresh ownership off the SIP path; StreamHub filters against the resulting
+// immutable-per-update identifier list in memory.
+func (a *GormTraceAdminAccess) ListTraceIdentities(ctx context.Context, deviceID string) ([]string, error) {
+	if a == nil || a.db == nil {
+		return nil, gbtrace.ErrTraceQueryUnavailable
+	}
+	channelIDs := []string{}
+	err := a.db.WithContext(ctx).Table("gb_channel").Where("device_id = ? AND deleted_at IS NULL", deviceID).
+		Pluck("channel_id", &channelIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{deviceID}, channelIDs...), nil
+}
 
 func (a *GormTraceAdminAccess) IsSystemAdmin(ctx context.Context, userID uint) bool {
 	if a == nil || a.db == nil || userID == 0 {
@@ -204,6 +223,29 @@ func (tc *TraceController) Stream(c *gin.Context) {
 		CallID:   strings.TrimSpace(c.Query("callId")),
 		Method:   strings.ToUpper(strings.TrimSpace(c.Query("method"))),
 	}
+	includeChannels, err := parseDeviceScope(c, filter.DeviceID)
+	if err != nil {
+		app.Response.Fail(c, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ownerDeviceID := ""
+	var scope traceDeviceScopeAccess
+	if includeChannels {
+		ownerDeviceID = filter.DeviceID
+		var supported bool
+		scope, supported = tc.access.(traceDeviceScopeAccess)
+		if !supported {
+			app.Response.Fail(c, "设备 SIP 日志归属查询不可用", http.StatusServiceUnavailable)
+			return
+		}
+		identities, scopeErr := scope.ListTraceIdentities(c.Request.Context(), ownerDeviceID)
+		if scopeErr != nil {
+			app.Response.Fail(c, "设备 SIP 日志归属查询不可用", http.StatusServiceUnavailable)
+			return
+		}
+		filter.DeviceID = ""
+		filter.DeviceIDs = identities
+	}
 	if !validText(filter.DeviceID, 128, false) || !validText(filter.CallID, 255, false) {
 		app.Response.Fail(c, "设备编码或 Call-ID 非法", http.StatusBadRequest)
 		return
@@ -231,6 +273,31 @@ func (tc *TraceController) Stream(c *gin.Context) {
 	ctx := c.Request.Context()
 	sub := tc.stream.Hub().Subscribe(ctx, filter, sensitive)
 	defer tc.stream.Hub().Unsubscribe(sub.ID)
+	var scopeErrors <-chan struct{}
+	if scope != nil {
+		scopeErrorSignal := make(chan struct{}, 1)
+		scopeErrors = scopeErrorSignal
+		go func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					identities, refreshErr := scope.ListTraceIdentities(ctx, ownerDeviceID)
+					if refreshErr != nil {
+						select {
+						case scopeErrorSignal <- struct{}{}:
+						default:
+						}
+						return
+					}
+					tc.stream.Hub().UpdateFilter(sub.ID, gbtrace.StreamFilter{DeviceIDs: identities, CallID: filter.CallID, Method: filter.Method})
+				}
+			}
+		}()
+	}
 
 	// 立刻发一次 ready 事件,让前端知道订阅已建立
 	if _, err := fmt.Fprintf(c.Writer, "event: ready\ndata: {\"subscriptionId\":\"%s\"}\n\n", sub.ID); err != nil {
@@ -241,6 +308,7 @@ func (tc *TraceController) Stream(c *gin.Context) {
 
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
+	var lastDropped uint64
 
 	for {
 		select {
@@ -259,10 +327,20 @@ func (tc *TraceController) Stream(c *gin.Context) {
 			}
 			c.Writer.Flush()
 		case <-ping.C:
+			if dropped := sub.Dropped(); dropped > lastDropped {
+				if _, err := fmt.Fprintf(c.Writer, "event: gap\ndata: {\"dropped\":%d}\n\n", dropped); err != nil {
+					return
+				}
+				lastDropped = dropped
+			}
 			if _, err := fmt.Fprintf(c.Writer, "event: ping\ndata: {\"t\":%d}\n\n", time.Now().Unix()); err != nil {
 				return
 			}
 			c.Writer.Flush()
+		case <-scopeErrors:
+			_, _ = fmt.Fprint(c.Writer, "event: scope-error\ndata: {\"message\":\"设备归属查询失败，请重新连接\"}\n\n")
+			c.Writer.Flush()
+			return
 		}
 	}
 }
@@ -476,6 +554,13 @@ func parseMessageFilter(c *gin.Context) (gbtrace.MessageFilter, error) {
 	if (filter.DeviceID != "" && !validText(filter.DeviceID, 128, false)) || !validText(filter.CallID, 255, false) {
 		return gbtrace.MessageFilter{}, errors.New("设备编码或 Call-ID 非法")
 	}
+	includeChannels, err := parseDeviceScope(c, filter.DeviceID)
+	if err != nil {
+		return gbtrace.MessageFilter{}, err
+	}
+	if includeChannels {
+		filter.OwnerDeviceID, filter.DeviceID = filter.DeviceID, ""
+	}
 	if !validText(filter.Keyword, 128, false) {
 		return gbtrace.MessageFilter{}, errors.New("关键词非法")
 	}
@@ -534,6 +619,14 @@ func parseMessageFilter(c *gin.Context) (gbtrace.MessageFilter, error) {
 		}
 	}
 	return filter, nil
+}
+
+func parseDeviceScope(c *gin.Context, deviceID string) (bool, error) {
+	include, err := parseOptionalBool(c.Query("includeChannels"))
+	if err != nil || (include && (!validText(deviceID, 128, true) || c.Query("deviceIds") != "")) {
+		return false, errors.New("includeChannels 需要唯一的 deviceId，且不能与 deviceIds 混用")
+	}
+	return include, nil
 }
 
 func parseSessionFilter(c *gin.Context) (gbtrace.SessionFilter, error) {

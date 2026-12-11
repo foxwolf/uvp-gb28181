@@ -100,7 +100,11 @@ func applyMessageFilter(db *gorm.DB, filter MessageFilter) (*gorm.DB, error) {
 		return nil, err
 	}
 	db = db.Where("occurred_at >= ? AND occurred_at < ?", filter.From.UTC(), filter.To.UTC())
-	if len(filter.DeviceIDs) > 0 {
+	if filter.OwnerDeviceID != "" {
+		channels := db.Session(&gorm.Session{NewDB: true}).Table("gb_channel").Select("channel_id").
+			Where("device_id = ? AND deleted_at IS NULL", filter.OwnerDeviceID)
+		db = db.Where("(device_id = ? OR device_id IN (?))", filter.OwnerDeviceID, channels)
+	} else if len(filter.DeviceIDs) > 0 {
 		db = db.Where("device_id IN ?", filter.DeviceIDs)
 	} else if filter.DeviceID != "" {
 		db = db.Where("device_id = ?", filter.DeviceID)

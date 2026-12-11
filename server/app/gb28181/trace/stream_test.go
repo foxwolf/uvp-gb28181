@@ -64,6 +64,23 @@ func TestStreamHubFilterMatchesDeviceAndCallID(t *testing.T) {
 	}
 }
 
+func TestStreamHubUpdatesDeviceScopeWithoutReconnecting(t *testing.T) {
+	hub := NewStreamHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sub := hub.Subscribe(ctx, StreamFilter{DeviceIDs: []string{"device-a"}}, false)
+	hub.Broadcast(StreamEvent{DeviceID: "channel-a"}, "redacted")
+	require.Empty(t, sub.Events)
+	hub.UpdateFilter(sub.ID, StreamFilter{DeviceIDs: []string{"device-a", "channel-a"}})
+	hub.Broadcast(StreamEvent{DeviceID: "channel-a"}, "redacted")
+	select {
+	case event := <-sub.Events:
+		require.Equal(t, "channel-a", event.DeviceID)
+	case <-time.After(time.Second):
+		t.Fatal("updated channel identity was not delivered")
+	}
+}
+
 func TestStreamHubSlowConsumerDoesNotBlockBroadcast(t *testing.T) {
 	hub := NewStreamHub()
 	hub.bufferSize = 4 // 缩小缓冲更快触发 drop

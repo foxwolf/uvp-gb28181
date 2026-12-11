@@ -40,9 +40,10 @@ type StreamEvent struct {
 // StreamFilter 是 SSE 客户端订阅时通过 URL 参数指定的过滤条件。
 // 空字段表示不过滤;所有非空字段必须全部匹配才推送。
 type StreamFilter struct {
-	DeviceID string
-	CallID   string
-	Method   string
+	DeviceID  string
+	DeviceIDs []string
+	CallID    string
+	Method    string
 }
 
 // Matches 判断一个事件是否符合订阅过滤条件。
@@ -52,6 +53,18 @@ func (f StreamFilter) Matches(event *StreamEvent) bool {
 	}
 	if f.DeviceID != "" && event.DeviceID != f.DeviceID {
 		return false
+	}
+	if len(f.DeviceIDs) > 0 {
+		matched := false
+		for _, id := range f.DeviceIDs {
+			if event.DeviceID == id {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	if f.CallID != "" && event.CallID != f.CallID {
 		return false
@@ -148,6 +161,16 @@ func (h *StreamHub) Unsubscribe(id string) {
 		// 关闭前 recover 一次,防止外部竞态导致重复 close
 		defer func() { _ = recover() }()
 		close(sub.ch)
+	}
+}
+
+// UpdateFilter refreshes an active stream's in-memory scope without changing its
+// channel. It lets long-lived device consoles include newly discovered channels.
+func (h *StreamHub) UpdateFilter(id string, filter StreamFilter) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if sub := h.subscribers[id]; sub != nil {
+		sub.filter = filter
 	}
 }
 
