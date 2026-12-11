@@ -19,4 +19,5 @@ import "embed"
 // 且文件名排序会让 owner-dept 先于建表执行）。⚠️ 漏登记 = 老库升级后没有这两张表，
 // 表现是接入管理页面直接 500、权限里也没有这些接口。
 //go:embed migrations/2026-12-05-*.sql
+//go:embed migrations/2026-12-11-*.sql
 var FS embed.FS
