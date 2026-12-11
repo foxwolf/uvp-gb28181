@@ -59,6 +59,10 @@
                 <template #icon><RefreshCw :size="15" /></template>
                 刷新 <span class="refresh-countdown">{{ autoRefreshCountdown }}s</span>
               </a-button>
+              <a-button class="uvp-page-action-btn" data-action="quick-access" :disabled="!canManage" @click="openQuickAccess">
+                <template #icon><Link2 :size="15" /></template>
+                快速接入
+              </a-button>
               <a-button class="uvp-page-action-btn uvp-create-btn" type="primary" :disabled="!canManage" @click="openCreate">
                 <template #icon><Plus :size="15" /></template>
                 新增上级
@@ -207,14 +211,21 @@
       :esc-to-close="!saving"
       unmount-on-close
     >
-      <template #title>{{ editing ? "编辑上级平台" : "新增上级平台" }}</template>
+      <template #title>{{ editing ? "编辑上级平台" : quickMode ? "快速接入上级平台" : "新增上级平台" }}</template>
       <a-form :model="form" layout="vertical" class="cascade-form">
-        <a-steps :current="editorStep" class="cascade-editor-steps">
+        <CascadeQuickAccess
+          v-if="quickMode && editorVisible"
+          :disabled="saving"
+          @resolved="applyQuickAccess"
+          @invalidated="invalidateQuickAccess"
+          @busy="resolvingQuickAccess = $event"
+        />
+        <a-steps :current="editorStep" v-if="!quickMode || quickResolved" class="cascade-editor-steps">
           <a-step title="上级平台" /><a-step title="本平台身份" /><a-step title="注册与协议" /><a-step
             title="目录与发布"
           /><a-step title="完成确认" />
         </a-steps>
-        <section v-show="editorStep === 1" class="form-section">
+        <section v-show="editorStep === 1 && (!quickMode || quickResolved)" class="form-section">
           <header>
             <Building2 :size="17" />
             <h3>上级平台</h3>
@@ -423,6 +434,23 @@
           </a-alert>
         </section>
         <section v-show="editorStep === 5" class="cascade-confirm">
+          <a-form-item
+            v-if="quickMode"
+            label="平台名称"
+            required
+            :validate-status="fieldErrors.name ? 'error' : ''"
+            :help="fieldErrors.name"
+          >
+            <a-input
+              v-model="form.name"
+              data-test="quick-access-name"
+              maxlength="128"
+              allow-clear
+              :disabled="saving"
+              placeholder="请输入上级平台名称"
+              @blur="touched.name = true"
+            />
+          </a-form-item>
           <div class="cascade-confirm-heading">
             <div>
               <h3>核对平台配置</h3>
@@ -631,9 +659,23 @@
       <template #footer>
         <div class="dialog-actions">
           <a-button :disabled="saving" @click="editorVisible = false" class="uvp-btn-neutral">取消</a-button>
-          <a-button v-if="editorStep > 1" :disabled="saving" @click="editorStep--">上一步</a-button>
-          <a-button v-if="editorStep < 5" type="primary" @click="nextEditorStep">下一步</a-button>
-          <a-button v-else type="primary" :loading="saving" @click="savePlatform">确认保存</a-button>
+          <a-button v-if="editorStep > 1" :disabled="saving || resolvingQuickAccess" @click="editorStep--">上一步</a-button>
+          <a-button
+            v-if="editorStep < 5 && (!quickMode || quickResolved)"
+            type="primary"
+            :disabled="saving || resolvingQuickAccess"
+            @click="nextEditorStep"
+            >下一步</a-button
+          >
+          <a-button
+            v-else-if="editorStep === 5"
+            data-action="confirm-cascade"
+            type="primary"
+            :loading="saving"
+            :disabled="!canManage || resolvingQuickAccess || (quickMode && !quickResolved)"
+            @click="savePlatform"
+            >{{ quickMode ? "确认接入" : "确认保存" }}</a-button
+          >
         </div>
       </template>
     </a-modal>
@@ -641,7 +683,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import dayjs from "dayjs";
@@ -650,6 +692,7 @@ import {
   CircleCheck,
   Fingerprint,
   ListVideo,
+  Link2,
   Plus,
   RadioTower,
   RefreshCw,
@@ -670,6 +713,7 @@ import {
   setCascadePlatformEnabled,
   updateCascadePlatform,
   type CascadePlatform,
+  type CascadeQuickAccessInfo,
   type CascadePlatformInput,
   type CascadeShares,
   type SipNetworkAddress,
@@ -697,6 +741,7 @@ import {
 
 import { deriveDomain } from "../sip/sipSetupRules";
 import UpstreamSubscriptions from "./UpstreamSubscriptions.vue";
+import CascadeQuickAccess from "./CascadeQuickAccess.vue";
 
 const { isMobile } = useDevicesSize();
 const router = useRouter();
@@ -722,6 +767,50 @@ const keyword = ref("");
 const statusFilter = ref("all");
 const editorVisible = ref(false);
 const editorStep = ref(1);
+const quickMode = ref(false);
+const quickResolved = ref(false);
+const resolvingQuickAccess = ref(false);
+watch(editorVisible, visible => {
+  if (!visible) {
+    resolvingQuickAccess.value = false;
+    if (quickMode.value) invalidateQuickAccess();
+  }
+});
+
+function invalidateQuickAccess() {
+  quickResolved.value = false;
+  editorStep.value = 1;
+  Object.assign(form, {
+    upstreamServerId: "",
+    upstreamDomain: "",
+    host: "",
+    port: 5060,
+    transport: "UDP",
+    password: ""
+  });
+}
+
+function applyQuickAccess(info: CascadeQuickAccessInfo) {
+  if (!editorVisible.value || !quickMode.value) return;
+  Object.assign(form, {
+    upstreamServerId: info.serverId,
+    upstreamDomain: info.domain,
+    host: info.ip,
+    port: info.port,
+    transport: info.transport.toUpperCase(),
+    password: info.password
+  });
+  quickResolved.value = true;
+  editorStep.value = 5;
+}
+
+async function openQuickAccess() {
+  if (!canManage.value) return;
+  await openCreate();
+  quickMode.value = true;
+  // 快速接入的确认操作包含注册；资源发布和控制授权仍沿用默认关闭。
+  form.enabled = true;
+}
 function nextEditorStep() {
   const errors = validateCascadeStep(form, editorStep.value, editing.value?.catalogBatchSize);
   const numericError = stepNumberFields(editorStep.value)
@@ -875,9 +964,12 @@ function updateUpstreamDomain(value: string) {
 }
 
 async function openCreate() {
+  if (!canManage.value) return;
   void loadLocalSipAddresses();
   if (!localSipConfig.value) await loadLocalSipConfig();
   editing.value = null;
+  quickMode.value = false;
+  quickResolved.value = false;
   Object.keys(touched).forEach(key => delete touched[key]);
   Object.assign(form, defaultCascadePlatform(), cascadeLocalIdentityDefaults(localSipConfig.value || undefined));
   editorStep.value = 1;
@@ -885,6 +977,8 @@ async function openCreate() {
 }
 
 function openEdit(platform: CascadePlatform) {
+  quickMode.value = false;
+  quickResolved.value = false;
   void loadLocalSipAddresses();
   editing.value = platform;
   Object.keys(touched).forEach(key => delete touched[key]);
@@ -932,6 +1026,7 @@ function buildInput(): CascadePlatformInput {
 }
 
 async function savePlatform() {
+  if (saving.value || !canManage.value || resolvingQuickAccess.value || (quickMode.value && !quickResolved.value)) return;
   for (let step = 1; step <= 4; step++) {
     const errors = validateCascadeStep(form, step, editing.value?.catalogBatchSize);
     const numericError = stepNumberFields(step)
@@ -978,6 +1073,9 @@ async function savePlatform() {
     }
     editorVisible.value = false;
     await refresh();
+  } catch (cause: unknown) {
+    const failure = cause as { response?: { data?: { message?: string; msg?: string } } };
+    Message.error(failure?.response?.data?.message || failure?.response?.data?.msg || "保存上级平台失败，请稍后重试");
   } finally {
     saving.value = false;
   }

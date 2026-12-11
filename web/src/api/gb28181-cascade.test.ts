@@ -10,6 +10,7 @@ import {
   listCascadePlatforms,
   replaceCascadeBusinessGroup,
   replaceCascadeShares,
+  resolveCascadeQuickAccess,
   setCascadePlatformEnabled,
   setCascadePlatformPublishGroup,
   updateCascadePlatform
@@ -17,6 +18,17 @@ import {
 
 describe("cascade API contract", () => {
   beforeEach(() => request.mockReset());
+
+  it("resolves an upstream link through the local protected endpoint without global error logging", async () => {
+    const link = "http://192.168.1.2/gb28181/qr#t=abcdefghijklmnopqrstuv";
+    await resolveCascadeQuickAccess(link);
+    expect(request).toHaveBeenCalledWith(
+      "post",
+      "/api/gb28181/cascade/quick-access/resolve",
+      { data: { link } },
+      { showErrorMessage: false, sensitive: true }
+    );
+  });
 
   it("uses the management endpoints and keeps password write-only", async () => {
     const input: any = {
@@ -30,9 +42,12 @@ describe("cascade API contract", () => {
     await listCascadePlatforms();
     expect(request).toHaveBeenLastCalledWith("get", "/api/gb28181/cascade/platforms");
     await updateCascadePlatform(7, input, 3);
-    expect(request).toHaveBeenLastCalledWith("put", "/api/gb28181/cascade/platforms/7", {
-      data: { ...input, expectedRevision: 3 }
-    });
+    expect(request).toHaveBeenLastCalledWith(
+      "put",
+      "/api/gb28181/cascade/platforms/7",
+      { data: { ...input, expectedRevision: 3 } },
+      { showErrorMessage: false, sensitive: true }
+    );
     await setCascadePlatformEnabled(7, true, 4);
     expect(request).toHaveBeenLastCalledWith("put", "/api/gb28181/cascade/platforms/7/enabled", {
       data: { enabled: true, expectedRevision: 4 }

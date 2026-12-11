@@ -93,6 +93,16 @@ describe("HTTP error messages", () => {
     expect(messageError).not.toHaveBeenCalled();
   });
 
+  it("does not print request bodies or responses for sensitive failures", async () => {
+    const failure = {
+      config: { data: { link: "http://upstream/gb28181/qr#t=secret-token" } },
+      response: { status: 502, data: { password: "secret-password" } }
+    };
+    axiosRequest.mockRejectedValueOnce(failure);
+    await expect(http.request("post", "/resolve", undefined, { showErrorMessage: false, sensitive: true })).rejects.toBe(failure);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret-");
+  });
+
   it("does not report an intentionally canceled request as an HTTP error", async () => {
     const canceled = { code: "ERR_CANCELED" };
     axiosIsCancel.mockImplementation(error => error === canceled);

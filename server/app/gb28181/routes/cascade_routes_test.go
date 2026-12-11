@@ -26,6 +26,10 @@ func TestCascadeRoutesReturn503UntilServiceIsInjected(t *testing.T) {
 		engine.ServeHTTP(recorder, request)
 		require.Equal(t, http.StatusServiceUnavailable, recorder.Code, path)
 	}
+	resolveRecorder := httptest.NewRecorder()
+	resolveRequest := httptest.NewRequest(http.MethodPost, "/api/gb28181/cascade/quick-access/resolve", nil)
+	engine.ServeHTTP(resolveRecorder, resolveRequest)
+	require.Equal(t, http.StatusServiceUnavailable, resolveRecorder.Code, "quick access must use the protected cascade route")
 	putRecorder := httptest.NewRecorder()
 	putRequest := httptest.NewRequest(http.MethodPut, "/api/gb28181/cascade/platforms/1/publish-group", nil)
 	engine.ServeHTTP(putRecorder, putRequest)

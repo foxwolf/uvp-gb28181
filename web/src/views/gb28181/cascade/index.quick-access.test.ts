@@ -1,0 +1,191 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { ref } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  listCascadePlatforms: vi.fn(),
+  fetchSipSetupStatus: vi.fn(),
+  fetchSipNetworkInterfaces: vi.fn(),
+  resolveCascadeQuickAccess: vi.fn(),
+  createCascadePlatform: vi.fn(),
+  updateCascadePlatform: vi.fn(),
+  getCascadeShares: vi.fn(),
+  deleteCascadePlatform: vi.fn(),
+  pushCascadeCatalog: vi.fn(),
+  setCascadePlatformEnabled: vi.fn()
+}));
+const permission = vi.hoisted(() => vi.fn());
+vi.mock("@/api/gb28181", () => api);
+vi.mock("@/hooks/usePermission", () => ({ hasPermission: permission }));
+vi.mock("@/hooks/useDevicesSize", () => ({ useDevicesSize: () => ({ isMobile: ref(false) }) }));
+vi.mock("@/hooks/useDictOptions", () => ({ useDictLabelMap: () => ref({}) }));
+vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+import Cascade from "./index.vue";
+
+const payload = {
+  serverId: "34020000002000000001",
+  domain: "3402000000",
+  ip: "192.168.1.10",
+  port: 5080,
+  transport: "tcp",
+  password: "Secret123!"
+};
+const local = {
+  serverId: "44010000002000000001",
+  domain: "4401000000",
+  listenIp: "0.0.0.0",
+  advertiseIp: "192.168.1.20",
+  port: 5090
+};
+const link = "http://192.168.1.10:8280/gb28181/qr#t=abcdefghijklmnopqrstuv";
+const wrappers: VueWrapper[] = [];
+function render() {
+  const wrapper = mount(Cascade, {
+    global: {
+      stubs: {
+        "a-modal": {
+          props: ["visible"],
+          template: '<div v-if="visible" data-dialog><slot name="title" /><slot /><slot name="footer" /></div>'
+        },
+        "a-button": { props: ["disabled", "loading"], template: '<button :disabled="disabled || loading"><slot /></button>' },
+        "a-form": { template: "<form @submit.prevent><slot /></form>" },
+        "a-form-item": { props: ["help"], template: "<div><slot /><span>{{ help }}</span></div>" },
+        "a-table": { template: "<div />" },
+        "a-alert": { template: "<div><slot /></div>" },
+        "a-steps": { template: "<div><slot /></div>" },
+        "a-step": true,
+        "a-radio-group": true,
+        "a-switch": true,
+        "a-link": { template: "<a><slot /></a>" },
+        "s-layout-search": { template: '<div><slot name="fields" /><slot name="actions" /></div>' },
+        SNumberField: { props: ["modelValue"], template: "<span />" }
+      }
+    }
+  });
+  wrappers.push(wrapper);
+  return wrapper;
+}
+async function identify(wrapper: VueWrapper) {
+  await wrapper.get('[data-action="quick-access"]').trigger("click");
+  await flushPromises();
+  await wrapper.get('[data-test="quick-access-link"]').setValue(link);
+  await wrapper
+    .findAll("button")
+    .find(button => button.text() === "识别")!
+    .trigger("click");
+  await flushPromises();
+}
+
+describe("级联快速接入与原表单集成", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permission.mockReturnValue(true);
+    api.listCascadePlatforms.mockResolvedValue({ list: [] });
+    api.fetchSipSetupStatus.mockResolvedValue({ code: 0, data: { config: local } });
+    api.fetchSipNetworkInterfaces.mockResolvedValue({ code: 0, data: { items: [] } });
+    api.resolveCascadeQuickAccess.mockResolvedValue({ code: 0, data: payload });
+    api.createCascadePlatform.mockResolvedValue({ id: 1 });
+  });
+  afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()));
+
+  it("识别不创建记录，确认时提交正确上下级身份并启用注册，发布授权仍关闭", async () => {
+    const wrapper = render();
+    await identify(wrapper);
+    expect(api.createCascadePlatform).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain(payload.serverId);
+    expect(wrapper.text()).toContain(local.serverId);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
+    await flushPromises();
+    expect(api.createCascadePlatform).toHaveBeenCalledTimes(1);
+    expect(api.createCascadePlatform).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "测试上级",
+        upstreamServerId: payload.serverId,
+        upstreamDomain: payload.domain,
+        host: payload.ip,
+        port: payload.port,
+        transport: "TCP",
+        password: payload.password,
+        localDeviceId: local.serverId,
+        localDomain: local.domain,
+        localSipIp: local.advertiseIp,
+        localSipPort: local.port,
+        authUsername: local.serverId,
+        enabled: true,
+        publishPlatform: false,
+        publishCivil: false,
+        publishGroup: false,
+        ptzEnabled: false
+      })
+    );
+    expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("保存失败保留草稿，可重试且不会再次识别", async () => {
+    api.createCascadePlatform.mockRejectedValueOnce(new Error("保存失败"));
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-dialog]").exists()).toBe(true);
+    expect(wrapper.get<HTMLInputElement>('[data-test="quick-access-name"]').element.value).toBe("测试上级");
+    await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
+    await flushPromises();
+    expect(api.createCascadePlatform).toHaveBeenCalledTimes(2);
+    expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("确认保存的在途重复点击只创建一条记录", async () => {
+    let finish!: (value: unknown) => void;
+    api.createCascadePlatform.mockReturnValueOnce(
+      new Promise(done => {
+        finish = done;
+      })
+    );
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    const button = wrapper.get('[data-action="confirm-cascade"]');
+    await button.trigger("click");
+    await button.trigger("click");
+    expect(api.createCascadePlatform).toHaveBeenCalledTimes(1);
+    finish({ id: 1 });
+    await flushPromises();
+  });
+
+  it("修改接入链接后不能保存旧识别结果", async () => {
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-link"]').setValue(link.replace(".10", ".11"));
+    expect(wrapper.find('[data-action="confirm-cascade"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain(payload.serverId);
+    expect(api.createCascadePlatform).not.toHaveBeenCalled();
+  });
+
+  it("取消后重新进入清除链接和旧结果", async () => {
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper
+      .findAll("button")
+      .find(button => button.text() === "取消")!
+      .trigger("click");
+    await wrapper.get('[data-action="quick-access"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>('[data-test="quick-access-link"]').element.value).toBe("");
+    expect(wrapper.find('[data-action="confirm-cascade"]').exists()).toBe(false);
+    expect(api.createCascadePlatform).not.toHaveBeenCalled();
+  });
+
+  it("缺少管理权限时入口禁用，不允许通过快速接入保存", async () => {
+    permission.mockImplementation((key: string) => key !== "gb28181:cascade:manage");
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.get<HTMLButtonElement>('[data-action="quick-access"]').element.disabled).toBe(true);
+    await wrapper.get('[data-action="quick-access"]').trigger("click");
+    expect(wrapper.find("[data-dialog]").exists()).toBe(false);
+    expect(api.resolveCascadeQuickAccess).not.toHaveBeenCalled();
+  });
+});

@@ -189,6 +189,11 @@ func (s *CasbinHelper) CasbinMiddleware() gin.HandlerFunc {
 		path := c.Request.URL.Path
 		route := c.FullPath()
 		method := c.Request.Method
+		// Quick access consumes the same credentials as creating a cascade; reuse
+		// the existing manage policy so installed roles need no new grants.
+		if path == "/api/gb28181/cascade/quick-access/resolve" && method == http.MethodPost {
+			path = "/api/gb28181/cascade/platforms"
+		}
 
 		// 使用带前缀的用户ID进行权限检查
 		userSubject := s.PrefixUser(userID)

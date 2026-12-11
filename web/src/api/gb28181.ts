@@ -474,16 +474,41 @@ export interface CascadeListData {
 
 export const listCascadePlatforms = () => http.request<CascadeListData>("get", baseUrlApi("gb28181/cascade/platforms"));
 
+export interface CascadeQuickAccessInfo {
+  serverId: string;
+  domain: string;
+  ip: string;
+  port: number;
+  transport: string;
+  password: string;
+}
+
+export const resolveCascadeQuickAccess = (link: string) =>
+  http.request<BaseResult<CascadeQuickAccessInfo>>(
+    "post",
+    baseUrlApi("gb28181/cascade/quick-access/resolve"),
+    { data: { link } },
+    { showErrorMessage: false, sensitive: true }
+  );
+
 export const getCascadePlatform = (id: number) =>
   http.request<CascadePlatform>("get", baseUrlApi(`gb28181/cascade/platforms/${id}`));
 
 export const createCascadePlatform = (data: CascadePlatformInput) =>
-  http.request<CascadeMutationResult<CascadePlatform>>("post", baseUrlApi("gb28181/cascade/platforms"), { data });
+  http.request<CascadeMutationResult<CascadePlatform>>(
+    "post",
+    baseUrlApi("gb28181/cascade/platforms"),
+    { data },
+    { showErrorMessage: false, sensitive: true }
+  );
 
 export const updateCascadePlatform = (id: number, data: CascadePlatformInput, expectedRevision: number) =>
-  http.request<CascadeMutationResult<CascadePlatform>>("put", baseUrlApi(`gb28181/cascade/platforms/${id}`), {
-    data: { ...data, expectedRevision }
-  });
+  http.request<CascadeMutationResult<CascadePlatform>>(
+    "put",
+    baseUrlApi(`gb28181/cascade/platforms/${id}`),
+    { data: { ...data, expectedRevision } },
+    { showErrorMessage: false, sensitive: true }
+  );
 
 export const deleteCascadePlatform = (id: number) =>
   http.request<CascadeDeleteResult>("delete", baseUrlApi(`gb28181/cascade/platforms/${id}`));

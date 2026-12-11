@@ -934,6 +934,7 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 		}
 		cascade := gb.Group("/cascade")
 		{
+			cascade.POST("/quick-access/resolve", cascadeRoute(func(ctrl *gbcascadecontroller.ManagementController, c *gin.Context) { ctrl.ResolveQuickAccess(c) }))
 			cascade.GET("/platforms", cascadeRoute(func(ctrl *gbcascadecontroller.ManagementController, c *gin.Context) { ctrl.List(c) }))
 			cascade.POST("/platforms", cascadeRoute(func(ctrl *gbcascadecontroller.ManagementController, c *gin.Context) { ctrl.Create(c) }))
 			cascade.GET("/platforms/:id", cascadeRoute(func(ctrl *gbcascadecontroller.ManagementController, c *gin.Context) { ctrl.Get(c) }))

@@ -215,7 +215,7 @@ class Http {
             reject(error);
             return;
           }
-          console.error("http.error:", error);
+          console.error("http.error:", config.sensitive ? { status: response?.status } : error);
           if (config.showErrorMessage === false) {
             reject(error);
             return;

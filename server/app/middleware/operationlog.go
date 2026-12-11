@@ -68,13 +68,20 @@ func OperationLogMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// The full quick-access link contains a bearer token inside its fragment.
+		// Mark before authentication/authorization can reject the request.
+		if c.Request.URL.Path == "/api/gb28181/cascade/quick-access/resolve" {
+			MarkSensitiveOperation(c, map[string]any{"resource": "cascade_quick_access", "operation": "resolve"})
+			c.Header("Cache-Control", "no-store")
+		}
+
 		startTime := time.Now()
 
 		// 复制请求体用于记录:审计副本有硬上限,超大请求只记元数据,
 		// 防止单个大请求制造多份内存副本拖垮进程。
 		// 业务侧始终拿到完整请求体:超限时把已读前缀与剩余流拼接回去
 		var requestBody []byte
-		if c.Request.Body != nil && !isHTTPSMaterialRequest(c.Request.URL.Path) {
+		if _, sensitive := c.Get(sensitiveOperationContextKey); c.Request.Body != nil && !sensitive && !isHTTPSMaterialRequest(c.Request.URL.Path) {
 			const maxAuditBodyBytes = 64 << 10
 			requestBody, _ = io.ReadAll(io.LimitReader(c.Request.Body, maxAuditBodyBytes+1))
 			c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(requestBody), c.Request.Body))
