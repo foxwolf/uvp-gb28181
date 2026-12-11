@@ -4077,12 +4077,12 @@ onUnmounted(() => {
                 ><ArrowLeft :size="14" />返回设备列表</a-button
               >
             </a-tooltip>
-            <a-button size="small" class="device-action tone-view" @click="openDevice(selectedDevice)"
+            <a-button size="small" class="device-action tone-detail" @click="openDevice(selectedDevice)"
               ><Eye :size="14" />设备详情</a-button
             >
             <a-button
               size="small"
-              class="device-action tone-view"
+              class="device-action tone-refresh"
               :disabled="!canRefreshCatalog || !selectedDevice.online"
               :loading="refreshingCatalog[selectedDevice.id]"
               @click="handleRefreshDeviceCatalog(selectedDevice)"
@@ -4090,13 +4090,13 @@ onUnmounted(() => {
             >
             <a-button
               size="small"
-              class="device-action tone-view"
+              class="device-action tone-monitor"
               :disabled="!canViewTraffic"
               @click="openStatusEvents(selectedDevice)"
               ><Activity :size="14" />运行监控</a-button
             >
             <a-dropdown trigger="click" position="br" :popup-max-height="false">
-              <a-button size="small" class="device-action tone-config" aria-label="设备更多操作"
+              <a-button size="small" class="device-action tone-more" aria-label="设备更多操作"
                 ><MoreHorizontal :size="14" />更多</a-button
               >
               <template #content>
@@ -6029,10 +6029,41 @@ onUnmounted(() => {
 }
 
 /*
- * 「返回设备列表」用中性的次级色：它是导航、不是操作，别和「设备详情」抢注意力。
+ * 顶部这排「设备操作」也按「一个动作一个颜色」上色（老板 2026-12-11：「我想给这几个按钮
+ * 也用上不同的颜色」）。整排只认一个变量 `--action-color`，色/底/边都从它派生
+ * （见下面 .device-action.arco-btn 那条），所以这里只许写 --action-color，别写 color/background。
+ * 分工：返回=灰（导航/退层，别抢注意力）· 设备详情=洋红 · 刷新目录=绿 · 运行监控=蓝 · 更多=琥珀。
+ * ⭐ 洋红/绿跟列表行里的「详情/刷新」同色 —— 同一个动作全页一个颜色；
+ *    这排没有「通道」也没有「删除」，蓝和琥珀在这里是空闲色相。
  */
 .device-context-actions :deep(.device-action.tone-back) {
   --action-color: var(--uvp-text-secondary);
+}
+.device-context-actions :deep(.device-action.tone-detail) {
+  --action-color: #c026d3;
+}
+.device-context-actions :deep(.device-action.tone-refresh) {
+  --action-color: #15803d;
+}
+.device-context-actions :deep(.device-action.tone-monitor) {
+  --action-color: #2563eb;
+}
+.device-context-actions :deep(.device-action.tone-more) {
+  --action-color: #b7791f;
+}
+
+/* 暗色底上这四个深色值会发闷，换同色相亮版本（色相分工不变）。 */
+:global(body[arco-theme="dark"] .device-context-actions .device-action.tone-detail) {
+  --action-color: #f0abfc;
+}
+:global(body[arco-theme="dark"] .device-context-actions .device-action.tone-refresh) {
+  --action-color: #4ade80;
+}
+:global(body[arco-theme="dark"] .device-context-actions .device-action.tone-monitor) {
+  --action-color: #60a5fa;
+}
+:global(body[arco-theme="dark"] .device-context-actions .device-action.tone-more) {
+  --action-color: #fbbf24;
 }
 .workspace-context-icon {
   display: grid;
@@ -6103,9 +6134,6 @@ onUnmounted(() => {
   transition:
     background 0.15s,
     border-color 0.15s;
-}
-.device-context-actions :deep(.device-action.tone-config) {
-  --action-color: var(--uvp-brand-cyan);
 }
 .device-context-actions :deep(.device-action.arco-btn:not(.arco-btn-disabled):hover) {
   background: color-mix(in srgb, var(--action-color) 16%, var(--uvp-panel-bg));
