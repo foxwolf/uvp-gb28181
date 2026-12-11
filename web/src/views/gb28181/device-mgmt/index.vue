@@ -4682,10 +4682,12 @@ onUnmounted(() => {
                       <component :is="deviceTypeIcon(item.deviceType)" :size="18" />
                     </span>
                   </a-tooltip>
-                  <!-- 只放设备名称：设备 ID 在下面信息区第一行已经有了，副行再摆一遍是同一个字段画两遍。 -->
                   <div class="device-card-title">
                     <a-tooltip :content="deviceNameText(item)" position="top"
                       ><strong class="text-ellipsis">{{ deviceNameText(item) }}</strong></a-tooltip
+                    >
+                    <a-tooltip :content="item.deviceId" position="top"
+                      ><span class="code text-ellipsis">{{ item.deviceId }}</span></a-tooltip
                     >
                   </div>
                 </div>
@@ -7513,6 +7515,10 @@ onUnmounted(() => {
 }
 .device-card-title strong {
   color: var(--uvp-text-primary);
+}
+.device-card-title .code {
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
 }
 .device-status-ribbon {
   position: absolute;
