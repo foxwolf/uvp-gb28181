@@ -699,7 +699,8 @@ describe("通道页双击空白返回设备列表", () => {
 
 describe("云端录像列只留开关", () => {
   // 老板 2026-12-11：「云端录像不要文字只要滑纽就可以」——「已关闭」这类文案把窄列占满，
-  // 开关被挤到边上。文案收进开关自己的 tooltip / aria-label，另外用一颗小圆点着色区分非中性态。
+  // 开关被挤到边上。文案收进开关自己的 tooltip / aria-label；后来列宽收到 90px，
+  // 曾经那颗着色区分非中性态的小圆点也压到开关边缘，同日一并删掉。
   const flat = squash(source);
   const columnStart = flat.indexOf('title="云端录像"');
   const column = flat.slice(columnStart, flat.indexOf("</a-table-column>", columnStart));
@@ -715,11 +716,12 @@ describe("云端录像列只留开关", () => {
     expect(column).toContain(squash("recordingMeta(record).tooltip || recordingMeta(record).label"));
   });
 
-  it("shows the tone dot only for non-neutral states", () => {
-    // 每行都挂一个灰点会变成噪点；中性（已关闭）只留开关。
-    expect(column).toContain(squash("recordingMeta(record).tone !== 'neutral'"));
-    expect(column).toContain("cloud-recording-tone");
-    expect(hasRuleBlock(source, ".cloud-recording-tone.tone-danger", "background: var(--uvp-danger);")).toBe(true);
+  it("keeps the dot out of the cell and the dead style out of the sheet", () => {
+    // 圆点不承担信息（状态在 tooltip / aria-label 里），删就得连样式一起删，
+    // 否则留下一条永远不会命中的规则，下次有人照着它再加回来。
+    expect(column).not.toContain("cloud-recording-tone");
+    expect(column).not.toContain("recordingMeta(record).tone");
+    expect(source).not.toContain("cloud-recording-tone");
   });
 
   it("still disables the switch for viewers without update permission", () => {

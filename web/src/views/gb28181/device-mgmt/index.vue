@@ -4374,9 +4374,9 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="云端录像" :width="90">
                 <template #cell="{ record }">
-                  <!-- 只留开关，不再写「已关闭/录像中」这类文案（列很窄，文案把开关挤到边缘）。
-                       状态文案与错误原因收进开关自己的 tooltip（aria-label 同步带上），
-                       非中性态（录像中/等待/失败…）另用一颗小圆点着色区分，不占字宽。 -->
+                  <!-- 只有开关（列 90px）。「已关闭/录像中」这类文案、以及曾经那颗区分
+                       非中性态的小圆点，都会把开关挤到边缘，已一并去掉；状态与失败原因
+                       仍在开关自己的 tooltip，读屏走 aria-label。 -->
                   <div class="cloud-recording-control">
                     <a-tooltip :content="recordingMeta(record).tooltip || recordingMeta(record).label" position="top">
                       <a-switch
@@ -4388,12 +4388,6 @@ onUnmounted(() => {
                         @change="(value: boolean) => handleCloudRecordingChange(record.id, value)"
                       />
                     </a-tooltip>
-                    <!-- <span
-                      v-if="recordingMeta(record).tone !== 'neutral'"
-                      class="cloud-recording-tone"
-                      :class="`tone-${recordingMeta(record).tone}`"
-                      aria-hidden="true"
-                    /> -->
                   </div>
                 </template>
               </a-table-column>
@@ -7918,25 +7912,7 @@ $status-online: #10b981;
 }
 .cloud-recording-control {
   display: inline-flex;
-  gap: 6px;
   align-items: center;
-}
-.cloud-recording-tone {
-  display: inline-block;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  background: var(--uvp-text-tertiary);
-  border-radius: 50%;
-}
-.cloud-recording-tone.tone-success {
-  background: var(--uvp-success, #10b981);
-}
-.cloud-recording-tone.tone-warning {
-  background: var(--uvp-warning);
-}
-.cloud-recording-tone.tone-danger {
-  background: var(--uvp-danger);
 }
 .channel-card-actions {
   /* 卡片最窄 280px、减去左右内边距只剩 256px：分享 + 直播中（多一个「停止」）时
