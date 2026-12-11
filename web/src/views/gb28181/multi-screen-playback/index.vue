@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import {
   AlertTriangle,
   CircleStop,
@@ -73,7 +73,6 @@ const canUseIngressStreams = computed(() =>
 );
 const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorite:manage"));
 const canRenderPtz = computed(() => hasPermission("gb28181:ptz:view") || hasPermission("gb28181:ptz:control"));
-const monitorAreaRef = ref<HTMLElement | null>(null);
 const isFullscreen = ref(false);
 const pollingVisible = ref(false);
 type SourceView = "devices" | "administrative" | "department" | "business" | "favorites";
@@ -366,38 +365,25 @@ function handlePtzActionChange(value: { channelId: number; action: string } | nu
 }
 
 /**
- * 收掉视频墙全屏。
+ * 收掉「别的元素」的全屏（例如播放窗自己全屏）。
  *
- * ⛔ 全屏下**不能**直接开控制台：控制台是挂在 `body` 上的 Arco 弹窗，而浏览器进入
- *    元素全屏后只渲染「全屏元素及其子树」——弹窗其实是打开了，只是根本没被画出来，
+ * ⛔ 全屏状态下 Arco 弹窗画不出来：弹窗挂在 `body` 上，而浏览器进入**元素全屏**后
+ *    只渲染「全屏元素及其子树」——弹窗其实打开了，只是根本没被画出来，
  *    用户看到的就是"点了「打开通道控制台」一点反应都没有"。
- *    同一个坑对 `Message` 提示、控制台里的二级弹窗/抽屉同样成立，所以这里不去逐个
- *    把弹层搬进全屏元素（迟早漏一个），而是按产品既有口径「全屏只用于观看、要操作
- *    先退出全屏」先退全屏，再开面板。
- *
- * @returns 是否真的退了一次全屏（没在全屏里就返回 false，调用方不需要等）
+ * ⭐ 视频墙自己的全屏是给 `<html>` 请求的（整页都在全屏子树里），不需要也不该收掉；
+ *    要收的只有"某一小块元素在独占全屏"这种情形。
  */
-async function exitWallFullscreen() {
-  if (!document.fullscreenElement) return false;
-  try {
-    await document.exitFullscreen();
-  } catch {
-    // 浏览器已经自己退出、或拒绝了这个请求：不阻断后续操作，弹窗照开
-  }
-  syncFullscreenState();
-  return true;
+function releaseForeignFullscreen() {
+  const element = document.fullscreenElement;
+  if (!element || element === document.documentElement) return;
+  void Promise.resolve(document.exitFullscreen?.()).catch(() => undefined);
 }
 
-async function openConsole(slot: PlaybackSlot) {
+function openConsole(slot: PlaybackSlot) {
   if (!canStartPlayback.value || !slot.channel) return;
-  const channel = slot.channel;
   focusSlot(slot);
-  // 不在全屏里时 `exitWallFullscreen()` 同步返回 false，这条路径不加任何延迟
-  if (await exitWallFullscreen()) {
-    // 退全屏后当前 slot 可能已经被清掉（Esc 退出/页面切换），别再开一个空控制台
-    if (slot.channel?.id !== channel.id) return;
-  }
-  playbackConsole.open(channel);
+  releaseForeignFullscreen();
+  playbackConsole.open(slot.channel);
 }
 
 function setLayout(value: LayoutSize) {
@@ -498,8 +484,8 @@ async function openFavorites() {
     Message.info("请先播放至少一路通道，再收藏当前播放通道");
     return;
   }
-  // 收藏弹窗挂在左侧设备树里（同属 body 层的 Arco 弹窗），全屏下一样画不出来
-  if ((await exitWallFullscreen()) && !slots.some(slot => slot.channel)) return;
+  // 收藏弹窗也是 body 层的 Arco 弹窗：有"别的元素在独占全屏"时同样画不出来
+  releaseForeignFullscreen();
   sourceTreeRef.value?.openFavoriteDialogForChannels?.(channels);
 }
 
@@ -546,12 +532,21 @@ async function playFavoriteGroup(group: FavoriteChannelGroup) {
   }
 }
 
+/**
+ * 视频墙全屏 = 给 `<html>` 请求原生全屏（等同 F11 那种整页全屏），页面自己铺满视口。
+ *
+ * ⛔ 别退回「只把 `.monitor-area` 送进全屏」：浏览器进入**元素全屏**后只渲染
+ *    「全屏元素及其子树」，而控制台弹窗 / 抽屉 / `Message` 提示全挂在 `body` 上 ——
+ *    全屏时它们一个都画不出来，表现就是「点『打开通道控制台』毫无反应」。
+ * ⭐ 全屏交给 `<html>` 之后所有弹层都还在全屏子树里，墙保持全屏、控制台直接浮在画面上；
+ *    视觉上由 `.wall-fullscreen` 把左侧设备树藏掉、页面 fixed 铺满。
+ */
 async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) {
       await document.exitFullscreen();
-    } else if (monitorAreaRef.value?.requestFullscreen) {
-      await monitorAreaRef.value.requestFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
     } else {
       Message.warning("当前浏览器不支持全屏显示");
     }
@@ -563,7 +558,14 @@ async function toggleFullscreen() {
 }
 
 function syncFullscreenState() {
-  isFullscreen.value = document.fullscreenElement === monitorAreaRef.value;
+  // 只认「整个页面」的全屏：播放窗自己请求的元素全屏不该把视频墙切成全屏布局
+  isFullscreen.value = document.fullscreenElement === document.documentElement;
+}
+
+/** 视频墙全屏期间离开本页要主动退全屏，否则停留在全屏的是整个系统外壳（keep-alive 也不会自动退）。 */
+function releaseWallFullscreen() {
+  if (document.fullscreenElement !== document.documentElement) return;
+  void Promise.resolve(document.exitFullscreen?.()).catch(() => undefined);
 }
 
 function openPollingSettings() {
@@ -766,10 +768,12 @@ function reportClientPlaybackFact(slot: PlaybackSlot, fact: PlaybackClientFact) 
 }
 
 onMounted(() => document.addEventListener("fullscreenchange", syncFullscreenState));
+onDeactivated(releaseWallFullscreen);
 onBeforeUnmount(() => {
   playAllToken += 1;
   stopPolling();
   document.removeEventListener("fullscreenchange", syncFullscreenState);
+  releaseWallFullscreen();
   slots.forEach(slot => {
     slot.token += 1;
   });
@@ -777,7 +781,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="snow-fill gb28181-page multi-screen-page">
+  <div class="snow-fill gb28181-page multi-screen-page" :class="{ 'wall-fullscreen': isFullscreen }">
     <section class="source-panel" aria-label="设备树和云台控制">
       <ChannelSourceTree
         ref="sourceTreeRef"
@@ -804,7 +808,7 @@ onBeforeUnmount(() => {
       <BasicPtzPanel v-if="canRenderPtz" :channel="focusedSlot?.channel || null" @action-change="handlePtzActionChange" />
     </section>
 
-    <main ref="monitorAreaRef" class="monitor-area" :class="{ fullscreen: isFullscreen }">
+    <main class="monitor-area" :class="{ fullscreen: isFullscreen }">
       <!-- 全屏时操作栏默认滑出屏幕外，靠这条顶部感应带把鼠标「接」回来 -->
       <div v-if="isFullscreen" class="toolbar-reveal-zone" aria-hidden="true" />
       <div class="monitor-toolbar">
@@ -1104,9 +1108,23 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 16px;
 }
-.monitor-area:fullscreen {
-  padding: 16px;
+
+/* 视频墙全屏：整个页面请求原生全屏（等价 F11），页面自己 fixed 铺满视口。
+   ⛔ 别退回「只把 `.monitor-area` 送进全屏」：浏览器只渲染全屏元素子树，
+      挂在 body 上的控制台弹窗 / 抽屉 / Message 提示会整片消失（"点按钮没反应"）。
+   ⭐ z-index 900 压住布局骨架（骨架里最高的是页签的 z-index:1）；
+      Arco 弹窗容器从 1000 起、Message 从 5000 起 ⇒ 控制台和提示条自然浮在墙上面。
+   ⭐ 单列 + 藏掉设备树：全屏是"只看不动"的形态，左侧源树不参与，和以前的观感一致。 */
+.multi-screen-page.wall-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   background: var(--zlm-bg);
+}
+.multi-screen-page.wall-fullscreen .source-panel {
+  display: none;
 }
 .monitor-toolbar {
   flex: 0 0 auto;

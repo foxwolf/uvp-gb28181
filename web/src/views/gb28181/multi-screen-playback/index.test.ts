@@ -324,12 +324,13 @@ describe("multi-screen playback page", () => {
 
     Object.defineProperty(document, "fullscreenElement", {
       configurable: true,
-      get: () => wrapper.get(".monitor-area").element
+      get: () => document.documentElement
     });
     document.dispatchEvent(new Event("fullscreenchange"));
     await nextTick();
 
     expect(wrapper.get(".monitor-area").classes()).toContain("fullscreen");
+    expect(wrapper.get(".multi-screen-page").classes()).toContain("wall-fullscreen");
     expect(wrapper.find(".toolbar-reveal-zone").exists()).toBe(true);
     expect(wrapper.find("[data-test=fullscreen]").exists()).toBe(true);
 
@@ -337,6 +338,7 @@ describe("multi-screen playback page", () => {
     document.dispatchEvent(new Event("fullscreenchange"));
     await nextTick();
     expect(wrapper.find(".toolbar-reveal-zone").exists()).toBe(false);
+    expect(wrapper.get(".multi-screen-page").classes()).not.toContain("wall-fullscreen");
     wrapper.unmount();
   });
 
@@ -414,32 +416,42 @@ describe("multi-screen playback page", () => {
   });
 
   /**
-   * 全屏下点「打开通道控制台」以前完全没反应：控制台是挂在 body 上的 Arco 弹窗，
-   * 而浏览器进入元素全屏后只渲染「全屏元素及其子树」，弹窗开了却不被画出来。
-   * 现在的口径是「全屏只用于观看，要操作先退全屏」，所以必须先退全屏再开面板。
+   * 全屏下点「打开通道控制台」曾经完全没反应：控制台是挂在 body 上的 Arco 弹窗，
+   * 而浏览器进入**元素全屏**后只渲染「全屏元素及其子树」，弹窗开了却不被画出来。
+   * 现在视频墙全屏是给 `<html>` 请求的整页全屏，墙保持全屏，控制台直接浮在画面上，
+   * 所以这一路**不许**再去 `exitFullscreen`（那会把值班室的大屏视野交出去）。
    */
-  it("exits the video wall fullscreen before opening the channel console", async () => {
+  it("keeps the video wall fullscreen while the console floats above it", async () => {
+    const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/multi-screen-playback/index.vue"), "utf8");
+    // 铺满视口的那一层必须压在布局骨架之上、弹窗（1000 起）/提示（5000 起）之下
+    const wallRule = source.match(/\.multi-screen-page\.wall-fullscreen\s*\{([^}]*)\}/s)?.[1] ?? "";
+    expect(wallRule).toMatch(/position:\s*fixed;/);
+    expect(wallRule).toMatch(/inset:\s*0;/);
+    expect(wallRule).toMatch(/z-index:\s*900;/);
+    expect(wallRule).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(source).toMatch(/\.multi-screen-page\.wall-fullscreen \.source-panel\s*\{[^}]*display:\s*none;/s);
+    // 元素全屏那条老口径必须退场：留着它就会有人把 requestFullscreen 又指回画面区
+    expect(source).not.toContain(".monitor-area:fullscreen");
+    expect(source).toContain("await document.documentElement.requestFullscreen()");
+
     const wrapper = mount(MultiScreenPlayback);
     await wrapper.get("[data-test=source-channel-1]").trigger("click");
     await flushPromises();
 
-    let fullscreenElement: Element | null = wrapper.get(".monitor-area").element;
-    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
-    const exitFullscreen = vi.fn(async () => {
-      fullscreenElement = null;
-    });
+    const exitFullscreen = vi.fn();
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => document.documentElement });
     Object.defineProperty(document, "exitFullscreen", { configurable: true, value: exitFullscreen });
 
     try {
       document.dispatchEvent(new Event("fullscreenchange"));
       await nextTick();
-      expect(wrapper.get(".monitor-area").classes()).toContain("fullscreen");
+      expect(wrapper.get(".multi-screen-page").classes()).toContain("wall-fullscreen");
 
       await wrapper.get("[data-test=slot-console-0]").trigger("click");
       await flushPromises();
 
-      expect(exitFullscreen).toHaveBeenCalledTimes(1);
-      expect(wrapper.get(".monitor-area").classes()).not.toContain("fullscreen");
+      expect(exitFullscreen).not.toHaveBeenCalled();
+      expect(wrapper.get(".multi-screen-page").classes()).toContain("wall-fullscreen");
       const consoleStore = usePlaybackConsoleStore();
       expect(consoleStore.visible).toBe(true);
       expect(consoleStore.channel).toEqual(expect.objectContaining({ channelId: "channel-1" }));
