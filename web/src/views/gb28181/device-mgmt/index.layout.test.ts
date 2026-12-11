@@ -576,8 +576,15 @@ describe("offline status pill", () => {
     }
   });
 
-  it("keeps the online pill cyan and the dot halo following the text colour", () => {
-    expect(hasRuleBlock(source, ".status-pill.online", "var(--uvp-brand-cyan)")).toBe(true);
+  it("keeps the online pill on the same green as the status dot", () => {
+    // 契约变更（老板 2026-12-11）：原来这里钉的是「在线胶囊必须是品牌青 --uvp-brand-cyan」。
+    // 老板截图指出：设备表这枚胶囊是青的，而它旁边的在线标识点、通道数进度条都是绿的，
+    // 一排里两种绿看着像两套语义 ⇒ 改钉「胶囊与标识点引用同一个 SCSS 变量」。
+    // ⛔ 别再钉具体色值：只要两边都走 $status-online，改一处就全变。
+    expect(source).toContain("$status-online: #10b981;");
+    for (const selector of [".status-pill.online", ".status-trigger.online", ".status-inline.online .status-dot"]) {
+      expect(hasRuleBlock(source, selector, "$status-online"), `${selector} 没跟上在线绿`).toBe(true);
+    }
     expect(hasRuleBlock(source, ".status-pill .status-dot", "currentColor 14%")).toBe(true);
   });
 });

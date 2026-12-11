@@ -6057,6 +6057,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+/* 本页「在线」只有一个绿：状态胶囊、状态点、通道数进度条必须同值。
+   ⚠️ 设备表的状态胶囊原来用品牌青（--uvp-brand-cyan #0faaa6），跟它左边/旁边的
+   在线绿点（#10b981）对不上（老板 2026-12-11：「颜色和标识点不一致」）。 */
+$status-online: #10b981;
+
 .channel-workspace-header {
   display: flex;
   flex: 0 0 auto;
@@ -7022,9 +7027,9 @@ onUnmounted(() => {
   border-radius: 999px;
 }
 .status-pill.online {
-  color: var(--uvp-brand-cyan);
-  background: color-mix(in srgb, var(--uvp-brand-cyan) 12%, transparent);
-  border-color: color-mix(in srgb, var(--uvp-brand-cyan) 28%, transparent);
+  color: $status-online;
+  background: color-mix(in srgb, $status-online 12%, transparent);
+  border-color: color-mix(in srgb, $status-online 28%, transparent);
 }
 .relative {
   font-size: 12px;
@@ -7057,7 +7062,7 @@ onUnmounted(() => {
   color: var(--uvp-text-primary);
 }
 .status-inline.online .status-dot {
-  background: #10b981;
+  background: $status-online;
 }
 
 // 直播中:红点 + 红字,跟"在线绿点"同构
@@ -7100,9 +7105,9 @@ onUnmounted(() => {
     transform 0.16s ease;
 }
 .status-trigger.online {
-  color: var(--uvp-brand-cyan);
-  background: color-mix(in srgb, var(--uvp-brand-cyan) 9%, var(--uvp-panel-bg));
-  border-color: color-mix(in srgb, var(--uvp-brand-cyan) 34%, var(--uvp-panel-border));
+  color: $status-online;
+  background: color-mix(in srgb, $status-online 9%, var(--uvp-panel-bg));
+  border-color: color-mix(in srgb, $status-online 34%, var(--uvp-panel-border));
 }
 .status-trigger:hover {
   color: var(--uvp-danger);
@@ -7112,10 +7117,10 @@ onUnmounted(() => {
   transform: translateY(-1px);
 }
 .status-trigger.online:hover {
-  color: var(--uvp-brand-cyan);
-  background: color-mix(in srgb, var(--uvp-brand-cyan) 15%, var(--uvp-panel-bg));
-  border-color: color-mix(in srgb, var(--uvp-brand-cyan) 64%, var(--uvp-panel-border));
-  box-shadow: 0 4px 10px -6px color-mix(in srgb, var(--uvp-brand-cyan) 60%, transparent);
+  color: $status-online;
+  background: color-mix(in srgb, $status-online 15%, var(--uvp-panel-bg));
+  border-color: color-mix(in srgb, $status-online 64%, var(--uvp-panel-border));
+  box-shadow: 0 4px 10px -6px color-mix(in srgb, $status-online 60%, transparent);
 }
 .status-trigger:active {
   box-shadow: none;
@@ -9203,7 +9208,7 @@ onUnmounted(() => {
   opacity: 0.75;
 }
 .status-pill.online .status-dot {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--uvp-brand-cyan) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, $status-online 18%, transparent);
   opacity: 1;
 }
 .status-event-current-status {
@@ -9212,9 +9217,9 @@ onUnmounted(() => {
   border-color: var(--uvp-danger-border);
 }
 .status-event-current-status.online {
-  color: var(--uvp-brand-cyan);
-  background: color-mix(in srgb, var(--uvp-brand-cyan) 12%, transparent);
-  border-color: color-mix(in srgb, var(--uvp-brand-cyan) 28%, transparent);
+  color: $status-online;
+  background: color-mix(in srgb, $status-online 12%, transparent);
+  border-color: color-mix(in srgb, $status-online 28%, transparent);
 }
 .status-event-current-status .status-dot {
   position: relative;
