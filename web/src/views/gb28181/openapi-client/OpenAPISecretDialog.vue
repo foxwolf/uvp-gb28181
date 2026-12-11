@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Message } from "@arco-design/web-vue";
+import { writeTextToClipboard } from "@/utils/app";
 
 const props = defineProps<{
   visible: boolean;
@@ -10,14 +11,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: []; configure: [] }>();
 
+// ⛔ 不能只用 navigator.clipboard：局域网 http 下 isSecureContext=false，
+//    navigator.clipboard 直接是 undefined，之前这里 `!navigator.clipboard` 就 return
+//    ⇒ 按钮「点了没反应」。统一走 writeTextToClipboard（内部含 textarea + execCommand 兜底）。
 async function copy(value: string, label: string) {
-  if (!value || !navigator.clipboard) return;
-  try {
-    await navigator.clipboard.writeText(value);
-    Message.success(`${label}已复制`);
-  } catch {
-    Message.error("复制失败，请手动复制");
-  }
+  if (!value) return;
+  const copied = await writeTextToClipboard(value);
+  if (copied) Message.success(`${label}已复制`);
+  else Message.error("复制失败，请手动复制");
 }
 
 function close() {
