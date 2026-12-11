@@ -90,6 +90,7 @@ import {
 } from "./api";
 import { getDictItemsByDictCodeAPI, type SystemDictItem } from "@/api/dictionary";
 import { usePlaybackConsoleStore } from "@/store/modules/playback-console";
+import { useSipConsoleStore } from "@/store/modules/sip-console";
 import { useThemeConfig } from "@/store/modules/theme-config";
 import { hasPermission } from "@/hooks/usePermission";
 import { writeTextToClipboard } from "@/utils/app";
@@ -152,6 +153,11 @@ import { DICT_CODE_MEDIA_NODE_STATE, MEDIA_NODE_STATE_LABEL_FALLBACK } from "../
 import { useDictLabel } from "@/hooks/useDictOptions";
 
 type ViewMode = "list" | "card" | "map";
+const sipConsole = useSipConsoleStore();
+const canViewSipLog = computed(() => hasPermission("gb28181:sip:trace:view"));
+function openDeviceSipLog(device: DeviceVO) {
+  sipConsole.open({ deviceId: device.deviceId, name: device.alias || device.name || device.deviceId });
+}
 type DrawerTarget = { type: "channel"; id: number } | { type: "device"; id: number };
 type DeviceListReturnSnapshot = {
   assetKind: AssetKind;
@@ -4124,6 +4130,7 @@ onUnmounted(() => {
                 ><MoreHorizontal :size="14" />更多</a-button
               >
               <template #content>
+                <a-doption v-if="canViewSipLog" @click="openDeviceSipLog(selectedDevice)">SIP 日志</a-doption>
                 <a-doption :disabled="!canManageSubscriptions" @click="openSubscriptionManager(selectedDevice)"
                   >订阅管理</a-doption
                 >
@@ -4244,7 +4251,7 @@ onUnmounted(() => {
               <!-- 名称与编号合成一格（老板 2026-12-11：「设备名称和设备编号放到一列里边」）：
                    两行堆叠，上面名称、下面编号。照抄 device-assignment 同一套 `code-cell` 样式，
                    三个列表页的两行单元格长得一样。 -->
-              <a-table-column title="通道名称 / 编号" :width="240">
+              <a-table-column title="通道名称 / 编号" :width="200">
                 <template #cell="{ record }">
                   <div class="code-cell">
                     <a-tooltip :content="displayName(record)" position="top">
@@ -4258,7 +4265,7 @@ onUnmounted(() => {
               </a-table-column>
               <!-- 「所属设备」跟名称列同一套两行单元格：上面设备名（人认得出的那个），
                    下面 20 位设备编码（排查问题时仍然要能抄到）。 -->
-              <a-table-column title="所属设备" :width="240">
+              <a-table-column title="所属设备" :width="190">
                 <template #cell="{ record }">
                   <div class="code-cell">
                     <a-tooltip :content="channelDeviceNameText(record)" position="top">
@@ -4267,6 +4274,21 @@ onUnmounted(() => {
                     <a-tooltip :content="record.deviceId" position="top">
                       <span class="code-sub">{{ record.deviceId }}</span>
                     </a-tooltip>
+                  </div>
+                </template>
+              </a-table-column>
+
+              <a-table-column title="状态" :width="80">
+                <template #cell="{ record }">
+                  <div class="status-cell">
+                    <span class="status-inline" :class="{ online: record.status === 1 }">
+                      <span class="status-dot"></span>
+                      <span>{{ deviceStatusLabel(record.status === 1) }}</span>
+                    </span>
+                    <span v-if="isChannelPlaying(record)" class="status-inline playing">
+                      <span class="status-dot"></span>
+                      <span>直播中</span>
+                    </span>
                   </div>
                 </template>
               </a-table-column>
@@ -4287,18 +4309,21 @@ onUnmounted(() => {
                   </div>
                 </template>
               </a-table-column>
-              <a-table-column title="状态" :width="130">
+              <a-table-column title="流传输模式" :width="150">
                 <template #cell="{ record }">
-                  <div class="status-cell">
-                    <span class="status-inline" :class="{ online: record.status === 1 }">
-                      <span class="status-dot"></span>
-                      <span>{{ deviceStatusLabel(record.status === 1) }}</span>
-                    </span>
-                    <span v-if="isChannelPlaying(record)" class="status-inline playing">
-                      <span class="status-dot"></span>
-                      <span>直播中</span>
-                    </span>
-                  </div>
+                  <template v-if="canEditTransport">
+                    <a-select
+                      :model-value="record.streamTransport || 'UDP'"
+                      size="small"
+                      style="width: 130px"
+                      @change="(value: string) => handleStreamTransportChange(record.id, value)"
+                    >
+                      <a-option value="UDP">UDP</a-option>
+                      <a-option value="TCP-Active">TCP-Active</a-option>
+                      <a-option value="TCP-Passive">TCP-Passive</a-option>
+                    </a-select>
+                  </template>
+                  <span v-else>{{ streamTransportText(record.streamTransport) }}</span>
                 </template>
               </a-table-column>
               <a-table-column title="摄像头类型" :width="150">
@@ -4318,23 +4343,7 @@ onUnmounted(() => {
                   <span v-else>{{ cameraTypeText(record.ptzType) }}</span>
                 </template>
               </a-table-column>
-              <a-table-column title="流传输模式" :width="150">
-                <template #cell="{ record }">
-                  <template v-if="canEditTransport">
-                    <a-select
-                      :model-value="record.streamTransport || 'UDP'"
-                      size="small"
-                      style="width: 130px"
-                      @change="(value: string) => handleStreamTransportChange(record.id, value)"
-                    >
-                      <a-option value="UDP">UDP</a-option>
-                      <a-option value="TCP-Active">TCP-Active</a-option>
-                      <a-option value="TCP-Passive">TCP-Passive</a-option>
-                    </a-select>
-                  </template>
-                  <span v-else>{{ streamTransportText(record.streamTransport) }}</span>
-                </template>
-              </a-table-column>
+
               <a-table-column title="音频" :width="90" align="center">
                 <template #cell="{ record }">
                   <template v-if="canEditChannel">
@@ -4349,7 +4358,7 @@ onUnmounted(() => {
                   <span v-else>{{ record.audioEnabled ? "开" : "关" }}</span>
                 </template>
               </a-table-column>
-              <a-table-column title="按需直播" :width="110" align="center">
+              <a-table-column title="按需直播" :width="90" align="center">
                 <template #cell="{ record }">
                   <template v-if="canEditChannel">
                     <a-switch
@@ -4363,7 +4372,7 @@ onUnmounted(() => {
                   <span v-else>{{ record.onDemandLive !== false ? "开" : "关" }}</span>
                 </template>
               </a-table-column>
-              <a-table-column title="云端录像" :width="160">
+              <a-table-column title="云端录像" :width="90">
                 <template #cell="{ record }">
                   <!-- 只留开关，不再写「已关闭/录像中」这类文案（列很窄，文案把开关挤到边缘）。
                        状态文案与错误原因收进开关自己的 tooltip（aria-label 同步带上），
@@ -4379,12 +4388,12 @@ onUnmounted(() => {
                         @change="(value: boolean) => handleCloudRecordingChange(record.id, value)"
                       />
                     </a-tooltip>
-                    <span
+                    <!-- <span
                       v-if="recordingMeta(record).tone !== 'neutral'"
                       class="cloud-recording-tone"
                       :class="`tone-${recordingMeta(record).tone}`"
                       aria-hidden="true"
-                    />
+                    /> -->
                   </div>
                 </template>
               </a-table-column>
@@ -4535,7 +4544,7 @@ onUnmounted(() => {
             <template #columns>
               <!-- 名称与编号合成一格（老板 2026-12-11），省下一整列 190px 的横向空间。
                    维护任务提示仍挂在名称下面那一行（有任务时才出现）。 -->
-              <a-table-column title="设备名称 / 编号" :width="230">
+              <a-table-column title="设备名称 / 编号" :width="180">
                 <template #cell="{ record }">
                   <div class="code-cell">
                     <a-tooltip :content="deviceNameText(record)">
@@ -4566,7 +4575,7 @@ onUnmounted(() => {
                   </span>
                 </template>
               </a-table-column>
-              <a-table-column title="厂商" :width="120">
+              <a-table-column title="厂商" :width="80">
                 <template #cell="{ record }"
                   ><span class="text-ellipsis">{{ record.manufacturer || "-" }}</span></template
                 >
@@ -4653,6 +4662,9 @@ onUnmounted(() => {
                         <template #icon><MoreHorizontal :size="13" /></template><span>更多</span>
                       </a-link>
                       <template #content>
+                        <a-doption v-if="canViewSipLog" class="device-action-menu-item" @click="openDeviceSipLog(record)">
+                          <Activity :size="14" /><span>SIP 日志</span>
+                        </a-doption>
                         <a-doption
                           class="device-action-menu-item"
                           :disabled="!canManageSubscriptions"
@@ -4838,11 +4850,20 @@ onUnmounted(() => {
                     ></a-tooltip>
                   </a-popconfirm>
                   <a-dropdown trigger="click" position="br" :popup-max-height="false">
-                    <button class="icon-btn small framed" type="button" aria-label="更多设备操作" :disabled="!canViewMaintenance">
+                    <button
+                      class="icon-btn small framed"
+                      type="button"
+                      aria-label="更多设备操作"
+                      :disabled="!canViewMaintenance && !canViewSipLog"
+                    >
                       <MoreHorizontal :size="13" />
                     </button>
                     <template #content>
+                      <a-doption v-if="canViewSipLog" class="device-action-menu-item" @click="openDeviceSipLog(item)">
+                        <Activity :size="14" /><span>SIP 日志</span>
+                      </a-doption>
                       <DeviceMaintenanceMenu
+                        v-if="canViewMaintenance"
                         :can-upgrade="canUpgradeDevice"
                         :can-reboot="canRebootDevice"
                         @upgrade="openDeviceUpgrade(item)"

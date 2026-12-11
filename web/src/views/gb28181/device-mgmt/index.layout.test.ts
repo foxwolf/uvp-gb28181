@@ -221,7 +221,11 @@ describe("device management toolbar layout", () => {
     expect(source).not.toContain(':src="item.snapshotUrl"');
   });
 
-  it("does not expose SIP trace launch actions from device management", () => {
+  it("opens the shared SIP viewer without starting a capture task", () => {
+    expect(source).toContain("useSipConsoleStore");
+    expect(source).toContain("openDeviceSipLog(record)");
+    expect(source).toContain("openDeviceSipLog(item)");
+    expect(source).toContain("openDeviceSipLog(selectedDevice)");
     expect(source).not.toContain("启动 SIP 诊断窗口");
     expect(source).not.toContain("startDeviceTraceCapture");
     expect(source).not.toContain("traceCaptureStarting");
