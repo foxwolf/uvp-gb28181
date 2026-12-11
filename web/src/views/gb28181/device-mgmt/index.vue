@@ -92,6 +92,7 @@ import { getDictItemsByDictCodeAPI, type SystemDictItem } from "@/api/dictionary
 import { usePlaybackConsoleStore } from "@/store/modules/playback-console";
 import { useThemeConfig } from "@/store/modules/theme-config";
 import { hasPermission } from "@/hooks/usePermission";
+import { writeTextToClipboard } from "@/utils/app";
 import { storeToRefs } from "pinia";
 import SubscriptionDialog from "./SubscriptionDialog.vue";
 import DeviceMaintenanceMenu from "./DeviceMaintenanceMenu.vue";
@@ -1014,12 +1015,12 @@ function protocolVersionTooltip(item: {
 function copyText(value?: string | null) {
   const text = (value || "").trim();
   if (!text) return;
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).then(
-      () => Message.success({ content: "已复制", duration: 1500 }),
-      () => Message.error({ content: "复制失败", duration: 1500 })
-    );
-  }
+  // ⛔ 原来只判 navigator.clipboard?.writeText，局域网 http 下它是 undefined ⇒ 静默什么都不做。
+  void writeTextToClipboard(text).then(copied =>
+    copied
+      ? Message.success({ content: "已复制", duration: 1500 })
+      : Message.error({ content: "复制失败，请手动选中", duration: 1500 })
+  );
 }
 const deviceSubscriptionSummary = computed(() => {
   const byKind = new Map(deviceSubscriptions.value.map(subscription => [subscription.kind, subscription]));

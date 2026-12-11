@@ -447,6 +447,7 @@ import { useRoute, useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import { CheckSquare, Delete, Download, Eye, ImageOff, RotateCcw, Search } from "@lucide/vue";
 import { getAccessToken } from "@/utils/auth";
+import { writeTextToClipboard } from "@/utils/app";
 import { getBaseUrl } from "@/api/utils";
 import { useUserStoreHook } from "@/store/modules/user";
 import { deleteSnapshots, listSnapshotLibrary, type SnapshotLibraryItem } from "@/api/gb28181";
@@ -785,31 +786,18 @@ async function downloadSelected() {
 /**
  * 复制到剪贴板。
  * ⛔ `navigator.clipboard` 只在**安全上下文**（https 或 localhost）可用：
- * 通过局域网 IP + http 打开时它是 undefined，直接调会抛异常，
- * 所以必须兜一个 textarea + execCommand 的老办法。
+ * 通过局域网 IP + http 打开时它是 undefined，所以统一走 utils/app 的公共实现
+ * （内部自带 textarea + execCommand 兜底），不要在本页再手写一份。
  */
 async function copyText(value: string) {
   const text = value.trim();
   if (!text) return;
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      Message.success("已复制");
-      return;
-    }
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    document.execCommand("copy");
-    area.remove();
+  if (await writeTextToClipboard(text)) {
     Message.success("已复制");
-  } catch {
-    // ⛔ 复制失败不能只弹提示然后让人猜：把值留在 title 里，用户还能手动选中。
-    Message.warning("浏览器拒绝了剪贴板访问，请手动选中复制");
+    return;
   }
+  // ⛔ 复制失败不能只弹提示然后让人猜：把值留在 title 里，用户还能手动选中。
+  Message.warning("浏览器拒绝了剪贴板访问，请手动选中复制");
 }
 
 async function loadRows() {

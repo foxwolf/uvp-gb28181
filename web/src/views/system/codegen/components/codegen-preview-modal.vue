@@ -213,6 +213,7 @@ import { ref, computed, watch } from "vue";
 import { previewCode, insertmenuandapi, type FileTreeNode } from "@/api/syscodegen";
 import type { SysGenItem } from "@/api/sysgen";
 import { arcoMessage } from "@/globals";
+import { writeTextToClipboard } from "@/utils/app";
 import SCodeView from "@/components/s-code-view/index.vue";
 
 interface Props {
@@ -432,18 +433,12 @@ const loadPreviewData = async (record: SysGenItem) => {
 };
 
 // 复制代码
-const copyCode = (key: string) => {
+// ⛔ 局域网 http 下 navigator.clipboard 是 undefined，必须走带 execCommand 兜底的公共实现。
+const copyCode = async (key: string) => {
   const code = previewData.value[key as keyof typeof previewData.value];
-  if (code) {
-    navigator.clipboard
-      .writeText(code)
-      .then(() => {
-        arcoMessage("success", "代码已复制到剪贴板");
-      })
-      .catch(() => {
-        arcoMessage("error", "复制失败，请手动复制");
-      });
-  }
+  if (!code) return;
+  if (await writeTextToClipboard(String(code))) arcoMessage("success", "代码已复制到剪贴板");
+  else arcoMessage("error", "复制失败，请手动复制");
 };
 
 // 退出预览模态框

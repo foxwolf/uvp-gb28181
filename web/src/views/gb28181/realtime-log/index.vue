@@ -152,6 +152,7 @@ import {
   Search
 } from "lucide-vue-next";
 import { openRealtimeLogStream, type RealtimeBusinessLogEvent } from "@/api/realtime-business-log";
+import { writeTextToClipboard } from "@/utils/app";
 import { displayFields, renderLogLine, type DisplayField } from "./log-line";
 import { resolveFollowAction } from "./follow-scroll";
 import { describeTracking, matchesTracking, pickTrackingTarget, trackingFilter, type TrackingTarget } from "./track";
@@ -314,12 +315,9 @@ function trackTargetOf(item: RealtimeBusinessLogEvent) {
   return trackCache.get(item) ?? null;
 }
 async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    Message.success(label);
-  } catch {
-    Message.error("复制失败，请检查浏览器剪贴板权限");
-  }
+  // ⛔ 局域网 http 下 navigator.clipboard 是 undefined，必须走带 execCommand 兜底的公共实现。
+  if (await writeTextToClipboard(text)) Message.success(label);
+  else Message.error("复制失败，请手动选中复制");
 }
 function copyLine(item: RealtimeBusinessLogEvent) {
   return copyText(renderLine(item), "日志行已复制");

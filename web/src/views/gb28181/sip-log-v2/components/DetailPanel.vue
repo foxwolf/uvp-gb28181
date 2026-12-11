@@ -4,6 +4,7 @@ import { Message } from "@arco-design/web-vue";
 import { ArrowDown, ArrowUp, Code2, Copy, FileText, List } from "lucide-vue-next";
 import type { TraceMessageDetail } from "@/api/gb28181-trace";
 import { highlightSdp, highlightSipHeaderValue, highlightSipPayload, highlightXml, isKeyHeader, parsePayload } from "../helpers";
+import { writeTextToClipboard } from "@/utils/app";
 
 type DetailTab = "structured" | "raw" | "sdp" | "xml";
 
@@ -61,12 +62,9 @@ const structuredBodyHtml = computed(() => {
 
 async function copyPayload() {
   if (!props.message) return;
-  try {
-    await navigator.clipboard.writeText(props.message.payload);
-    Message.success("已复制到剪贴板");
-  } catch {
-    Message.warning("复制失败,请手动选中");
-  }
+  // ⛔ 局域网 http 下 navigator.clipboard 是 undefined，必须走带 execCommand 兜底的公共实现。
+  if (await writeTextToClipboard(props.message.payload)) Message.success("已复制到剪贴板");
+  else Message.warning("复制失败,请手动选中");
 }
 </script>
 

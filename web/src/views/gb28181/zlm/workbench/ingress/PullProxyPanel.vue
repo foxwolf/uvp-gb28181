@@ -20,6 +20,7 @@ import {
 import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
 import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
+import { writeTextToClipboard } from "@/utils/app";
 
 import { formatZLMByteRate, formatZLMDuration, zlmErrorPresentation } from "../../components/zlmFormatters";
 import PlayConsoleLinked, { type PullProxyPlayback } from "../../../components/PlayConsoleLinked.vue";
@@ -693,24 +694,10 @@ const playerVisible = computed({
 });
 
 async function copyText(text: string) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      // http + 局域网 IP 不是安全上下文，navigator.clipboard 不可用。
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-    }
-    Message.success("已复制");
-  } catch {
-    Message.error("复制失败，请手动选中复制");
-  }
+  // ⛔ 局域网 http（非安全上下文）下 navigator.clipboard 不可用，
+  //    统一走 utils/app 的公共实现（内部自带 textarea + execCommand 兜底）。
+  if (await writeTextToClipboard(text)) Message.success("已复制");
+  else Message.error("复制失败，请手动选中复制");
 }
 
 // ---------------------------------------------------------------------------

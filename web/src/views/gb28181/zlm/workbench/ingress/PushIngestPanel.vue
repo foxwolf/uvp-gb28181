@@ -15,6 +15,7 @@ import {
 import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
 import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
+import { writeTextToClipboard } from "@/utils/app";
 import PlayConsoleLinked, { type PushIngestPlayback } from "../../../components/PlayConsoleLinked.vue";
 
 const props = withDefaults(
@@ -226,27 +227,13 @@ function handleManualRefresh() {
 // ---------------------------------------------------------------------------
 // 复制地址
 //
-// ⛔ 必须留 execCommand 兜底：局域网 http 下 isSecureContext=false，
-//    navigator.clipboard 直接不可用，按钮会「点了没反应」。
+// ⛔ 不要直接调 navigator.clipboard：局域网 http 下 isSecureContext=false，
+//    它是 undefined，按钮会「点了没反应」。统一走 utils/app 的公共实现（自带兜底）。
 // ---------------------------------------------------------------------------
 async function copyText(text: string, label: string) {
   if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-    Message.success(`${label}已复制`);
-    return;
-  } catch {
-    const holder = document.createElement("textarea");
-    holder.value = text;
-    holder.style.position = "fixed";
-    holder.style.opacity = "0";
-    document.body.appendChild(holder);
-    holder.select();
-    const copied = document.execCommand("copy");
-    document.body.removeChild(holder);
-    if (copied) Message.success(`${label}已复制`);
-    else Message.error("复制失败，请手动选中地址");
-  }
+  if (await writeTextToClipboard(text)) Message.success(`${label}已复制`);
+  else Message.error("复制失败，请手动选中地址");
 }
 
 // ---------------------------------------------------------------------------

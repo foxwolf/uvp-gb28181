@@ -4,6 +4,7 @@ import { Message } from "@arco-design/web-vue";
 import { ChevronRight, Clock, Download, QrCode, RefreshCw, ShieldAlert } from "lucide-vue-next";
 import { generateSipQrToken } from "@/api/gb28181";
 import { buildQrUrl, formatCountdown, validateBaseUrl } from "./qrProvisionState";
+import { writeTextToClipboard } from "@/utils/app";
 
 // 模拟器下载是公开资源,不该被「生成二维码」的权限卡住:
 // 无出码权限时卡片仍然渲染,只是不显示出码区.
@@ -123,12 +124,9 @@ async function generate(silent = false): Promise<boolean> {
 
 async function copyUrl() {
   if (!qrUrl.value) return;
-  try {
-    await navigator.clipboard.writeText(qrUrl.value);
-    Message.success("已复制二维码链接");
-  } catch {
-    Message.warning("复制失败,请手动选中");
-  }
+  // ⛔ 局域网 http 下 navigator.clipboard 是 undefined，必须走带 execCommand 兜底的公共实现。
+  if (await writeTextToClipboard(qrUrl.value)) Message.success("已复制二维码链接");
+  else Message.warning("复制失败,请手动选中");
 }
 
 onUnmounted(() => {

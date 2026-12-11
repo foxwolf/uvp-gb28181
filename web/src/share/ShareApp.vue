@@ -4,6 +4,7 @@ import { Copy, ExternalLink, Pause, Play, RefreshCw } from "@lucide/vue";
 import QRCode from "qrcode";
 import uvpLogo from "@/assets/logo/uvp-mark.png";
 import { preparePlayerDecoder } from "@/views/gb28181/components/playerDecoderResources";
+import { writeTextToClipboard } from "@/utils/app";
 import {
   closeViewer,
   createShareURL,
@@ -348,13 +349,14 @@ function showRequestError(error: unknown) {
 async function copy(text: string, target: "link" | "iframe") {
   copyFeedback.value[target] = "";
   copyFailed.value[target] = false;
-  try {
-    await navigator.clipboard.writeText(text);
+  // ⛔ 分享页经常被 http + 局域网 IP 打开（非安全上下文），navigator.clipboard 不可用，
+  //    必须走带 textarea + execCommand 兜底的公共实现，否则按钮点了没反应。
+  if (await writeTextToClipboard(text)) {
     copyFeedback.value[target] = target === "link" ? "分享链接已复制" : "iframe 嵌入代码已复制";
-  } catch {
-    copyFailed.value[target] = true;
-    copyFeedback.value[target] = "复制失败，请手动选择复制";
+    return;
   }
+  copyFailed.value[target] = true;
+  copyFeedback.value[target] = "复制失败，请手动选择复制";
 }
 
 async function createQRCode() {

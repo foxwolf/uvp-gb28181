@@ -8,6 +8,7 @@ import type {
   TraceSessionSummary as TraceSession
 } from "@/api/gb28181-trace";
 import { diagnosisLabel, formatDuration, formatFullTime, methodLabel, sessionStateLabel, statusTone } from "../helpers";
+import { writeTextToClipboard } from "@/utils/app";
 
 const props = defineProps<{
   session: TraceSession;
@@ -109,12 +110,9 @@ function computeDuration(session: TraceSession): number {
 }
 
 async function copyCallId() {
-  try {
-    await navigator.clipboard.writeText(props.session.callId);
-    Message.success("Call-ID 已复制");
-  } catch {
-    Message.warning("复制失败");
-  }
+  // ⛔ 局域网 http 下 navigator.clipboard 是 undefined，必须走带 execCommand 兜底的公共实现。
+  if (await writeTextToClipboard(props.session.callId)) Message.success("Call-ID 已复制");
+  else Message.warning("复制失败，请手动选中复制");
 }
 </script>
 
