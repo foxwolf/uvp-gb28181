@@ -8527,11 +8527,13 @@ $status-online: #10b981;
   padding-right: 20px;
 }
 
+/* 卡片上的状态点与地图图标同口径：在线绿、**离线红**。
+ * 早前离线是中性灰，和地图上灰蓝图标一起"隐身"，看不出这台掉线了。 */
 :deep(.map-channel-card__dot) {
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
-  background: #a9aeb8;
+  background: #f53f3f;
   border-radius: 50%;
 }
 
@@ -8887,12 +8889,14 @@ $status-online: #10b981;
 }
 
 /* 通道标记点：圆形摄像头图标，避免水滴形状与视频通道语义不匹配。
- * 在线用青绿色，离线用深灰蓝；亮色描边和阴影保证两套底图上都能看清。 */
+ * 在线用青绿色，**离线用红色**（灰蓝在地图上跟底图路网/水系糊在一起，一眼看不出哪台掉线了）。
+ * 红值与左栏「离线」文字、卡片状态点同一支（#f53f3f），全页只有一种"离线红"。
+ * 亮色描边和阴影保证两套底图上都能看清。 */
 :deep(.map-channel-marker) {
   width: 28px;
   height: 28px;
-  background: #475569;
-  border: 2px solid rgb(255 255 255 / 86%);
+  background: rgb(245 63 63 / 94%);
+  border: 2px solid rgb(255 226 226 / 92%);
   border-radius: 50%;
   box-shadow:
     0 0 0 1px rgb(4 23 35 / 35%),
