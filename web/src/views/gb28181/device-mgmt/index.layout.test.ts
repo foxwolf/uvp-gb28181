@@ -765,3 +765,34 @@ describe("列表模式的表格高度", () => {
     );
   });
 });
+
+describe("通道卡片：详情入口 + 分享按钮与图标方块同一套", () => {
+  // 老板 2026-12-11 截图两件事：
+  // ① 卡片上压根没有「查看详情」—— 单击卡片什么都不做、双击是播放，进详情只能切回表格视图；
+  // ② 「分享」是「图标 + 文字」的另类，落在一排 24px 描边方块里不像一套。
+  const cardStart = source.indexOf('class="device-card channel-summary-card"');
+  const card = source.slice(cardStart, source.indexOf("</article>", cardStart));
+
+  it("offers a detail entry on the channel card", () => {
+    expect(cardStart).toBeGreaterThan(-1);
+    expect(card).toContain('aria-label="查看通道详情"');
+    expect(card).toContain('class="icon-btn small framed detail"');
+    expect(card).toContain('@click.stop="openChannel(item)"');
+  });
+
+  it("renders the share trigger as the same icon square as its neighbours", () => {
+    expect(card).toContain('appearance="icon"');
+    expect(card).toContain('class="icon-btn small framed share"');
+    // ⛔ 卡片里不许再出现「图标 + 文字」那种写法。
+    expect(card).not.toContain("uvp-table-action--share");
+    expect(hasRuleBlock(source, ".icon-btn.framed.share", "color: #15803d;")).toBe(true);
+    expect(hasRuleBlock(source, ':global(body[arco-theme="dark"] .icon-btn.framed.share)', "color: #4ade80;")).toBe(true);
+  });
+
+  it("keeps the share action green, the same value as the table row action", () => {
+    // 同一个动作全页一个颜色：表格行内 uvp-table-action--share 也是 #15803d。
+    expect(hasRuleBlock(source, ".device-mgmt-page :deep(.uvp-data-table .uvp-table-action--share)", "color: #15803d;")).toBe(
+      true
+    );
+  });
+});

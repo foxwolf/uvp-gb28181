@@ -82,6 +82,38 @@ describe("ChannelVideoShareControl separated switch and action", () => {
     wrapper.unmount();
   });
 
+  // 老板 2026-12-11：「分享按钮的样式和其他按钮 UI 上不统一」——
+  // 卡片视图那一排是 24px 图标方块，`appearance="icon"` 时按钮交给调用方的插槽，
+  // 组件只保留「点开分享页」的行为，避免出现第二份按钮样式。
+  it("hands the icon appearance over to the caller's slot and keeps the click behaviour", async () => {
+    const page = { opener: window, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.mocked(window.open).mockReturnValue(page as unknown as Window);
+    const wrapper = mount(ChannelVideoShareControl, {
+      props: {
+        channelId: 42,
+        channelName: "门岗摄像头",
+        initialState: { enabled: true, pending: false, revision: 4 },
+        mode: "action",
+        appearance: "icon"
+      },
+      slots: {
+        action: `<template #action="{ open, busy }">
+          <button class="icon-btn small framed share" aria-label="打开通道分享页" :disabled="busy" @click="open">分享</button>
+        </template>`
+      },
+      global: { stubs: { "a-tooltip": { template: "<span><slot /></span>" } } }
+    });
+    // 插槽是唯一的触发口：原来的文字链接不许再出现
+    expect(wrapper.find("a.uvp-table-action--share").exists()).toBe(false);
+    const entry = wrapper.get('[aria-label="打开通道分享页"]');
+    expect(entry.classes()).toEqual(expect.arrayContaining(["icon-btn", "framed", "share"]));
+    await entry.trigger("click");
+    await flushPromises();
+    expect(window.open).toHaveBeenCalledWith("", "_blank");
+    expect(page.location.replace).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   it("opens a detached page synchronously and never opens a materials dialog", async () => {
     const page = { opener: window, location: { replace: vi.fn() }, close: vi.fn() };
     vi.mocked(window.open).mockReturnValue(page as unknown as Window);

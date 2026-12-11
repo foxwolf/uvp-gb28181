@@ -27,6 +27,7 @@ import {
   RotateCcw,
   RefreshCcw,
   Search,
+  Share2,
   Square,
   Trash2,
   Video,
@@ -5052,11 +5053,26 @@ onUnmounted(() => {
                     <ChannelVideoShareControl
                       v-if="canManageVideoShare && item.videoShare?.enabled"
                       mode="action"
+                      appearance="icon"
                       :channel-id="item.id"
                       :channel-name="displayName(item)"
                       :initial-state="item.videoShare"
                       @change="item.videoShare = $event"
-                    />
+                    >
+                      <!-- 卡片这一排是图标方块阵，分享不能是「图标+文字」的另类
+                           （老板 2026-12-11 截图：「分享按钮样式和其他按钮 UI 不统一」）。 -->
+                      <template #action="{ open, busy }">
+                        <button
+                          class="icon-btn small framed share"
+                          type="button"
+                          aria-label="打开通道分享页"
+                          :disabled="busy"
+                          @click.stop="open"
+                        >
+                          <Share2 :size="13" />
+                        </button>
+                      </template>
+                    </ChannelVideoShareControl>
                     <a-tooltip content="点播" position="top">
                       <button
                         class="icon-btn small framed primary"
@@ -5100,6 +5116,19 @@ onUnmounted(() => {
                         @click.stop="handleStopChannel(item)"
                       >
                         <Square :size="13" />
+                      </button>
+                    </a-tooltip>
+                    <!-- 卡片视图以前压根没有「详情」入口：单击卡片什么都不做，双击是播放，
+                         只能靠表格视图才能进详情抽屉（老板 2026-12-11：「通道卡片上缺少一个查看详情的按钮」）。 -->
+                    <a-tooltip content="查看详情" position="top">
+                      <button
+                        class="icon-btn small framed detail"
+                        type="button"
+                        aria-label="查看通道详情"
+                        :disabled="!canViewDevices"
+                        @click.stop="openChannel(item)"
+                      >
+                        <Eye :size="13" />
                       </button>
                     </a-tooltip>
                     <a-tooltip content="编辑通道" position="top"
@@ -7461,6 +7490,24 @@ $status-online: #10b981;
   background: rgb(74 222 128 / 12%);
   border-color: rgb(74 222 128 / 28%);
 }
+
+/* 分享：与表格行内 uvp-table-action--share 同一个绿 #15803d（亮）/ #4ade80（暗）。
+   一个动作全页一个颜色 —— 卡片里原来只给图标和文字，没有底与边，才显得和这排方块不是一套。 */
+.icon-btn.framed.share {
+  color: #15803d;
+  background: rgb(21 128 61 / 8%);
+  border: 1px solid rgb(21 128 61 / 22%);
+}
+.icon-btn.framed.share:hover:not(:disabled) {
+  color: #ffffff;
+  background: #15803d;
+  border-color: #15803d;
+}
+:global(body[arco-theme="dark"] .icon-btn.framed.share) {
+  color: #4ade80;
+  background: rgb(74 222 128 / 12%);
+  border-color: rgb(74 222 128 / 28%);
+}
 .icon-btn.framed.warning {
   color: #f59e0b;
   background: color-mix(in srgb, #f59e0b 8%, transparent);
@@ -7850,7 +7897,11 @@ $status-online: #10b981;
   background: var(--uvp-danger);
 }
 .channel-card-actions {
+  /* 卡片最窄 280px、减去左右内边距只剩 256px：分享 + 直播中（多一个「停止」）时
+     8 个 24px 方块要 287px ⇒ 不换行就会被裁掉。换行只是极窄窗口下的兜底。 */
+  flex-wrap: wrap;
   gap: 7px;
+  row-gap: 6px;
   padding-top: 9px;
   border-top: 1px solid var(--uvp-panel-border);
 }

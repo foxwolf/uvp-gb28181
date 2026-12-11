@@ -14,6 +14,14 @@ const props = defineProps<{
   channelName: string;
   initialState?: ChannelVideoShareState;
   mode: "switch" | "action";
+  /**
+   * `action` 模式的呈现形态（老板 2026-12-11：「分享按钮样式和其他按钮 UI 不统一」）：
+   * - `link`：表格行内的文字链接（uvp-table-action--share），默认值；
+   * - `icon`：卡片视图里的图标方块，真按钮由调用方经 `#action` 插槽传入 ——
+   *   `.icon-btn` 的几何与配色是本页真源（web/src/views/gb28181/device-mgmt/index.vue），
+   *   在子组件里复制一份就成了双源，所以这里只提供行为和 tooltip。
+   */
+  appearance?: "link" | "icon";
 }>();
 const emit = defineEmits<{ change: [state: ChannelVideoShareState] }>();
 const state = ref<ChannelVideoShareState>({ enabled: false, pending: false, revision: 0 });
@@ -172,7 +180,12 @@ onUnmounted(() => {
          改成行内动作的同一形态：uvp-table-action + 图标 + 文字，颜色与其它动作并列分工。
          ⛔ aria-label 是既有用例的唯一抓手（十几条测试按它找按钮），改名等于全红。 -->
     <template v-else-if="state.enabled">
-      <a-tooltip :content="state.expired ? expiresText : '分享页'" position="top">
+      <!-- 卡片视图：按钮由父组件的 #action 插槽给出（插槽内容在父作用域编译，
+           能吃到本页 .icon-btn 一族的 scoped 样式）。⛔ 别在这里自造按钮。 -->
+      <a-tooltip v-if="appearance === 'icon'" :content="state.expired ? expiresText : '分享'" position="top">
+        <slot name="action" :open="openShare" :busy="busy" />
+      </a-tooltip>
+      <a-tooltip v-else :content="state.expired ? expiresText : '分享页'" position="top">
         <a-link class="uvp-table-action uvp-table-action--share" aria-label="打开通道分享页" :disabled="busy" @click="openShare">
           <template #icon><Share2 :size="13" /></template>
           <span>分享</span>
