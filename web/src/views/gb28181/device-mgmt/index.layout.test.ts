@@ -6,6 +6,17 @@ import { hasMarkup, hasRuleBlock, ruleBlocks, squash } from "@/test/source-asser
 
 const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/index.vue"), "utf8");
 
+/**
+ * 数「操作」列一排最多能有几个动作。
+ * ⚠️ 通道表里有一个动作不在本页 markup 里 —— 分享入口由 ChannelVideoShareControl 渲染
+ * （mode="action" 时输出一个 `uvp-table-action--share` 链接），只数类名会少数一个，
+ * 于是列宽守卫会误判「够宽」。
+ */
+function rowActionCount(column: string) {
+  const rendered = (column.match(/uvp-table-action--/g) || []).length;
+  return rendered + (column.includes('mode="action"') ? 1 : 0);
+}
+
 describe("device management toolbar layout", () => {
   it("omits the talk audio codec from device forms and save requests", () => {
     expect(source).not.toContain('field="talkAudioCodec"');
@@ -141,7 +152,7 @@ describe("device management toolbar layout", () => {
       expect(columnStart).toBeGreaterThan(-1);
       const column = table.slice(columnStart, table.indexOf("</a-table-column>", columnStart));
 
-      const actionCount = (column.match(/uvp-table-action--/g) || []).length;
+      const actionCount = rowActionCount(column);
       const width = Number(column.match(/:width="(\d+)"/)?.[1]);
       // 单个动作 50px(内边距 4+4、图标 13、图标与文字间隙 3、两个汉字 26)+ 动作间 1px gap
       // + 单元格左右各 16px 内边距
@@ -407,11 +418,19 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
 
   it("keeps both action columns narrow", () => {
     // 收窄前是 420 / 390：一列占掉小半屏，右边内容全被压在固定列底下。
+    // 上限按这一排**最多能同时出现几个动作**给：4 个以内 280；通道表「分享」是按需出现的
+    // 第 5 个动作（老板 2026-12-11 要求分享并入这排），才放宽到 300。
+    // ⛔ 别再随手往上加：加宽之前先问「能不能收进更多菜单」。
     for (const dataSource of [':data="devices"', ':data="channels"']) {
       const table = tableOf(dataSource);
       const width = Number(table.match(/title="操作"[^>]*:width="(\d+)"/)?.[1]);
       expect(width, `${dataSource} 操作列宽度没解析到`).toBeGreaterThan(0);
-      expect(width, `${dataSource} 操作列还是太宽（≤280）`).toBeLessThanOrEqual(280);
+
+      const columnStart = table.indexOf('title="操作"');
+      const column = table.slice(columnStart, table.indexOf("</a-table-column>", columnStart));
+      const actionCount = rowActionCount(column);
+      const cap = actionCount >= 5 ? 300 : 280;
+      expect(width, `${dataSource} 操作列 ${actionCount} 个动作还是太宽（≤${cap}）`).toBeLessThanOrEqual(cap);
     }
   });
 

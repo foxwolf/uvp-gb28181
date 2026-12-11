@@ -167,11 +167,16 @@ onUnmounted(() => {
         @change="(value: boolean) => changeEnabled(value)"
       />
     </a-tooltip>
+    <!-- 老板 2026-12-11：「分享页按钮 ui 样式和其他按钮不一样」——
+         原来是自造的 26px 描边小方块，落在「播放/详情/更多」这排文字链接里像个异物。
+         改成行内动作的同一形态：uvp-table-action + 图标 + 文字，颜色与其它动作并列分工。
+         ⛔ aria-label 是既有用例的唯一抓手（十几条测试按它找按钮），改名等于全红。 -->
     <template v-else-if="state.enabled">
       <a-tooltip :content="state.expired ? expiresText : '分享页'" position="top">
-        <button class="share-page-button" type="button" aria-label="打开通道分享页" :disabled="busy" @click="openShare">
-          <Share2 :size="14" />
-        </button>
+        <a-link class="uvp-table-action uvp-table-action--share" aria-label="打开通道分享页" :disabled="busy" @click="openShare">
+          <template #icon><Share2 :size="13" /></template>
+          <span>分享</span>
+        </a-link>
       </a-tooltip>
       <a v-if="blockedPageURL" :href="blockedPageURL" target="_blank" rel="noopener noreferrer" aria-label="手动打开分享页"
         >打开分享页</a
@@ -186,28 +191,10 @@ onUnmounted(() => {
   gap: 6px;
   align-items: center;
 }
-.channel-video-share-control a {
+
+/* 只给「弹窗被拦」时那条兜底链接着色，别波及行内动作（那是 uvp-table-action 的地盘）。 */
+.channel-video-share-control a[aria-label="手动打开分享页"] {
   font-size: 12px;
   color: var(--uvp-brand);
-}
-.share-page-button {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  color: var(--uvp-text-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 5px;
-}
-.share-page-button:hover:not(:disabled) {
-  color: var(--uvp-brand);
-  border-color: var(--uvp-brand);
-}
-.share-page-button:disabled {
-  cursor: wait;
-  opacity: 0.55;
 }
 </style>

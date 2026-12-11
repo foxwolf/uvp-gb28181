@@ -4231,7 +4231,7 @@ onUnmounted(() => {
             :pagination="tablePagination"
             :loading="rowsLoading"
             row-key="id"
-            :scroll="{ x: 2070, y: '85%' }"
+            :scroll="{ x: 2090, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
             class="uvp-data-table"
             @page-change="onPageChange"
@@ -4424,10 +4424,11 @@ onUnmounted(() => {
                   </div>
                 </template>
               </a-table-column>
-              <!-- 操作列只留 播放 / 详情 / 更多（老板 2026-12-11：「按钮太多、太宽，收进去」）。
+              <!-- 操作列只留 分享 / 播放 / 详情 / 更多（老板 2026-12-11：「按钮太多、太宽，收进去」）。
                    录像查询、通道配置（原「操作」）、编辑、删除 都进了「更多」；
-                   「停止」是直播中的情境动作，仍然只在直播中出现。 -->
-              <a-table-column title="操作" :width="280" align="center" :fixed="stickTableActions ? 'right' : ''">
+                   「停止」是直播中的情境动作，仍然只在直播中出现。
+                   ⚠️ 「分享」只在通道已开启分享时出现，它是第 5 个动作 ⇒ 列宽按 5 个动作留（300）。 -->
+              <a-table-column title="操作" :width="300" align="center" :fixed="stickTableActions ? 'right' : ''">
                 <template #cell="{ record }">
                   <div class="uvp-table-actions">
                     <ChannelVideoShareControl
@@ -7216,7 +7217,7 @@ onUnmounted(() => {
    一眼分不开，于是把**青绿族整族撤掉**，改成下面这套。
    ⭐ 同一天晚些时候，老板又要求「操作列按钮太多、太宽，把不常用的收进更多」，
    于是行内只剩 3~4 个高频动作（其余都进「更多」菜单，菜单里是中性文字色）：
-   · 通道表行内：播放=蓝、详情=洋红、更多=灰；（停止=橙，仅直播中出现）
+   · 通道表行内：分享=绿、播放=蓝、详情=洋红、更多=灰；（停止=橙，仅直播中出现）
    · 设备表行内：通道=蓝、刷新=绿、详情=洋红、更多=灰
    · 卡片视图与表格视图同色（同一个动作全页一个颜色）。
    ⛔ 订阅/录像/编辑/删除 已收进「更多」菜单，行内不再有这四个色位的按钮；
@@ -7262,6 +7263,18 @@ onUnmounted(() => {
   background: rgb(194 65 12 / 8%);
 }
 
+/* 「分享」以前是组件里自造的 26px 描边方块（老板 2026-12-11：「ui 样式和其他按钮不一样」），
+   现在并入同一排文字链接，就要有自己的色相。通道表这一排已占 蓝(播放)/橙(停止)/洋红(详情)/灰(更多)，
+   只剩 绿：与蓝 79°、与洋红 122°，都拉得开。⛔ 绿在这个表里没有第二个按钮，
+   「刷新」是设备表的，两表不同排，不会混。 */
+.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--share) {
+  color: #15803d;
+}
+.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--share:hover) {
+  color: #166534;
+  background: rgb(21 128 61 / 8%);
+}
+
 /* 暗色底上上面这些深色值会发闷发灰（老板截图就是暗色），逐色换成同色相的亮版本，
    色相分工不变 —— 暗色下按钮之间仍要能一眼分开。 */
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--preview) {
@@ -7278,6 +7291,10 @@ onUnmounted(() => {
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--stop) {
   color: #fb923c;
+}
+
+:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--share) {
+  color: #4ade80;
 }
 :global(.arco-dropdown:has(.device-action-menu-item)) {
   padding: 4px;

@@ -58,7 +58,7 @@ describe("ChannelVideoShareControl separated switch and action", () => {
     wrapper.unmount();
   });
 
-  it("shows only the share icon in action mode while enabled and reacts to parent state", async () => {
+  it("shows only the share action in action mode while enabled and reacts to parent state", async () => {
     const wrapper = mountControl("action", { enabled: false, pending: false, revision: 3 });
     expect(wrapper.find('[data-testid="share-switch"]').exists()).toBe(false);
     expect(wrapper.find('[aria-label="打开通道分享页"]').exists()).toBe(false);
@@ -67,6 +67,18 @@ describe("ChannelVideoShareControl separated switch and action", () => {
     await wrapper.setProps({ initialState: { enabled: false, pending: false, revision: 5 } });
     expect(wrapper.find('[aria-label="打开通道分享页"]').exists()).toBe(false);
     expect(shareApi.getChannelVideoShare).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  // 老板 2026-12-11：「分享页按钮 ui 样式和其他按钮不一样」——
+  // 原来是自造的 26px 描边小方块，夹在「播放/详情/更多」这排文字链接里像异物。
+  // 契约：必须用行内动作的同一套类 + 文字标签，别再退回自造按钮。
+  it("renders the share entry as a row action link, not a bespoke boxed button", async () => {
+    const wrapper = mountControl("action", { enabled: true, pending: true, revision: 4 });
+    const entry = wrapper.get('[aria-label="打开通道分享页"]');
+    expect(entry.classes()).toEqual(expect.arrayContaining(["uvp-table-action", "uvp-table-action--share"]));
+    expect(entry.text()).toContain("分享");
+    expect(wrapper.find("button.share-page-button").exists()).toBe(false);
     wrapper.unmount();
   });
 
