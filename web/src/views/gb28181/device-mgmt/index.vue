@@ -909,6 +909,14 @@ function displayName(item: { alias?: string; name?: string; channelId?: string; 
   return item.alias?.trim() || item.name?.trim() || item.channelId || item.deviceId || "未命名";
 }
 
+/**
+ * 通道行「所属设备」的显示名：设备别名 > 设备名 > 设备编码。
+ * 后缀为空（设备行被删/共享未同步）时回退编码，绝不显示空 —— 编码至少还能定位。
+ */
+function channelDeviceNameText(record: Pick<ChannelVO, "deviceId" | "deviceName" | "deviceAlias">) {
+  return record.deviceAlias?.trim() || record.deviceName?.trim() || record.deviceId;
+}
+
 function snapshotImageUrl(channel: Pick<ChannelVO, "snapshotUrl" | "snapshotAt">) {
   const url = channel.snapshotUrl?.trim() ?? "";
   const snapshotAt = channel.snapshotAt?.trim();
@@ -4223,7 +4231,7 @@ onUnmounted(() => {
             :pagination="tablePagination"
             :loading="rowsLoading"
             row-key="id"
-            :scroll="{ x: 2040, y: '85%' }"
+            :scroll="{ x: 2070, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
             class="uvp-data-table"
             @page-change="onPageChange"
@@ -4246,12 +4254,19 @@ onUnmounted(() => {
                   </div>
                 </template>
               </a-table-column>
-              <a-table-column title="所属设备" :width="210">
-                <template #cell="{ record }"
-                  ><a-tooltip :content="record.deviceId"
-                    ><span class="mono text-ellipsis">{{ record.deviceId }}</span></a-tooltip
-                  ></template
-                >
+              <!-- 「所属设备」跟名称列同一套两行单元格：上面设备名（人认得出的那个），
+                   下面 20 位设备编码（排查问题时仍然要能抄到）。 -->
+              <a-table-column title="所属设备" :width="240">
+                <template #cell="{ record }">
+                  <div class="code-cell">
+                    <a-tooltip :content="channelDeviceNameText(record)" position="top">
+                      <span class="cell-primary text-ellipsis">{{ channelDeviceNameText(record) }}</span>
+                    </a-tooltip>
+                    <a-tooltip :content="record.deviceId" position="top">
+                      <span class="code-sub">{{ record.deviceId }}</span>
+                    </a-tooltip>
+                  </div>
+                </template>
               </a-table-column>
               <a-table-column title="快照" :width="120" align="center">
                 <template #cell="{ record }">
@@ -4862,9 +4877,11 @@ onUnmounted(() => {
                       >
                     </div>
                     <div>
+                      <!-- 卡片里只放人认得出的设备名（编码进 tooltip）：
+                           这一格宽度有限，名称 + 20 位编码并排放不下会挤成两条省略号。 -->
                       <span>所属设备</span
-                      ><a-tooltip :content="item.deviceId" position="top"
-                        ><strong class="mono text-ellipsis">{{ item.deviceId }}</strong></a-tooltip
+                      ><a-tooltip :content="`${channelDeviceNameText(item)}（${item.deviceId}）`" position="top"
+                        ><strong class="text-ellipsis">{{ channelDeviceNameText(item) }}</strong></a-tooltip
                       >
                     </div>
                     <div>
@@ -5297,8 +5314,14 @@ onUnmounted(() => {
             }}</span>
           </div>
           <div class="kv-grid">
-            <span>所属设备</span><strong>{{ channelDetail.deviceId }}</strong> <span>厂商型号</span
-            ><strong>{{ vendorText(channelDetail) }}</strong> <span>摄像头类型</span
+            <span>所属设备</span>
+            <strong
+              >{{ channelDeviceNameText(channelDetail)
+              }}<em v-if="channelDeviceNameText(channelDetail) !== channelDetail.deviceId" class="device-code-hint">{{
+                channelDetail.deviceId
+              }}</em></strong
+            >
+            <span>厂商型号</span><strong>{{ vendorText(channelDetail) }}</strong> <span>摄像头类型</span
             ><strong>{{ cameraTypeText(channelDetail.ptzType) }}</strong> <span>父级通道</span
             ><strong>{{ channelDetail.parentId || "无" }}</strong> <span>坐标</span
             ><strong
@@ -9732,6 +9755,15 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--uvp-brand-cyan) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--uvp-brand-cyan) 28%, transparent);
   border-radius: 4px;
+}
+
+/* 详情抽屉「所属设备」：名称后面挂 20 位编码小字（名称本身就是编码时不重复显示）。 */
+.device-code-hint {
+  margin-left: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--uvp-text-tertiary);
 }
 
 @keyframes spin {

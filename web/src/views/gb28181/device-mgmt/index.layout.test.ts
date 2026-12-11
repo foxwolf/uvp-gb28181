@@ -107,6 +107,24 @@ describe("device management toolbar layout", () => {
     }
   });
 
+  // 2026-12-11：「所属设备」只显示 20 位编码老板认不出是哪台设备 ⇒ 上面加设备名，编码留下面。
+  // 名称可能为空（设备行被删/共享未同步），这时必须回退显示编码，不能留空白格。
+  it("shows the owning device name above its code in the channel table", () => {
+    const flat = squash(source);
+    const columnStart = flat.indexOf('title="所属设备"');
+    expect(columnStart).toBeGreaterThan(-1);
+    const column = flat.slice(columnStart, flat.indexOf("</a-table-column>", columnStart));
+    expect(column).toContain("code-cell");
+    expect(column).toContain("channelDeviceNameText(record)");
+    expect(column).toContain("record.deviceId");
+
+    // 卡片与详情抽屉同一口径：都走 channelDeviceNameText，别再各写一套回退链。
+    const cardStart = flat.indexOf("所属设备</span", columnStart);
+    expect(cardStart).toBeGreaterThan(-1);
+    expect(flat.slice(cardStart, cardStart + 400)).toContain("channelDeviceNameText(item)");
+    expect(source).toContain("channelDeviceNameText(channelDetail)");
+  });
+
   it("sizes both action columns for every action they can render at once", () => {
     const flat = squash(source);
 

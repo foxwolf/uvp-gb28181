@@ -533,6 +533,56 @@ func TestDeviceMgmt_ListChannels_FilterStatus(t *testing.T) {
 	assert.EqualValues(t, 1, data["total"])
 }
 
+// 通道列表 / 详情都要带「所属设备名称」：通道行只有 20 位设备编码，
+// 列表页「所属设备」列显示编码老板认不出是哪台设备（2026-12-11 要求加名称）。
+func TestDeviceMgmt_ListChannels_IncludesDeviceName(t *testing.T) {
+	r, db := newDeviceMgmtRouter(t)
+	_, channelID, _ := seedDevicesAndChannels(t, db)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/gb28181/device-mgmt/channels", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	list := unmarshal(t, w)["data"].(map[string]any)["list"].([]any)
+	require.NotEmpty(t, list)
+	first := list[0].(map[string]any)
+	require.Equal(t, "测试 NVR", first["deviceName"])
+	require.Equal(t, "", first["deviceAlias"])
+
+	// 用户别名优先由前端决定，后端只负责把两个值都带回去；这里钉住别名也会下发。
+	require.NoError(t, db.Model(&gbmodels.GbDevice{}).Where("device_id = ?", "34020000002000000001").
+		Update("alias", "一号楼 NVR").Error)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/gb28181/device-mgmt/channels", nil))
+	list = unmarshal(t, w)["data"].(map[string]any)["list"].([]any)
+	require.Equal(t, "一号楼 NVR", list[0].(map[string]any)["deviceAlias"])
+
+	// 详情接口同样带名称（详情抽屉「所属设备」要显示名字，不是编码）。
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/gb28181/device-mgmt/channel/%d", channelID), nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	detail := unmarshal(t, w)["data"].(map[string]any)
+	require.Equal(t, "测试 NVR", detail["deviceName"])
+	require.Equal(t, "一号楼 NVR", detail["deviceAlias"])
+}
+
+// 设备行被删（或共享关系没同步过来）时，通道照常返回，只是名称留空 ——
+// 这是附属展示字段，不能因为查不到设备名就把整页通道列表打挂。
+func TestDeviceMgmt_ListChannels_KeepsRowsWhenDeviceMissing(t *testing.T) {
+	r, db := newDeviceMgmtRouter(t)
+	require.NoError(t, db.Create(&gbmodels.GbChannel{
+		DeviceID: "34020000002000009999", ChannelID: "34020000001320009999", Name: "孤儿通道",
+	}).Error)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/gb28181/device-mgmt/channels", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	list := unmarshal(t, w)["data"].(map[string]any)["list"].([]any)
+	require.Len(t, list, 1)
+	row := list[0].(map[string]any)
+	require.Equal(t, "34020000002000009999", row["deviceId"])
+	require.Equal(t, "", row["deviceName"])
+}
+
 func TestDeviceMgmt_ListChannels_OrdersOnlineBeforeOfflineBeforePagination(t *testing.T) {
 	r, db := newDeviceMgmtRouter(t)
 	_, onlineID, offlineID := seedDevicesAndChannels(t, db)

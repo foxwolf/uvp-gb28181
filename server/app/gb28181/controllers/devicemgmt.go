@@ -99,6 +99,10 @@ func (dc *DeviceMgmtController) videoShareBatchStatus() VideoShareBatchStatusPro
 type channelListRow struct {
 	*gbmodels.GbChannel
 	VideoShare *videoshare.StatusSummary `json:"videoShare,omitempty"`
+	// 所属设备名称（设备名 + 用户别名），通道列表页「所属设备」列要显示人看得懂的名字，
+	// 只给 20 位编码老板认不出是哪台。两者都可能为空（设备行已被删/未同步），前端自行回退。
+	DeviceName  string `json:"deviceName"`
+	DeviceAlias string `json:"deviceAlias"`
 }
 
 type PlaybackSessionService interface {
@@ -712,6 +716,7 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 	for i := range list {
 		rows[i].GbChannel = &list[i]
 	}
+	dc.fillChannelDeviceNames(c, db, rows)
 	if provider, actorID := dc.videoShareBatchStatus(), dc.GetCurrentUserID(c); provider != nil && actorID != 0 && len(list) > 0 {
 		channelIDs := make([]uint, len(list))
 		for i := range list {
@@ -731,6 +736,61 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		}
 	}
 	dc.Success(c, gin.H{"list": rows, "total": total, "page": page, "pageSize": pageSize})
+}
+
+// fillChannelDeviceNames 给通道行补上「所属设备名称」（设备名 + 用户别名）。
+//
+// 通道表里只有 20 位 device_id，列表页「所属设备」列直接显示编码，老板认不出是哪台设备，
+// 所以按设备编码去重后批量查一次（一页最多 200 条通道，通常只对应个位数设备）。
+// ⚠️ 查不到就留空（设备行被删、共享关系未同步），前端回退成显示编码。
+// 这是附属展示字段，失败不能把整页通道列表打挂。
+func (dc *DeviceMgmtController) fillChannelDeviceNames(c *gin.Context, db *gorm.DB, rows []channelListRow) {
+	if len(rows) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(rows))
+	codes := make([]string, 0, len(rows))
+	for i := range rows {
+		code := strings.TrimSpace(rows[i].DeviceID)
+		if code == "" {
+			continue
+		}
+		if _, ok := seen[code]; ok {
+			continue
+		}
+		seen[code] = struct{}{}
+		codes = append(codes, code)
+	}
+	if len(codes) == 0 {
+		return
+	}
+	type deviceNameRow struct {
+		DeviceID string `gorm:"column:device_id"`
+		Name     string `gorm:"column:name"`
+		Alias    string `gorm:"column:alias"`
+	}
+	var nameRows []deviceNameRow
+	if err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).
+		Scopes(visibleScope(c)).
+		Select("device_id, name, alias").
+		Where("device_id IN ?", codes).
+		Find(&nameRows).Error; err != nil {
+		return
+	}
+	byCode := make(map[string]deviceNameRow, len(nameRows))
+	for _, item := range nameRows {
+		// 理论上 device_id 唯一；真出现重复行时优先保留有名字的那条。
+		if prev, ok := byCode[item.DeviceID]; ok && (prev.Name != "" || prev.Alias != "") {
+			continue
+		}
+		byCode[item.DeviceID] = item
+	}
+	for i := range rows {
+		if item, ok := byCode[rows[i].DeviceID]; ok {
+			rows[i].DeviceName = item.Name
+			rows[i].DeviceAlias = item.Alias
+		}
+	}
 }
 
 // GetChannel 通道详情
@@ -756,14 +816,17 @@ func (dc *DeviceMgmtController) GetChannel(c *gin.Context) {
 		return
 	}
 	var device gbmodels.GbDevice
-	if err := db.WithContext(c.Request.Context()).Select("transport").Where("device_id = ?", ch.DeviceID).Limit(1).Find(&device).Error; err != nil {
+	// 顺带取所属设备名：详情抽屉里「所属设备」只显示 20 位编码老板认不出是哪台。
+	if err := db.WithContext(c.Request.Context()).Select("transport", "name", "alias").Where("device_id = ?", ch.DeviceID).Limit(1).Find(&device).Error; err != nil {
 		dc.FailAndAbort(c, "查询所属设备失败", err)
 		return
 	}
 	dc.Success(c, struct {
 		*gbmodels.GbChannel
-		Transport string `json:"transport"`
-	}{GbChannel: &ch, Transport: device.Transport})
+		Transport   string `json:"transport"`
+		DeviceName  string `json:"deviceName"`
+		DeviceAlias string `json:"deviceAlias"`
+	}{GbChannel: &ch, Transport: device.Transport, DeviceName: device.Name, DeviceAlias: device.Alias})
 }
 
 // UpdateChannelStreamTransport 更新通道流传输模式或播放码流配置。

@@ -298,6 +298,10 @@ export interface ChannelVO {
   videoShare?: ChannelVideoShareState;
   channelId: string;
   deviceId: string;
+  /** 所属设备名称（设备自上报）；设备行不存在时为空，前端回退显示 deviceId。 */
+  deviceName?: string;
+  /** 所属设备别名（用户自定义，不被上报覆盖）；非空时优先于 deviceName。 */
+  deviceAlias?: string;
   name: string;
   alias: string;
   manufacturer: string;
