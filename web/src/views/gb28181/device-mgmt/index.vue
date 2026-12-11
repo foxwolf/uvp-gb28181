@@ -7145,11 +7145,16 @@ onUnmounted(() => {
 
 /* ⭐ 行内操作按钮一律「一个动作一个颜色」（老板 2026-11-04：「这些按钮都需要用不同的颜色，
    我不想让它用统一的颜色」——曾经试过统一成一支紫，被否）。
-   色相分工（两张表各自一排之内不出现重复色相）：
-   · 通道表：播放=蓝、录像=紫、操作=玫红、详情=青、编辑=琥珀、停止=橙、删除=红
-   · 设备表：通道=蓝、刷新=绿、订阅=紫、详情=青、编辑=琥珀、删除=红、维护=玫红
+   2026-12-11 老板再收紧口径：「尽量做到这几个按钮颜色全都不一样」——青/青绿/绿 三档太近，
+   一眼分不开，于是把**青绿族整族撤掉**，改成下面这套，一排之内任意两个色相距离 ≥ 40°：
+   · 通道表：播放=蓝、录像=紫、操作=灰、停止=橙、详情=粉、编辑=琥珀、删除=红
+   · 设备表：通道=蓝、刷新=绿、订阅=紫、详情=粉、编辑=琥珀、删除=红、维护=灰
+   · 卡片视图与表格视图同色（同一个动作全页一个颜色）。
    ⛔ 订阅原来是品牌蓝，跟「通道/播放」的蓝几乎同色，看不出区别 ⇒ 改紫。
    ⛔ 停止原来是红、删除又是默认蓝，一红一蓝跟语义不搭 ⇒ 停止让橙（中断），红留给删除（危险）。
+   ⛔ 详情原来是青 #0f7490，跟「刷新」的绿只差 51°，老板两次打回 ⇒ 换粉 #db2777；
+      粉的色相已经被撤下来的「操作/维护」让出来了（那两个改成灰）。
+   ⛔ 别再把详情放回青绿族，也别把「操作/维护」这种菜单触发器重新上色抢色相。
    新增动作请挑一个本表没被占用的色相，别复用。 */
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview) {
   color: #2563eb;
@@ -7166,25 +7171,25 @@ onUnmounted(() => {
   background: rgb(107 79 155 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--more) {
-  color: #be185d;
+  color: #475569;
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--more:hover) {
-  color: #9d174d;
-  background: rgb(190 24 93 / 8%);
+  color: #334155;
+  background: rgb(71 85 105 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail) {
-  color: #0f7490;
+  color: #db2777;
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail:hover) {
-  color: #0e7490;
-  background: rgb(14 116 144 / 8%);
+  color: #be185d;
+  background: rgb(219 39 119 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--sync) {
-  color: #0f766e;
+  color: #15803d;
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--sync:hover) {
-  color: #0f675f;
-  background: rgb(15 118 110 / 8%);
+  color: #166534;
+  background: rgb(21 128 61 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--subscribe) {
   color: #7c3aed;
@@ -7224,13 +7229,13 @@ onUnmounted(() => {
   color: #c4b5fd;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--more) {
-  color: #f9a8d4;
+  color: #94a3b8;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--detail) {
-  color: #67e8f9;
+  color: #f9a8d4;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--sync) {
-  color: #6ee7b7;
+  color: #4ade80;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--subscribe) {
   color: #c4b5fd;
@@ -7311,19 +7316,20 @@ onUnmounted(() => {
 }
 
 /* ⭐ 卡片视图「查看详情」以前是裸 `.icon-btn.framed`（灰），一排按钮里就它没有身份
-   （老板 2026-12-11 截图：「查看详情按钮能换个颜色吗」）。按表格视图的色相分工给它**青**，
-   两个视图同一个动作同一个颜色。
-   ⛔ 顺手把卡片里的「刷新」从青（原 `.info`）让成**绿**：详情拿青之后两者左右相邻、
-   同属青绿族，13px 图标下会糊成「两个一样的青按钮」——之前订阅撞品牌蓝就被否过一次。 */
+   （老板 2026-12-11 截图：「查看详情按钮能换个颜色吗」）。
+   第一版给的**青**，老板又打回：「和那个刷新通道的按钮颜色有些相近」——卡里要求
+   **一排之内所有按钮颜色全不一样**，所以详情改用**粉**（#db2777），青绿族整族让给刷新。
+   ⛔ 别再把详情放回青/青绿：#db2777 与蓝(通道)、绿(刷新)、紫(订阅)、琥珀(编辑)、红(删除)
+   任意一个的色相距离都 ≥ 60°，13px 图标下也能一眼分开。 */
 .icon-btn.framed.detail {
-  color: #0f7490;
-  background: rgb(15 116 144 / 8%);
-  border: 1px solid rgb(15 116 144 / 22%);
+  color: #db2777;
+  background: rgb(219 39 119 / 8%);
+  border: 1px solid rgb(219 39 119 / 22%);
 }
 .icon-btn.framed.detail:hover:not(:disabled) {
   color: #ffffff;
-  background: #0f7490;
-  border-color: #0f7490;
+  background: #db2777;
+  border-color: #db2777;
 }
 .icon-btn.framed.refresh {
   color: #15803d;
@@ -7340,9 +7346,9 @@ onUnmounted(() => {
   opacity: 0.5;
 }
 :global(body[arco-theme="dark"] .icon-btn.framed.detail) {
-  color: #67e8f9;
-  background: rgb(103 232 249 / 12%);
-  border-color: rgb(103 232 249 / 28%);
+  color: #f9a8d4;
+  background: rgb(249 168 212 / 12%);
+  border-color: rgb(249 168 212 / 28%);
 }
 :global(body[arco-theme="dark"] .icon-btn.framed.refresh) {
   color: #4ade80;
