@@ -73,7 +73,15 @@
   --uvp-dialog-bg: #ffffff;
   --uvp-dialog-header-bg: linear-gradient(180deg, #fbfdff 0%, #ffffff 100%);
   --uvp-dialog-footer-bg: #fbfdff;
-  --uvp-dialog-control-bg: #f8fbff;
+
+  /* 控件底（输入框 / 下拉框 / 日期选择 / 穿梭框搜索框）统一纯白。
+     2026-12-11 老板要求：原来这里是 #f8fbff（亮蓝灰），在分页条这类白底面板上
+     一眼就能看出「这块是浅蓝的」，观感像是没洗干净；改成 #ffffff 后与
+     `--uvp-search-control-bg` 完全同值（暗色两边也都是 #101923），全站控件一个口径。
+     ⚠️ 这个 token 是**非弹窗页面控件**的默认底：弹窗/抽屉作用域本来就把自己覆盖成
+     同样的 #ffffff（见 uvp-ui-language.scss「弹窗/抽屉内的输入控件用纯白底」），
+     所以本处改动只会把页面级控件从浅蓝拉到纯白，不会反过来影响弹窗。 */
+  --uvp-dialog-control-bg: #ffffff;
   --uvp-dialog-border: #e6edf7;
   --uvp-dialog-shadow: 0 24px 72px -32px rgb(15 23 42 / 34%);
   --uvp-popconfirm-bg: #ffffff;
