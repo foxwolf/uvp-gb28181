@@ -108,9 +108,15 @@ describe("global playback console host", () => {
     }
   });
 
-  it("浏览器没有 Keyboard Lock（Firefox / http 局域网地址）时静默退回默认行为", async () => {
-    const fullscreenElement = document.createElement("div");
-    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
+  /**
+   * 拿不到 Keyboard Lock 的环境（Firefox / Safari / **http + 局域网 IP 的非安全上下文**）：
+   * 浏览器照样自己吃掉那一下 Esc 并退出全屏，页面既拦不住也收不到事件。
+   * 兜底口径：既然是"整页全屏（视频墙）"被退掉，就顺手把控制台一起关掉，
+   * 别留下一个浮在普通页面上的控制台（用户还得再按一次 Esc）。
+   */
+  it("拿不到 Keyboard Lock 时，整页全屏被 Esc 退掉会顺手关掉控制台", async () => {
+    let current: Element | null = document.documentElement;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
     const wrapper = mount(PlaybackConsoleHost, { global: { plugins: [pinia] } });
 
     try {
@@ -118,6 +124,33 @@ describe("global playback console host", () => {
       store.open({ id: 1, deviceId: "device-1", channelId: "channel-1", name: "北门", status: 1 });
       await flushPromises();
       expect(wrapper.find("[data-testid='global-playback-console']").exists()).toBe(true);
+
+      // 浏览器吃掉 Esc ⇒ 只给我们一个 fullscreenchange
+      current = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await flushPromises();
+      expect(store.visible).toBe(false);
+    } finally {
+      wrapper.unmount();
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+    }
+  });
+
+  it("播放窗自己的元素全屏退掉时不动控制台", async () => {
+    let current: Element | null = document.createElement("div");
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+    const wrapper = mount(PlaybackConsoleHost, { global: { plugins: [pinia] } });
+
+    try {
+      const store = usePlaybackConsoleStore();
+      store.open({ id: 1, deviceId: "device-1", channelId: "channel-1", name: "北门", status: 1 });
+      await flushPromises();
+
+      current = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await flushPromises();
+      // 用户只是想退出单个播放窗的全屏，控制台该留着
+      expect(store.visible).toBe(true);
     } finally {
       wrapper.unmount();
       delete (document as unknown as Record<string, unknown>).fullscreenElement;

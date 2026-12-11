@@ -85,13 +85,37 @@ function requestEscapeLockSync() {
 
 watch([visible, displayMode], requestEscapeLockSync);
 
+/** 上一帧的全屏元素。`fullscreenchange` 触发时 `fullscreenElement` 已经是新值，
+ *  要靠它分辨「刚退掉的是整页全屏（视频墙）还是播放窗自己的元素全屏」。 */
+let lastFullscreenElement: Element | null = null;
+
+function handleFullscreenChange() {
+  const exitedElement = lastFullscreenElement;
+  lastFullscreenElement = document.fullscreenElement;
+  requestEscapeLockSync();
+  if (document.fullscreenElement) return;
+  /**
+   * 拿不到 Keyboard Lock 时的兜底（Firefox / Safari / **http + 局域网 IP 的非安全上下文**）。
+   *
+   * 这些环境里浏览器照样会自己吃掉那一下 Esc 并退出全屏，页面拦不住、也收不到事件。
+   * 既然用户按 Esc 的本意是"先关控制台"，这里就顺手把它一起收掉：
+   * 否则留下一个浮在普通页面上的控制台，用户还得再按一次 Esc 才能关掉。
+   * ⛔ 只认「整页全屏」（视频墙）退出的这一种：播放窗自己请求的元素全屏退掉时不能动控制台
+   *    （用户只是想退出单个播放窗的全屏，控制台该留着）。
+   */
+  if (exitedElement === document.documentElement && !resolveKeyboardLock() && visible.value) {
+    consoleStore.close();
+  }
+}
+
 onMounted(() => {
+  lastFullscreenElement = document.fullscreenElement;
   // 进/退全屏都要重算：退全屏后必须解锁，否则整个浏览器都被按住 Esc 才能退出
-  document.addEventListener("fullscreenchange", requestEscapeLockSync);
+  document.addEventListener("fullscreenchange", handleFullscreenChange);
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("fullscreenchange", requestEscapeLockSync);
+  document.removeEventListener("fullscreenchange", handleFullscreenChange);
   escapeLocked = false;
   try {
     resolveKeyboardLock()?.unlock();
