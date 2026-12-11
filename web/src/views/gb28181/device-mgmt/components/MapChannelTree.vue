@@ -308,6 +308,11 @@ onBeforeUnmount(() => {
   color: var(--uvp-text-tertiary);
 }
 
+/* 截断提示条和分页条上下相邻，各画一条顶边会变成双线 */
+.mct-foot + .tree-pagination {
+  border-top: 0;
+}
+
 /* 与设备目录树共用一套观感（类名、间距、颜色变量都沿用 DirectoryPanel） */
 .directory-panel {
   display: flex;
