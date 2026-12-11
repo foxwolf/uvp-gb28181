@@ -4231,7 +4231,7 @@ onUnmounted(() => {
             :pagination="tablePagination"
             :loading="rowsLoading"
             row-key="id"
-            :scroll="{ x: 2090, y: '85%' }"
+            :scroll="{ x: 2120, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
             class="uvp-data-table"
             @page-change="onPageChange"
@@ -4428,11 +4428,13 @@ onUnmounted(() => {
                   </div>
                 </template>
               </a-table-column>
-              <!-- 操作列只留 分享 / 播放 / 详情 / 更多（老板 2026-12-11：「按钮太多、太宽，收进去」）。
-                   录像查询、通道配置（原「操作」）、编辑、删除 都进了「更多」；
+              <!-- 操作列只留 分享 / 播放 / 停止 / 录像查询 / 详情 / 更多
+                   （老板 2026-12-11：「按钮太多、太宽，收进去」；同一天又要求
+                   「把录像查询放出来不要收进更多」—— 查历史录像是排查时最常点的那一下）。
+                   通道配置（原「操作」）、编辑、删除 仍在「更多」里；
                    「停止」是直播中的情境动作，仍然只在直播中出现。
-                   ⚠️ 「分享」只在通道已开启分享时出现，它是第 5 个动作 ⇒ 列宽按 5 个动作留（300）。 -->
-              <a-table-column title="操作" :width="300" align="center" :fixed="stickTableActions ? 'right' : ''">
+                   ⚠️ 「分享」只在通道已开启分享时出现，它是第 6 个动作 ⇒ 列宽按 6 个动作留（340）。 -->
+              <a-table-column title="操作" :width="340" align="center" :fixed="stickTableActions ? 'right' : ''">
                 <template #cell="{ record }">
                   <div class="uvp-table-actions">
                     <ChannelVideoShareControl
@@ -4462,6 +4464,17 @@ onUnmounted(() => {
                       <template #icon><Square :size="13" /></template>
                       <span>停止</span>
                     </a-link>
+                    <!-- 录像查询从「更多」里提出来：查历史录像是排查时的第一跳，
+                       藏两层菜单里要多点一次。权限不够时按钮置灰（与播放一致），不藏起来，
+                       免得有人以为「没有这个功能」。 -->
+                    <a-link
+                      :disabled="!canQueryDeviceRecords"
+                      class="uvp-table-action uvp-table-action--record"
+                      @click="openRecordQuery(record)"
+                    >
+                      <template #icon><History :size="13" /></template>
+                      <span>录像查询</span>
+                    </a-link>
                     <a-link class="uvp-table-action uvp-table-action--detail" @click="openChannel(record)">
                       <template #icon><Eye :size="13" /></template>
                       <span>详情</span>
@@ -4472,13 +4485,6 @@ onUnmounted(() => {
                         <span>更多</span>
                       </a-link>
                       <template #content>
-                        <a-doption
-                          class="device-action-menu-item"
-                          :disabled="!canQueryDeviceRecords"
-                          @click="openRecordQuery(record)"
-                        >
-                          <History :size="14" /><span>录像查询</span>
-                        </a-doption>
                         <a-doption
                           class="device-action-menu-item"
                           :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
@@ -7220,11 +7226,13 @@ onUnmounted(() => {
    2026-12-11 老板再收紧口径：「尽量做到这几个按钮颜色全都不一样」——青/青绿/绿 太近，
    一眼分不开，于是把**青绿族整族撤掉**，改成下面这套。
    ⭐ 同一天晚些时候，老板又要求「操作列按钮太多、太宽，把不常用的收进更多」，
-   于是行内只剩 3~4 个高频动作（其余都进「更多」菜单，菜单里是中性文字色）：
-   · 通道表行内：分享=绿、播放=蓝、详情=洋红、更多=灰；（停止=橙，仅直播中出现）
+   于是行内只留高频动作（其余都进「更多」菜单，菜单里是中性文字色）；随后又点名
+   「通道操作列把录像查询放出来不要收进更多」⇒ 通道表行内现有 4~5 个动作（含情境动作）：
+   · 通道表行内：分享=绿、播放=蓝、录像查询=紫、详情=洋红、更多=灰；（停止=橙，仅直播中出现）
    · 设备表行内：通道=蓝、刷新=绿、详情=洋红、更多=灰
    · 卡片视图与表格视图同色（同一个动作全页一个颜色）。
-   ⛔ 订阅/录像/编辑/删除 已收进「更多」菜单，行内不再有这四个色位的按钮；
+   ⛔ 订阅/编辑/删除 已收进「更多」菜单，行内不再有这三个色位的按钮；
+      录像查询 2026-12-11 又被老板点名从「更多」里提出来（见下方 --record 的说明）。
       以后若要把谁放回行内，必须在这里重新给一条色相，并确认不与相邻按钮撞色。
    ⛔ 停止原来是红、删除又是默认蓝，一红一蓝跟语义不搭 ⇒ 停止让橙（中断），红留给删除（危险）。
    ⛔ 详情这个色被否过两次：青 #0f7490 跟刷新(绿) 只差 51°；粉 #db2777 跟删除(红) 只差 27°。
@@ -7251,6 +7259,18 @@ onUnmounted(() => {
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--detail:hover) {
   color: #a21caf;
   background: rgb(192 38 211 / 8%);
+}
+
+/* 录像查询（老板 2026-12-11：「通道操作列帮我把录像查询放出来不要收进更多」）。
+   通道表这一排此时已有 绿(分享)/蓝(播放)/橙(停止)/洋红(详情)/灰(更多)，色相环上只剩
+   蓝与洋红之间那一段：取紫 #7c3aed（263°）—— 离蓝 41°、离洋红 31°，是一排里最挤的一对，
+   但已经是最空的位置。⛔ 别再塞第七个色相：真放不下就收进「更多」。 */
+.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--record) {
+  color: #7c3aed;
+}
+.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--record:hover) {
+  color: #6d28d9;
+  background: rgb(124 58 237 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--sync) {
   color: #15803d;
@@ -7290,13 +7310,15 @@ onUnmounted(() => {
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--detail) {
   color: #f0abfc;
 }
+:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--record) {
+  color: #c4b5fd;
+}
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--sync) {
   color: #4ade80;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--stop) {
   color: #fb923c;
 }
-
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--share) {
   color: #4ade80;
 }

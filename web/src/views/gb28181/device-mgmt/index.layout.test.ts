@@ -418,9 +418,11 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
 
   it("keeps both action columns narrow", () => {
     // 收窄前是 420 / 390：一列占掉小半屏，右边内容全被压在固定列底下。
-    // 上限按这一排**最多能同时出现几个动作**给：4 个以内 280；通道表「分享」是按需出现的
-    // 第 5 个动作（老板 2026-12-11 要求分享并入这排），才放宽到 300。
+    // 上限按这一排**最多能同时出现几个动作**给（都是实测值 + 一点余量）：
+    //   4 个动作 280；加「分享」（第 5 个，按需出现）300；
+    //   再按老板要求把「录像查询」从菜单提回行内（第 6 个）340。
     // ⛔ 别再随手往上加：加宽之前先问「能不能收进更多菜单」。
+    const caps: Record<number, number> = { 4: 280, 5: 300, 6: 340 };
     for (const dataSource of [':data="devices"', ':data="channels"']) {
       const table = tableOf(dataSource);
       const width = Number(table.match(/title="操作"[^>]*:width="(\d+)"/)?.[1]);
@@ -429,7 +431,8 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
       const columnStart = table.indexOf('title="操作"');
       const column = table.slice(columnStart, table.indexOf("</a-table-column>", columnStart));
       const actionCount = rowActionCount(column);
-      const cap = actionCount >= 5 ? 300 : 280;
+      const cap = caps[actionCount];
+      expect(cap, `${dataSource} 操作列动作数变成 ${actionCount} 个，先补 cap 再谈宽度`).toBeTruthy();
       expect(width, `${dataSource} 操作列 ${actionCount} 个动作还是太宽（≤${cap}）`).toBeLessThanOrEqual(cap);
     }
   });
@@ -446,10 +449,27 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
     }
     expect(deviceTable).toContain("<DeviceMaintenanceMenu");
 
-    // 通道：录像查询 / 通道配置（原「操作」）/ 编辑 / 删除 都进菜单
-    for (const label of ["录像查询", "通道配置", "编辑通道", "删除通道"]) {
+    // 通道：通道配置（原「操作」）/ 编辑 / 删除 进菜单。
+    // ⚠️ 录像查询 2026-12-11 已按老板要求提回行内，别又把它塞回菜单（见下面独立用例）。
+    for (const label of ["通道配置", "编辑通道", "删除通道"]) {
       expect(channelTable, `通道「更多」菜单缺 ${label}`).toContain(label);
     }
+  });
+
+  it("keeps 录像查询 inline instead of inside the 更多 menu", () => {
+    // 老板 2026-12-11：「通道操作列帮我把录像查询放出来不要收进更多」——
+    // 查历史录像是排查时的第一跳，藏在两层菜单里要多点一次。
+    const channelTable = tableOf(':data="channels"');
+    const menuStart = channelTable.indexOf("#content");
+    const dropdown = channelTable.slice(menuStart);
+
+    expect(channelTable).toContain("uvp-table-action--record");
+    expect(hasMarkup(channelTable.slice(0, menuStart), "<span>录像查询</span>")).toBe(true);
+    // 菜单里不许再有第二份（两份会让人以为菜单里的才是「正式入口」）
+    expect(menuStart).toBeGreaterThan(-1);
+    expect(dropdown).not.toContain("录像查询");
+    // 权限不够时置灰，不藏起来
+    expect(channelTable).toContain(':disabled="!canQueryDeviceRecords"');
   });
 
   it("confirms menu-driven deletes through a modal instead of a row popconfirm", () => {
