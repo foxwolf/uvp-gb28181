@@ -29,7 +29,7 @@
 
 ---
 
-**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.1.33**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
+**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.2.0**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
 
 ## Live demo
 
@@ -55,13 +55,11 @@ No need to deploy first — try it directly: the demo environment is open and co
 | **"Signaling succeeded, no picture" can be traced to one layer** | SIP tracing + stream probing + front-end SIP logs split one operation into 7 verifiable steps (see [Observability](#observability)) |
 | **Deployment is documented, not guessed** | Linux / Windows green packages run out of the box (SQLite + built-in Redis + ZLM + nginx + ffmpeg included); all 65 ports are mapped one by one in [`PORTS.md`](deploy/standalone/PORTS.md) |
 | **2022 is implemented field by field** | `X-GB-Ver` negotiation, PTZType as string, SecurityLevelCode only in 2022 — not a badge |
-| **OpenAPI ready for integration** | `/openapi/v1/*` exposes **106 operations** (HMAC-SHA256); Java / Python / Go SDKs live in the separate repo [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
+| **OpenAPI ready for integration** | `/openapi/v1/*` exposes **121 operations** (106 device + 15 pull/push ingress ops, HMAC-SHA256); Java / zero-dependency Python / Go SDKs plus auto-signing Postman/Apifox collections live in [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
 
 **Honest note**: this repo contains no load-test report or capacity numbers. Capacity depends on device count, concurrent viewers, bitrate, and media-node configuration; see the [sizing calculator](https://uvplatform.com/sizing/uvp-gb28181). Media nodes support ONVIF pull (provided by ZLMediaKit); the platform itself does not do ONVIF device access.
 
 ## Quick start (3 steps to first picture)
-
-<!-- TODO-VERIFY: the "5 minutes to first picture" claim needs a clean-environment verification run (plan Q1-4); the commands below match the existing deployment docs -->
 
 **Step 1 — Start the platform (Docker Compose, host network)**
 
@@ -173,16 +171,17 @@ Backing code: `server/app/gb28181/trace/` (SIP tracing, redaction, trimming) + `
 4. The platform returns a playable URL and session state; EasyPlayer.js plays it in the browser.
 5. On failure, SIP session, device state, media registration, stream probe, and node state are checked layer by layer.
 
-## Simulators & ecosystem
+## Simulators & UVP open-source ecosystem
 
 | Project | Role | When to use it |
 | --- | --- | --- |
-| **UVP-GB28181** (this repo) | GB upstream platform (server) | You need a platform to access, manage, and distribute video |
-| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) | Phone simulator (Android / iOS) | Only a phone at hand, or on site — run one registration → live → playback chain first |
-| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop) | Desktop simulator + large-scale stress tool | Long sessions in the office / equipment room, protocol details, platform capacity testing |
-| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) | OpenAPI kit (Java / Python / Go SDKs) | Third-party systems integrating with the platform |
+| **UVP-GB28181** (this repo) | GB upstream platform (Go + Vue 3 + ZLM) | You need an observable, ready-to-deploy GB/T 28181-2016/2022 platform |
+| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)) | Phone simulator (Android / iOS) | Only a phone at hand or on site — scan QR to run registration → live → playback |
+| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)) | Desktop simulator + 10k-device stress tool (Rust + Tauri 2) | Long office/lab sessions, 215/216 directory trees, platform capacity testing |
+| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)) | OpenAPI v1 kit (121 ops · Python/Java/Go + Postman/Apifox) | Integrating business systems, AI vision gateways, or command dashboards |
+| [ZLMediaKit-UVP](https://github.com/Frank-Coding97/ZLMediaKit-UVP) ([Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)) | Companion media-server fork (based on ZLMediaKit) | Building/customizing media nodes synced with the UVP-GB28181 baseline |
 
-All three share the same GB/T 28181 protocol semantics and can register with each other; the simulators also register with third-party platforms such as WVP-Pro, EasyGBS, and LiveGBS.
+The platform and simulators share the same GB/T 28181 protocol semantics and can register with each other; the simulators also work with third-party platforms such as WVP-Pro, EasyGBS, and LiveGBS.
 
 ## Deployment & limits (stated up front)
 
@@ -191,7 +190,7 @@ All three share the same GB/T 28181 protocol semantics and can register with eac
 - **First start** takes about 1 minute to build the database, then forces a password change and a guide page for SIP config; key SIP items live in the `gb_sip_config` table, not in a config file.
 - **Plain HTTP by default**, first visit `http://<host-IP>:51000`; HTTPS is enabled manually after login (self-signed certificate included).
 - **Windows package**: extraction directory must not contain Chinese characters or spaces; Windows ports are 15500–15564, different from Linux.
-- **Databases are not fully equivalent**: online upgrade does not currently run backup or online upgrade for SQL Server; the three databases are not presented as fully equal.
+- **Database notes**: automated backup and online upgrade are not yet supported for SQL Server; MySQL / PostgreSQL are recommended for large production deployments, while bundled SQLite works out of the box for lightweight installs.
 - **Source-run bar**: Go 1.25 + Node 18.12 + pnpm 8.7; the backend does not serve the SPA, so development runs ports 8280 and 5177 together; to "just try it", use the green package.
 
 ## FAQ
@@ -208,7 +207,7 @@ All three share the same GB/T 28181 protocol semantics and can register with eac
 
 ## Versions & releases
 
-- The single source of version truth is `VERSION` at the repo root; front-end and back-end versions must match it. Current **v1.1.33** (2026-12-01).
+- The single source of version truth is `VERSION` at the repo root; front-end and back-end versions must match it. Current **v1.2.0** (see [`VERSION`](VERSION)).
 - Release notes live in `docs/releases/v<version>.md`; the release scripts write them verbatim into Gitee / GitHub Releases and the website upgrade log.
 - 25 release notes exist; v1.1.1–v1.1.4 and v1.1.8–v1.1.11 are missing — the version history has gaps, and unrecoverable gaps are noted as such.
 - Releases are driven by `scripts/publish-release.mjs` and `scripts/publish-upgrade-release.mjs`; the repo keeps Gitee and GitHub in sync, and every release is tagged (`vX.Y.Z`) with a CHANGELOG.
@@ -226,7 +225,11 @@ scripts/quality-gate.sh --full   # full: adds vue-tsc type checking and full go 
 
 ## Questions & feedback
 
-Bugs, feature requests, and platform-compatibility reports are welcome as [Issues](https://gitee.com/Frank-Coding97/uvp-gb28181/issues) (also [GitHub Issues](https://github.com/Frank-Coding97/uvp-gb28181/issues)). Paste SIP message fragments, platform type, and reproduction steps — it makes triage much faster, and public discussion stays searchable for the next person. Target first response: < 24 hours.
+Bugs, feature requests, and platform-compatibility reports are welcome as [Gitee Issues](https://gitee.com/Frank-Coding/uvp-gb28181/issues) or [GitHub Issues](https://github.com/Frank-Coding97/uvp-gb28181/issues). Paste SIP message fragments, platform type, and reproduction steps — it makes triage much faster, and public discussion stays searchable for the next person. Target first response: < 24 hours.
+
+### Enterprise support & commercial services
+
+UVP-GB28181 stays free and open source under the MIT License. For production projects requiring high-concurrency multi-ZLM cluster tuning, custom camera/protocol adaptation, AI vision gateway integration, or private deployment support, feel free to get in touch via Contact below.
 
 ## About the author
 
