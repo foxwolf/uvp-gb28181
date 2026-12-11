@@ -57,4 +57,70 @@ describe("global playback console host", () => {
     expect(store.visible).toBe(false);
     expect(store.channel).toBeNull();
   });
+
+  /**
+   * 全屏下浏览器**不派发** Esc 的 keydown（只退出全屏），页面没机会关控制台。
+   * 唯一解是 Chrome/Edge 的 Keyboard Lock：全屏时锁住 Escape，浏览器改成「长按 Esc 退全屏」，
+   * Esc 就能正常送达页面，控制台照 `esc-to-close` 关掉、墙保持全屏。
+   */
+  it("全屏时锁住 Esc 交给控制台，关掉/最小化/退全屏后立刻解锁", async () => {
+    const lock = vi.fn<(keyCodes?: string[]) => Promise<void>>(async () => undefined);
+    const unlock = vi.fn();
+    Object.defineProperty(navigator, "keyboard", { configurable: true, value: { lock, unlock } });
+
+    const fullscreenElement = document.createElement("div");
+    let currentFullscreen: Element | null = fullscreenElement;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => currentFullscreen });
+
+    const wrapper = mount(PlaybackConsoleHost, { global: { plugins: [pinia] } });
+
+    try {
+      const store = usePlaybackConsoleStore();
+      store.open({ id: 1, deviceId: "device-1", channelId: "channel-1", name: "北门", status: 1 });
+      await flushPromises();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(lock).toHaveBeenCalledWith(["Escape"]);
+
+      // 最小化时控制台自己关了 `esc-to-close`，锁着 Esc 会让它彻底没反应 ⇒ 必须解锁
+      store.minimize();
+      await flushPromises();
+      expect(unlock).toHaveBeenCalledTimes(1);
+
+      store.restore();
+      await flushPromises();
+      expect(lock).toHaveBeenCalledTimes(2);
+
+      // 用户按住 Esc 退出全屏（或自己点了全屏开关）后必须解锁，
+      // 否则整个浏览器都得长按 Esc 才能退出全屏
+      currentFullscreen = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await flushPromises();
+      expect(unlock).toHaveBeenCalledTimes(2);
+
+      store.close();
+      await flushPromises();
+      // 已经退过全屏，不再重复解锁
+      expect(unlock).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+      delete (navigator as unknown as Record<string, unknown>).keyboard;
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+    }
+  });
+
+  it("浏览器没有 Keyboard Lock（Firefox / http 局域网地址）时静默退回默认行为", async () => {
+    const fullscreenElement = document.createElement("div");
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenElement });
+    const wrapper = mount(PlaybackConsoleHost, { global: { plugins: [pinia] } });
+
+    try {
+      const store = usePlaybackConsoleStore();
+      store.open({ id: 1, deviceId: "device-1", channelId: "channel-1", name: "北门", status: 1 });
+      await flushPromises();
+      expect(wrapper.find("[data-testid='global-playback-console']").exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+    }
+  });
 });
