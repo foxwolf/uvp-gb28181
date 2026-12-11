@@ -34,8 +34,11 @@ const NOT_DESTRUCTIVE = ["确定生成代码吗?", "确定同步字段信息吗?
  */
 const MODAL_DELETE_EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   "src/views/gb28181/device-mgmt/index.vue": {
-    count: 1,
-    reason: "设备列表「更多」下拉里的删除项：a-doption 点击即卸载下拉，气泡无处可挂（其余 6 个入口已改气泡）。"
+    count: 2,
+    reason:
+      "两处都是下拉菜单项（a-doption 点下去下拉即卸载，气泡没机会显形）：" +
+      "① 设备列表行内「更多」里的删除设备（工作区顶部那个「更多」复用同一入口）；" +
+      "② 通道列表行内「更多」里的删除通道 —— 2026-12-11 收进菜单后新增，同为结构限制。"
   },
   "src/views/gb28181/cascade/BusinessGroupManager.vue": {
     count: 2,

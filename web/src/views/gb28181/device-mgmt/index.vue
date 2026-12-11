@@ -3595,6 +3595,20 @@ function requestDeleteDeviceFromMenu(record: DeviceVO) {
   });
 }
 
+/** 删除通道（行内「更多」菜单项；行内 popconfirm 已随按钮一起收进菜单，二次确认改由弹窗承担）。 */
+function requestDeleteChannelFromMenu(record: ChannelVO) {
+  if (!canDeleteChannel.value || deleting.value) return;
+  Modal.warning({
+    title: "删除通道",
+    content: `即将删除通道「${displayName(record)}(${record.channelId})」及其所有目录挂载。此操作不可恢复,是否继续?`,
+    hideCancel: false,
+    okText: "删除",
+    cancelText: "取消",
+    okButtonProps: { status: "danger" },
+    onOk: () => handleDeleteChannel(record)
+  });
+}
+
 /** 删除通道（确认气泡的 @ok 直连本函数）。 */
 async function handleDeleteChannel(record: ChannelVO) {
   if (!canDeleteChannel.value || deleting.value) return;
@@ -4209,7 +4223,7 @@ onUnmounted(() => {
             :pagination="tablePagination"
             :loading="rowsLoading"
             row-key="id"
-            :scroll="{ x: 2340, y: '85%' }"
+            :scroll="{ x: 2040, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
             class="uvp-data-table"
             @page-change="onPageChange"
@@ -4217,18 +4231,19 @@ onUnmounted(() => {
             @row-dblclick="onChannelDblclick"
           >
             <template #columns>
-              <a-table-column title="通道名称" :width="180">
+              <!-- 名称与编号合成一格（老板 2026-12-11：「设备名称和设备编号放到一列里边」）：
+                   两行堆叠，上面名称、下面编号。照抄 device-assignment 同一套 `code-cell` 样式，
+                   三个列表页的两行单元格长得一样。 -->
+              <a-table-column title="通道名称 / 编号" :width="240">
                 <template #cell="{ record }">
-                  <a-tooltip :content="displayName(record)" position="top">
-                    <div class="text-ellipsis">{{ displayName(record) }}</div>
-                  </a-tooltip>
-                </template>
-              </a-table-column>
-              <a-table-column title="通道编号" :width="210">
-                <template #cell="{ record }">
-                  <a-tooltip :content="record.channelId" position="top">
-                    <div class="text-ellipsis">{{ record.channelId }}</div>
-                  </a-tooltip>
+                  <div class="code-cell">
+                    <a-tooltip :content="displayName(record)" position="top">
+                      <span class="cell-primary text-ellipsis">{{ displayName(record) }}</span>
+                    </a-tooltip>
+                    <a-tooltip :content="record.channelId" position="top">
+                      <span class="code-sub">{{ record.channelId }}</span>
+                    </a-tooltip>
+                  </div>
                 </template>
               </a-table-column>
               <a-table-column title="所属设备" :width="210">
@@ -4394,8 +4409,10 @@ onUnmounted(() => {
                   </div>
                 </template>
               </a-table-column>
-              <!-- 操作列容纳分享图标及现有动作。 -->
-              <a-table-column title="操作" :width="390" align="center" :fixed="stickTableActions ? 'right' : ''">
+              <!-- 操作列只留 播放 / 详情 / 更多（老板 2026-12-11：「按钮太多、太宽，收进去」）。
+                   录像查询、通道配置（原「操作」）、编辑、删除 都进了「更多」；
+                   「停止」是直播中的情境动作，仍然只在直播中出现。 -->
+              <a-table-column title="操作" :width="280" align="center" :fixed="stickTableActions ? 'right' : ''">
                 <template #cell="{ record }">
                   <div class="uvp-table-actions">
                     <ChannelVideoShareControl
@@ -4414,22 +4431,7 @@ onUnmounted(() => {
                       <template #icon><Play :size="13" /></template>
                       <span>播放</span>
                     </a-link>
-                    <a-link
-                      :disabled="!canQueryDeviceRecords"
-                      class="uvp-table-action uvp-table-action--record"
-                      @click="openRecordQuery(record)"
-                    >
-                      <template #icon><History :size="13" /></template>
-                      <span>录像</span>
-                    </a-link>
-                    <a-link
-                      :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
-                      class="uvp-table-action uvp-table-action--more"
-                      @click="openChannelOperations(record)"
-                    >
-                      <template #icon><Joystick :size="13" /></template>
-                      <span>操作</span>
-                    </a-link>
+                    <!-- 停止紧挨播放：直播中的开关动作放一起，别被「详情」隔开。 -->
                     <a-link
                       v-if="isChannelPlaying(record)"
                       class="uvp-table-action uvp-table-action--stop"
@@ -4444,33 +4446,42 @@ onUnmounted(() => {
                       <template #icon><Eye :size="13" /></template>
                       <span>详情</span>
                     </a-link>
-                    <a-link
-                      :disabled="!canEditChannel"
-                      class="uvp-table-action uvp-table-action--edit"
-                      @click="openEditChannelModal(record)"
-                    >
-                      <template #icon><Pencil :size="13" /></template>
-                      <span>编辑</span>
-                    </a-link>
-                    <a-popconfirm
-                      type="warning"
-                      ok-text="删除"
-                      cancel-text="取消"
-                      :ok-button-props="{ status: 'danger' }"
-                      :disabled="deleting || !canDeleteChannel"
-                      @ok="handleDeleteChannel(record)"
-                    >
-                      <template #content>
-                        <div class="uvp-confirm-title">删除通道？</div>
-                        <div class="uvp-confirm-desc">
-                          即将删除通道「{{ displayName(record) }}（{{ record.channelId }}）」及其所有目录挂载，此操作不可恢复。
-                        </div>
-                      </template>
-                      <a-link class="uvp-table-action uvp-table-action--delete" :disabled="deleting || !canDeleteChannel">
-                        <template #icon><Trash2 :size="13" /></template>
-                        <span>删除</span>
+                    <a-dropdown trigger="click" position="br">
+                      <a-link class="uvp-table-action uvp-table-action--more" aria-label="更多通道操作">
+                        <template #icon><MoreHorizontal :size="13" /></template>
+                        <span>更多</span>
                       </a-link>
-                    </a-popconfirm>
+                      <template #content>
+                        <a-doption
+                          class="device-action-menu-item"
+                          :disabled="!canQueryDeviceRecords"
+                          @click="openRecordQuery(record)"
+                        >
+                          <History :size="14" /><span>录像查询</span>
+                        </a-doption>
+                        <a-doption
+                          class="device-action-menu-item"
+                          :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
+                          @click="openChannelOperations(record)"
+                        >
+                          <Joystick :size="14" /><span>通道配置</span>
+                        </a-doption>
+                        <a-doption
+                          class="device-action-menu-item"
+                          :disabled="!canEditChannel"
+                          @click="openEditChannelModal(record)"
+                        >
+                          <Pencil :size="14" /><span>编辑通道</span>
+                        </a-doption>
+                        <a-doption
+                          class="device-action-menu-item device-delete-menu-item"
+                          :disabled="deleting || !canDeleteChannel"
+                          @click="requestDeleteChannelFromMenu(record)"
+                        >
+                          <Trash2 :size="14" /><span>删除通道</span>
+                        </a-doption>
+                      </template>
+                    </a-dropdown>
                   </div>
                 </template>
               </a-table-column>
@@ -4486,7 +4497,7 @@ onUnmounted(() => {
             :pagination="tablePagination"
             :loading="rowsLoading"
             row-key="id"
-            :scroll="{ x: 2040, y: '85%' }"
+            :scroll="{ x: 1880, y: '85%' }"
             :row-selection="{ type: 'checkbox', showCheckedAll: true }"
             class="uvp-data-table device-data-table"
             @page-change="onPageChange"
@@ -4494,29 +4505,29 @@ onUnmounted(() => {
             @row-dblclick="onDeviceDblclick"
           >
             <template #columns>
-              <a-table-column title="设备名称" :width="170">
+              <!-- 名称与编号合成一格（老板 2026-12-11），省下一整列 190px 的横向空间。
+                   维护任务提示仍挂在名称下面那一行（有任务时才出现）。 -->
+              <a-table-column title="设备名称 / 编号" :width="230">
                 <template #cell="{ record }">
-                  <a-tooltip :content="deviceNameText(record)">
-                    <div class="device-name">
-                      <span class="pri text-ellipsis">{{ deviceNameText(record) }}</span>
-                      <button
-                        v-if="maintenanceActivity.label(record.id)"
-                        class="maintenance-task-link"
-                        type="button"
-                        :disabled="!canViewMaintenance"
-                        @click.stop="openKnownMaintenance(record)"
-                      >
-                        {{ maintenanceActivity.label(record.id) }} · 查看
-                      </button>
-                    </div>
-                  </a-tooltip>
-                </template>
-              </a-table-column>
-              <a-table-column title="设备编号" :width="190">
-                <template #cell="{ record }">
-                  <a-tooltip :content="record.deviceId"
-                    ><span class="code-main text-ellipsis">{{ record.deviceId }}</span></a-tooltip
-                  >
+                  <div class="code-cell">
+                    <a-tooltip :content="deviceNameText(record)">
+                      <div class="device-name">
+                        <span class="cell-primary text-ellipsis">{{ deviceNameText(record) }}</span>
+                        <button
+                          v-if="maintenanceActivity.label(record.id)"
+                          class="maintenance-task-link"
+                          type="button"
+                          :disabled="!canViewMaintenance"
+                          @click.stop="openKnownMaintenance(record)"
+                        >
+                          {{ maintenanceActivity.label(record.id) }} · 查看
+                        </button>
+                      </div>
+                    </a-tooltip>
+                    <a-tooltip :content="record.deviceId">
+                      <span class="code-sub">{{ record.deviceId }}</span>
+                    </a-tooltip>
+                  </div>
                 </template>
               </a-table-column>
               <a-table-column title="类型" :width="110">
@@ -4585,7 +4596,12 @@ onUnmounted(() => {
                   ><span :class="{ warn: !record.online }">{{ dateTime(record.keepaliveTime) }}</span></template
                 >
               </a-table-column>
-              <a-table-column title="操作" :width="420" align="center" :fixed="stickTableActions ? 'right' : ''">
+              <!-- 操作列只留 3 个高频动作 + 一个「更多」菜单（老板 2026-12-11：「操作列按钮太多，
+                   占用的宽度太宽了，想把它们收进去」，「维护」改叫「更多」）。
+                   收进菜单的是低频/危险动作：订阅管理 · 编辑设备 · 维护三项 · 删除设备。
+                   ⛔ 删除改成菜单项后不再有行内 popconfirm 兜底，必须走 requestDeleteDeviceFromMenu
+                   （内部 Modal.warning 二次确认），别直接调 handleDeleteDevice。 -->
+              <a-table-column title="操作" :width="260" align="center" :fixed="stickTableActions ? 'right' : ''">
                 <template #cell="{ record }">
                   <div class="uvp-table-actions">
                     <a-link class="uvp-table-action uvp-table-action--preview" @click="showDeviceChannels(record)">
@@ -4601,55 +4617,43 @@ onUnmounted(() => {
                       /></template>
                       <span>刷新</span>
                     </a-link>
-                    <a-link
-                      class="uvp-table-action uvp-table-action--subscribe"
-                      :disabled="!canManageSubscriptions"
-                      @click.stop="openSubscriptionManager(record)"
-                    >
-                      <template #icon><Bell :size="13" /></template><span>订阅</span>
-                    </a-link>
                     <a-link class="uvp-table-action uvp-table-action--detail" @click="openDevice(record)">
                       <template #icon><Eye :size="13" /></template><span>详情</span>
                     </a-link>
-                    <a-link
-                      class="uvp-table-action uvp-table-action--edit"
-                      :disabled="!canEditDevice"
-                      @click="openEditDeviceModal(record)"
-                    >
-                      <template #icon><Pencil :size="13" /></template><span>编辑</span>
-                    </a-link>
-                    <a-popconfirm
-                      type="warning"
-                      ok-text="删除"
-                      cancel-text="取消"
-                      :ok-button-props="{ status: 'danger' }"
-                      :disabled="deleting || !canDeleteDevice"
-                      @ok="handleDeleteDevice(record)"
-                    >
-                      <template #content>
-                        <div class="uvp-confirm-title">删除设备？</div>
-                        <div class="uvp-confirm-desc">
-                          即将删除设备「{{ deviceNameText(record) }}（{{
-                            record.deviceId
-                          }}）」及其所有通道、目录挂载，此操作不可恢复。
-                        </div>
-                      </template>
-                      <a-link class="uvp-table-action uvp-table-action--delete" :disabled="deleting || !canDeleteDevice">
-                        <template #icon><Trash2 :size="13" /></template><span>删除</span>
-                      </a-link>
-                    </a-popconfirm>
                     <a-dropdown trigger="click" position="br">
-                      <a-link class="uvp-table-action uvp-table-action--more" :disabled="!canViewMaintenance">
-                        <span>维护</span><MoreHorizontal :size="13" />
+                      <a-link class="uvp-table-action uvp-table-action--more" aria-label="更多设备操作">
+                        <template #icon><MoreHorizontal :size="13" /></template><span>更多</span>
                       </a-link>
                       <template #content>
+                        <a-doption
+                          class="device-action-menu-item"
+                          :disabled="!canManageSubscriptions"
+                          @click="openSubscriptionManager(record)"
+                        >
+                          <Bell :size="14" /><span>订阅管理</span>
+                        </a-doption>
+                        <a-doption
+                          class="device-action-menu-item"
+                          :disabled="!canEditDevice"
+                          @click="openEditDeviceModal(record)"
+                        >
+                          <Pencil :size="14" /><span>编辑设备</span>
+                        </a-doption>
                         <DeviceMaintenanceMenu
+                          v-if="canViewMaintenance"
                           :can-upgrade="canUpgradeDevice"
                           :can-reboot="canRebootDevice"
                           @upgrade="openDeviceUpgrade(record)"
                           @records="openMaintenanceRecords(record)"
                           @reboot="openDeviceReboot(record)"
                         />
+                        <a-doption
+                          class="device-action-menu-item device-delete-menu-item"
+                          :disabled="deleting || !canDeleteDevice"
+                          @click="requestDeleteDeviceFromMenu(record)"
+                        >
+                          <Trash2 :size="14" /><span>删除设备</span>
+                        </a-doption>
                       </template>
                     </a-dropdown>
                   </div>
@@ -6882,6 +6886,14 @@ onUnmounted(() => {
   font-weight: 600;
   color: var(--uvp-text-primary);
 }
+
+/* 名称 / 编号两行合并单元格的第一行（2026-12-11）。与 device-assignment 的
+   `.device-cell__name` 同一观感：13px / 600 / 主文字色，超长省略。 */
+.cell-primary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--uvp-text-primary);
+}
 .pri.mono,
 .sec,
 .code-main,
@@ -7178,16 +7190,18 @@ onUnmounted(() => {
 /* ⭐ 行内操作按钮一律「一个动作一个颜色」（老板 2026-11-04：「这些按钮都需要用不同的颜色，
    我不想让它用统一的颜色」——曾经试过统一成一支紫，被否）。
    2026-12-11 老板再收紧口径：「尽量做到这几个按钮颜色全都不一样」——青/青绿/绿 太近，
-   一眼分不开，于是把**青绿族整族撤掉**，改成下面这套：
-   · 通道表：播放=蓝、录像=紫、操作=灰、停止=橙、详情=洋红、编辑=琥珀、删除=红
-   · 设备表：通道=蓝、刷新=绿、订阅=紫、详情=洋红、编辑=琥珀、删除=红、维护=灰
+   一眼分不开，于是把**青绿族整族撤掉**，改成下面这套。
+   ⭐ 同一天晚些时候，老板又要求「操作列按钮太多、太宽，把不常用的收进更多」，
+   于是行内只剩 3~4 个高频动作（其余都进「更多」菜单，菜单里是中性文字色）：
+   · 通道表行内：播放=蓝、详情=洋红、更多=灰；（停止=橙，仅直播中出现）
+   · 设备表行内：通道=蓝、刷新=绿、详情=洋红、更多=灰
    · 卡片视图与表格视图同色（同一个动作全页一个颜色）。
-   ⛔ 订阅原来是品牌蓝，跟「通道/播放」的蓝几乎同色，看不出区别 ⇒ 改紫。
+   ⛔ 订阅/录像/编辑/删除 已收进「更多」菜单，行内不再有这四个色位的按钮；
+      以后若要把谁放回行内，必须在这里重新给一条色相，并确认不与相邻按钮撞色。
    ⛔ 停止原来是红、删除又是默认蓝，一红一蓝跟语义不搭 ⇒ 停止让橙（中断），红留给删除（危险）。
    ⛔ 详情这个色被否过两次：青 #0f7490 跟刷新(绿) 只差 51°；粉 #db2777 跟删除(红) 只差 27°。
-      现在用洋红 #c026d3：离红 69°、离紫 30°、离蓝 70°。「紫/洋红」这一对是本排最窄的
-      （30°，非相邻、中间隔着刷新），再动请优先动它。
-   ⛔ 别再把详情放回青绿族，也别把「操作/维护」这种菜单触发器重新上色抢色相。
+      现在用洋红 #c026d3：离红 69°、离紫 30°、离蓝 70°。
+   ⛔ 别再把详情放回青绿族，也别把「更多」这种菜单触发器重新上色抢色相。
    新增动作请挑一个本表没被占用的色相，别复用。 */
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview) {
   color: #2563eb;
@@ -7195,13 +7209,6 @@ onUnmounted(() => {
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--preview:hover) {
   color: #1d4ed8;
   background: rgb(37 99 235 / 8%);
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--record) {
-  color: #6b4f9b;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--record:hover) {
-  color: #5a3f89;
-  background: rgb(107 79 155 / 8%);
 }
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--more) {
   color: #475569;
@@ -7224,20 +7231,6 @@ onUnmounted(() => {
   color: #166534;
   background: rgb(21 128 61 / 8%);
 }
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--subscribe) {
-  color: #7c3aed;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--subscribe:hover) {
-  color: #6d28d9;
-  background: rgb(124 58 237 / 8%);
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--edit) {
-  color: #b7791f;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--edit:hover) {
-  color: #9a6b18;
-  background: rgb(183 121 31 / 9%);
-}
 .device-mgmt-page :deep(.uvp-data-table .uvp-table-action--stop) {
   color: #c2410c;
 }
@@ -7245,21 +7238,11 @@ onUnmounted(() => {
   color: #9a3412;
   background: rgb(194 65 12 / 8%);
 }
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--delete) {
-  color: #dc2626;
-}
-.device-mgmt-page :deep(.uvp-data-table .uvp-table-action--delete:hover) {
-  color: #b91c1c;
-  background: rgb(220 38 38 / 8%);
-}
 
 /* 暗色底上上面这些深色值会发闷发灰（老板截图就是暗色），逐色换成同色相的亮版本，
    色相分工不变 —— 暗色下按钮之间仍要能一眼分开。 */
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--preview) {
   color: #60a5fa;
-}
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--record) {
-  color: #c4b5fd;
 }
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--more) {
   color: #94a3b8;
@@ -7270,17 +7253,8 @@ onUnmounted(() => {
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--sync) {
   color: #4ade80;
 }
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--subscribe) {
-  color: #c4b5fd;
-}
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--edit) {
-  color: #fbbf24;
-}
 :global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--stop) {
   color: #fb923c;
-}
-:global(body[arco-theme="dark"] .device-mgmt-page .uvp-data-table .uvp-table-action--delete) {
-  color: #f87171;
 }
 :global(.arco-dropdown:has(.device-action-menu-item)) {
   padding: 4px;
@@ -7310,6 +7284,18 @@ onUnmounted(() => {
 :global(.arco-dropdown:has(.device-action-menu-item) .device-action-menu-item:hover) {
   color: var(--uvp-brand-strong);
   background: color-mix(in srgb, var(--uvp-brand) 7%, var(--uvp-list-toolbar-bg));
+}
+
+/* 「更多」菜单里的危险项（删除设备 / 删除通道）：跟上面几条日志项之间加一道分隔线，
+   文字压在红色上，hover 也保持红 —— 别让它在菜单里看着跟「维护记录」一个分量。 */
+:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item) {
+  margin-top: 4px;
+  color: var(--uvp-danger);
+  box-shadow: inset 0 1px 0 var(--uvp-panel-border);
+}
+:global(.arco-dropdown:has(.device-action-menu-item) .device-delete-menu-item:hover) {
+  color: var(--uvp-danger);
+  background: color-mix(in srgb, var(--uvp-danger) 8%, transparent);
 }
 .btn-ghost.compact {
   height: 28px;

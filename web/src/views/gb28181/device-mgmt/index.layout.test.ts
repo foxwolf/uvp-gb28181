@@ -110,8 +110,8 @@ describe("device management toolbar layout", () => {
   it("sizes both action columns for every action they can render at once", () => {
     const flat = squash(source);
 
-    // 设备表与通道表各有 7 个动作(通道「直播中」会多出一个「停止」);列宽不够时,
-    // 那一行的按钮会溢出单元格、被表格右缘裁掉,并让该行看起来与表头「错位」。
+    // 2026-12-11 起行内只留高频动作（通道「直播中」会多出一个「停止」），其余都在「更多」菜单里；
+    // 列宽不够时那一行的按钮会溢出单元格、被表格右缘裁掉，并让该行看起来与表头「错位」。
     for (const dataSource of [':data="channels"', ':data="devices"']) {
       const tableStart = flat.indexOf(dataSource);
       const tableEnd = flat.indexOf("</a-table>", tableStart);
@@ -203,14 +203,16 @@ describe("device management toolbar layout", () => {
   it("uses a control icon for the channel operation entry instead of the generic more icon", () => {
     const flat = squash(source);
 
-    // 通道表格：截取「操作」这条动作本身的 <a-link> 片段(别拿整表,那会带上别人)
+    // 通道表格：2026-12-11 起「操作」收进了行内「更多」菜单，但它仍是「通道配置」这个具体动作，
+    // ⛔ 图标必须还是摇杆(Joystick)、文案点明「通道配置」，不能退化成通用「更多」那种三点图标 ——
+    //    否则菜单里会出现一条含义不明的项。
     const tableAnchor = flat.indexOf("openChannelOperations(record)");
     expect(tableAnchor).toBeGreaterThan(-1);
-    const tableStart = flat.lastIndexOf("<a-link", tableAnchor);
-    const tableAction = flat.slice(tableStart, flat.indexOf("</a-link>", tableStart));
+    const tableStart = flat.lastIndexOf("<a-doption", tableAnchor);
+    const tableAction = flat.slice(tableStart, flat.indexOf("</a-doption>", tableStart));
     expect(tableAction).toContain("<Joystick");
     expect(tableAction).not.toContain("MoreHorizontal");
-    expect(tableAction).toContain("<span>操作</span>");
+    expect(tableAction).toContain("通道配置");
 
     // 通道卡片：「通道操作」那颗图标按钮
     const cardAnchor = flat.indexOf('aria-label="通道操作"');
@@ -352,6 +354,76 @@ describe("map live video card", () => {
     for (const variant of ["console", "stop"]) {
       expect(hasRuleBlock(source, `:deep(.map-channel-card__action--${variant})`, "color:", "background:")).toBe(true);
     }
+  });
+});
+
+describe("名称/编号合并 + 操作列收进「更多」", () => {
+  // 老板 2026-12-11：「操作列按钮太多，占用的宽度太宽了，想把它们收进去。
+  //   『维护』也别叫维护了，改成『更多』吧，把一些不常用的按钮收进『更多』里边」
+  // +「把设备名称和设备编号放到一列里边吧，通道和设备都需要处理一下」。
+  const flat = squash(source);
+  const tableOf = (dataSource: string) => {
+    const start = flat.indexOf(dataSource);
+    expect(start).toBeGreaterThan(-1);
+    return flat.slice(start, flat.indexOf("</a-table>", start));
+  };
+
+  it("merges name and code into one two-line cell for both tables", () => {
+    const deviceTable = tableOf(':data="devices"');
+    const channelTable = tableOf(':data="channels"');
+
+    expect(deviceTable).toContain('title="设备名称/编号"');
+    expect(deviceTable).not.toContain('title="设备编号"');
+    expect(deviceTable).not.toContain('title="设备名称"');
+    expect(channelTable).toContain('title="通道名称/编号"');
+    expect(channelTable).not.toContain('title="通道编号"');
+    expect(channelTable).not.toContain('title="通道名称"');
+
+    // 两行堆叠（上面名称、下面编号），别退化成「名称（编号）」拼一行 —— 拼一行长名字会把编号挤没。
+    for (const table of [deviceTable, channelTable]) {
+      expect(table).toContain('class="code-cell"');
+      expect(table).toContain("cell-primary");
+      expect(table).toContain("code-sub");
+    }
+  });
+
+  it("keeps both action columns narrow", () => {
+    // 收窄前是 420 / 390：一列占掉小半屏，右边内容全被压在固定列底下。
+    for (const dataSource of [':data="devices"', ':data="channels"']) {
+      const table = tableOf(dataSource);
+      const width = Number(table.match(/title="操作"[^>]*:width="(\d+)"/)?.[1]);
+      expect(width, `${dataSource} 操作列宽度没解析到`).toBeGreaterThan(0);
+      expect(width, `${dataSource} 操作列还是太宽（≤280）`).toBeLessThanOrEqual(280);
+    }
+  });
+
+  it("renames 维护 to 更多 and moves the low-frequency actions inside", () => {
+    const deviceTable = tableOf(':data="devices"');
+    const channelTable = tableOf(':data="channels"');
+
+    expect(deviceTable).toContain("<span>更多</span>");
+    expect(deviceTable).not.toContain("<span>维护</span>");
+    // 设备：订阅 / 编辑 / 删除 + 维护三项都进菜单
+    for (const label of ["订阅管理", "编辑设备", "删除设备"]) {
+      expect(deviceTable, `设备「更多」菜单缺 ${label}`).toContain(label);
+    }
+    expect(deviceTable).toContain("<DeviceMaintenanceMenu");
+
+    // 通道：录像查询 / 通道配置（原「操作」）/ 编辑 / 删除 都进菜单
+    for (const label of ["录像查询", "通道配置", "编辑通道", "删除通道"]) {
+      expect(channelTable, `通道「更多」菜单缺 ${label}`).toContain(label);
+    }
+  });
+
+  it("confirms menu-driven deletes through a modal instead of a row popconfirm", () => {
+    // ⛔ 删除从行内链接改成菜单项后，行内 popconfirm 没了兜底；菜单项必须走带二次确认的入口，
+    //    直接调 handleDeleteXxx 会一点就删。
+    const deviceTable = tableOf(':data="devices"');
+    const channelTable = tableOf(':data="channels"');
+    expect(deviceTable).toContain("requestDeleteDeviceFromMenu(record)");
+    expect(channelTable).toContain("requestDeleteChannelFromMenu(record)");
+    expect(source).toContain("function requestDeleteChannelFromMenu");
+    expect(source).not.toMatch(/device-action-menu-item[^>]*handleDeleteDevice/);
   });
 });
 
