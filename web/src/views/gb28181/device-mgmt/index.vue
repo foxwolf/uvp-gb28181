@@ -5098,7 +5098,7 @@ onUnmounted(() => {
                     </a-tooltip>
                     <a-tooltip content="通道操作" position="top">
                       <button
-                        class="icon-btn small framed"
+                        class="icon-btn small framed operations"
                         type="button"
                         aria-label="通道操作"
                         :disabled="!canUseDeviceControl && !canSnapshotDevice && !canViewDeviceFacts"
@@ -7489,6 +7489,26 @@ $status-online: #10b981;
   color: #4ade80;
   background: rgb(74 222 128 / 12%);
   border-color: rgb(74 222 128 / 28%);
+}
+
+/* 通道操作（摇杆）：原来是裸 `.icon-btn.framed` 的中性灰 —— 一排 7 个方块里只有它没有身份，
+   看着像「禁用/次要」。老板 2026-12-11：「通道操作的按钮换个颜色」。
+   色相取号：红 0 / 橙 38 / 分享绿 142 / 播放蓝 213 / 录像紫 262 / 详情洋红 291，
+   环上最大空档是橙 38 → 绿 142 之间（中点 90，离两侧各约 52°）⇒ 青柠 #65a30d。 */
+.icon-btn.framed.operations {
+  color: #65a30d;
+  background: rgb(101 163 13 / 8%);
+  border: 1px solid rgb(101 163 13 / 22%);
+}
+.icon-btn.framed.operations:hover:not(:disabled) {
+  color: #ffffff;
+  background: #65a30d;
+  border-color: #65a30d;
+}
+:global(body[arco-theme="dark"] .icon-btn.framed.operations) {
+  color: #a3e635;
+  background: rgb(163 230 53 / 12%);
+  border-color: rgb(163 230 53 / 28%);
 }
 
 /* 分享：与表格行内 uvp-table-action--share 同一个绿 #15803d（亮）/ #4ade80（暗）。

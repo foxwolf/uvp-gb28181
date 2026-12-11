@@ -796,3 +796,24 @@ describe("通道卡片：详情入口 + 分享按钮与图标方块同一套", (
     );
   });
 });
+
+describe("通道卡片的「通道操作」按钮有颜色身份", () => {
+  // 老板 2026-12-11：「通道操作的按钮换个颜色」—— 它原来是一条裸的 `.icon-btn.framed`
+  // （中性灰），一排方块里只有它没有身份，看着像次要/禁用。
+  // 色相分工：红 0 / 橙 38 / 分享绿 142 / 播放蓝 213 / 录像紫 262 / 详情洋红 291，
+  // 能用的最大空档在橙→绿之间 ⇒ 青柠。⛔ 别再换回灰，也别塞进红/绿族的邻居位。
+  const cardStart = source.indexOf('class="device-card channel-summary-card"');
+  const card = source.slice(cardStart, source.indexOf("</article>", cardStart));
+
+  it("gives the joystick button its own tone class", () => {
+    expect(card).toContain('class="icon-btn small framed operations"');
+    expect(hasRuleBlock(source, ".icon-btn.framed.operations", "color: #65a30d;")).toBe(true);
+    expect(hasRuleBlock(source, ':global(body[arco-theme="dark"] .icon-btn.framed.operations)', "color: #a3e635;")).toBe(true);
+  });
+
+  it("keeps the tone readable: colour, tint and border all come from the same hue", () => {
+    const block = ruleBlocks(source, ".icon-btn.framed.operations").join(" ");
+    expect(block).toContain("rgb(101 163 13 / 8%)");
+    expect(block).toContain("rgb(101 163 13 / 22%)");
+  });
+});
