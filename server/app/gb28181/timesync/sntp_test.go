@@ -87,6 +87,25 @@ func TestQueryOnceTimesOut(t *testing.T) {
 	require.Error(t, err)
 }
 
+// ⛔ 回归：调用方给了几十秒预算时，单次尝试仍必须按 timeout 放弃。
+// 照搬 ctx 截止时间会让一次尝试就等满整轮预算，界面上「校时中…」长时间转圈，
+// 而后台其实早就该重发下一包了。
+func TestQueryOnceCapsAttemptByTimeoutNotByContextDeadline(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer conn.Close() // 端口占着但没人回包：读会一直等到 deadline
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err = QueryOnce(ctx, conn.LocalAddr().String(), 150*time.Millisecond)
+	elapsed := time.Since(start)
+
+	require.Error(t, err)
+	require.Less(t, elapsed, 2*time.Second, "单次尝试应按 timeout 超时，不该等满 ctx 预算")
+}
+
 // fakeFlakyNTPServer 与 fakeNTPServer 相同，但前 dropFirst 个请求故意不回包，
 // 用来钉住「UDP 丢包不能直接判失败」—— 实测国内授时源单发丢包接近一半。
 func fakeFlakyNTPServer(t *testing.T, shift time.Duration, dropFirst int) (addr string, stop func()) {

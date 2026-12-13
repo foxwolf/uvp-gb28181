@@ -25,6 +25,7 @@ import {
   validateCascadeSettings,
   validateTimeSyncServers,
   resolveVideoShareTTLSeconds,
+  shouldContinueTimeSyncPoll,
   videoShareTTLChoiceFromSeconds
 } from "./serviceConfigState";
 
@@ -409,28 +410,31 @@ function handlePlayAuthEnabledChange(enabled: boolean) {
 }
 
 let timeSyncStatusTimer: ReturnType<typeof setTimeout> | null = null;
-/** 状态回读次数上限：1.2 秒一次，最多约 12 秒。 */
-const TIME_SYNC_STATUS_POLL_LIMIT = 10;
+/** 前若干次密集回读，之后放稀：1.2 秒 × 10 + 3 秒 × 12 ≈ 48 秒，够一轮取时跑完。 */
+const TIME_SYNC_STATUS_POLL_FAST = 10;
+const TIME_SYNC_STATUS_POLL_LIMIT = 22;
 let timeSyncStatusPollCount = 0;
 
 /**
- * 保存或「立即校时」之后，服务端是异步取时的，而且服务器不通时一轮重试下来要
- * 好几秒 —— 只回读一次大概率只看到「校时中」，界面就停在转圈上了。
- * 所以按 1.2 秒一次续查，直到后端不再报 syncing 或到上限。
+ * 保存或「立即校时」之后，服务端是异步取时的：服务器不通时一轮要重试三遍，
+ * 现场填了多个主备就更久，十几秒才能出结果。只回读一次只会看到「校时中」，
+ * 界面就永远停在转圈上（这才是「一直转圈」的成因，不是后端没结束）。
  */
 function scheduleTimeSyncStatusRefresh() {
+  if (timeSyncStatusTimer) clearTimeout(timeSyncStatusTimer);
   timeSyncStatusPollCount = 0;
   pollTimeSyncStatus();
 }
 
 function pollTimeSyncStatus() {
   if (timeSyncStatusTimer) clearTimeout(timeSyncStatusTimer);
+  const delay = timeSyncStatusPollCount < TIME_SYNC_STATUS_POLL_FAST ? 1200 : 3000;
   timeSyncStatusTimer = setTimeout(async () => {
     timeSyncStatusTimer = null;
     const status = await refreshTimeSyncStatus();
     timeSyncStatusPollCount += 1;
-    if (status?.syncing && timeSyncStatusPollCount < TIME_SYNC_STATUS_POLL_LIMIT) pollTimeSyncStatus();
-  }, 1200);
+    if (shouldContinueTimeSyncPoll(status, timeSyncStatusPollCount, TIME_SYNC_STATUS_POLL_LIMIT)) pollTimeSyncStatus();
+  }, delay);
 }
 
 async function refreshTimeSyncStatus(): Promise<DeviceTimeSyncStatus | undefined> {

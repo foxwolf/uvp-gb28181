@@ -1,4 +1,4 @@
-import type { CascadeSettingsConfig } from "@/api/gb28181";
+import type { CascadeSettingsConfig, DeviceTimeSyncStatus } from "@/api/gb28181";
 
 export interface StaticServiceConfigDraft {
   videoShare: {
@@ -282,4 +282,16 @@ export function summarizeTimeSyncError(raw?: string): string {
     if (pattern.test(detail)) return text;
   }
   return "校时失败";
+}
+
+/**
+ * 「立即校时」之后还要不要继续回读状态。
+ *
+ * 判据只有两条：取时没结束就继续；回读失败（status 为 undefined）也算没结束 ——
+ * ⛔ 这里最容易写错成 `status?.syncing`：那样一次网络抖动就会让轮询停掉，界面
+ * 永久停在上一帧的「校时中…」，用户看到的就是「一直转圈」。
+ */
+export function shouldContinueTimeSyncPoll(status: DeviceTimeSyncStatus | undefined, pollCount: number, limit: number): boolean {
+  if (pollCount >= limit) return false;
+  return status === undefined || status.syncing === true;
 }

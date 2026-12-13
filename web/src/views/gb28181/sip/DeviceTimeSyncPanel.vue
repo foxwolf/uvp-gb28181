@@ -78,7 +78,9 @@ const alertTitle = computed(() => summarizeTimeSyncError(status.value?.lastError
 const alertMeta = computed(() => {
   const parts: string[] = [];
   const at = formatTimeSyncMoment(status.value?.lastSyncAt);
-  if (at) parts.push(`最近一次尝试 ${at}`);
+  // 正在重试时这条提示讲的是「上一轮」，不这么写会和标题上的「校时中…」打架，
+  // 让人以为这一轮已经失败了。
+  if (at) parts.push(syncing.value ? `上一轮尝试 ${at}` : `最近一次尝试 ${at}`);
   parts.push(synced.value ? "仍在用上次校准的偏差" : "设备目前拿到的还是平台本机时间");
   return parts.join("，");
 });

@@ -5,6 +5,7 @@ import {
   formatTimeSyncMoment,
   formatTimeSyncOffset,
   normalizePlayAuthConfig,
+  shouldContinueTimeSyncPoll,
   splitTimeSyncServers,
   summarizeTimeSyncError,
   timeSyncServiceConfigLabels,
@@ -178,6 +179,21 @@ describe("static service config draft", () => {
     expect(summarizeTimeSyncError("something odd happened")).toBe("校时失败");
     expect(summarizeTimeSyncError("")).toBe("");
     expect(summarizeTimeSyncError(undefined)).toBe("");
+  });
+
+  it("keeps polling the time sync status until the server finishes, even when a read fails", () => {
+    const running = { server: "", synced: false, syncing: true, lastOk: false, offsetMs: 0, rttMs: 0 };
+    const done = { ...running, syncing: false };
+
+    // 取时没结束（或者这一轮还在重试）就继续查。
+    expect(shouldContinueTimeSyncPoll(running, 1, 22)).toBe(true);
+    // ⛔ 回读本身失败（status 为 undefined）也算「没结束」：停在这里界面会永久
+    // 停在上一帧的「校时中…」，用户看到的就是「一直转圈」。
+    expect(shouldContinueTimeSyncPoll(undefined, 1, 22)).toBe(true);
+    // 后端给出结论就立刻停，不再无谓地拉全量配置。
+    expect(shouldContinueTimeSyncPoll(done, 1, 22)).toBe(false);
+    // 兜底上限：真出意外也不会无限轮询。
+    expect(shouldContinueTimeSyncPoll(running, 22, 22)).toBe(false);
   });
 
   it("disables IP binding whenever playback auth is disabled", () => {

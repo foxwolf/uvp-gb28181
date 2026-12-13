@@ -135,6 +135,24 @@ describe("DeviceTimeSyncPanel", () => {
     expect(alert.find(".time-sync-alert__meta").text()).toContain("平台本机时间");
   });
 
+  it("正在重试时提示条说明这是上一轮的结果，避免和「校时中…」打架", () => {
+    const wrapper = mountPanel({
+      status: {
+        server: "",
+        synced: false,
+        syncing: true,
+        lastOk: false,
+        lastSyncAt: "2026-12-13T04:38:34Z",
+        offsetMs: 0,
+        rttMs: 0,
+        lastError: "等待校时服务器 ntp.ntsc.ac.cn:123 应答超时: i/o timeout（已重试 3 次）"
+      }
+    });
+
+    expect(wrapper.find(".time-sync-status__badge").text()).toBe("校时中…");
+    expect(wrapper.find(".time-sync-alert__meta").text()).toContain("上一轮尝试");
+  });
+
   it("校时中时按钮转圈，状态显示校时中", () => {
     const wrapper = mountPanel({ saving: true });
 

@@ -57,8 +57,33 @@ func TestManagerKeepsOffsetWhenLaterSyncFails(t *testing.T) {
 func TestManagerReportsBusyDuringSync(t *testing.T) {
 	manager := NewManager()
 	manager.syncing.Store(true)
+	manager.syncingSince.Store(time.Now().UnixNano())
 	_, err := manager.SyncNow(context.Background(), []string{"127.0.0.1:123"})
 	require.ErrorIs(t, err, ErrBusy)
+}
+
+// 一轮取时的预算要随服务器台数增长，但有上限：现场填 4 台主备时不能无限等下去。
+func TestRoundBudgetScalesWithServers(t *testing.T) {
+	require.Equal(t, time.Duration(0), RoundBudget(0))
+	one := RoundBudget(1)
+	require.Greater(t, one, 3*DefaultTimeout)
+	require.Less(t, one, 15*time.Second)
+	require.Greater(t, RoundBudget(2), one)
+	require.Equal(t, maxRoundBudget, RoundBudget(64))
+}
+
+// ⛔ 回归：标志位万一卡住（这一轮里跑丢了 defer），状态里不能再报「同步中」，
+// 否则界面上那个「校时中…」会一直转圈，用户永远等不到结论。
+func TestStatusDoesNotReportStuckSyncing(t *testing.T) {
+	manager := NewManager()
+	manager.syncing.Store(true)
+	manager.syncingSince.Store(
+		time.Now().Add(-(maxRoundBudget + syncingStallGrace + time.Minute)).UnixNano(),
+	)
+	require.False(t, manager.Status().Syncing, "卡住的同步标志位必须按「没在同步」显示")
+
+	manager.syncingSince.Store(time.Now().UnixNano())
+	require.True(t, manager.Status().Syncing, "正常进行中的一轮仍要显示同步中")
 }
 
 func TestManagerRunStopsWithContext(t *testing.T) {

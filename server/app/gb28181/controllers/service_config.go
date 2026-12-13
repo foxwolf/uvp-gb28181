@@ -533,10 +533,11 @@ func triggerDeviceTimeSync(baseCtx context.Context, enabled bool, rawServer stri
 		servers = []string{gbconfig.DefaultDeviceTimeSyncNTPServer}
 	}
 	go func() {
-		// 15 秒 = 单台服务器 3 次尝试 × 2 秒 + 重试间隔，够把两台主备都试一遍。
-		// ⛔ 别改回 3 秒：那会在第一台服务器超时时就把 ctx 掐掉，用户点「立即校时」
-		// 只会看到一个 "context deadline exceeded"，看不出是服务器不通。
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 15*time.Second)
+		// 预算按服务器台数算（每台 3 次尝试），再多留 5 秒余量。
+		// ⛔ 别拍一个固定的小值：那会在第一台服务器超时时就把 ctx 掐掉，用户点
+		// 「立即校时」只会看到一个 "context deadline exceeded"，看不出是服务器不通。
+		budget := timesync.RoundBudget(len(servers)) + 5*time.Second
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), budget)
 		defer cancel()
 		timesync.Default().EnsureSync(ctx, servers)
 	}()

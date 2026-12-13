@@ -85,11 +85,14 @@ func QueryOnce(ctx context.Context, addr string, timeout time.Duration) (Sample,
 		return Sample{}, fmt.Errorf("连接校时服务器 %s 失败: %w", target, err)
 	}
 	defer conn.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	} else {
-		_ = conn.SetDeadline(time.Now().Add(timeout))
+	// ⛔ 不能直接用 ctx 的截止时间：调用方为了容下「多台主备 × 逐包重试」会给几十秒
+	// 预算，直接照搬就变成「一次尝试等几十秒」—— 界面上那个「校时中…」会长时间转圈，
+	// 而后台其实早就该重发下一包了。取「本次尝试的超时」与 ctx 截止时间中更早的那个。
+	deadline := time.Now().Add(timeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
 	}
+	_ = conn.SetDeadline(deadline)
 
 	request := make([]byte, sntpPacketSize)
 	request[0] = sntpRequestFirstByte
