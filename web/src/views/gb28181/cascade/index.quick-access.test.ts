@@ -15,13 +15,15 @@ const api = vi.hoisted(() => ({
   setCascadePlatformEnabled: vi.fn()
 }));
 const permission = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 vi.mock("@/api/gb28181", () => api);
 vi.mock("@/hooks/usePermission", () => ({ hasPermission: permission }));
 vi.mock("@/hooks/useDevicesSize", () => ({ useDevicesSize: () => ({ isMobile: ref(false) }) }));
 vi.mock("@/hooks/useDictOptions", () => ({ useDictLabelMap: () => ref({}) }));
-vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 import Cascade from "./index.vue";
+import { Message } from "@arco-design/web-vue";
 
 const payload = {
   serverId: "34020000002000000001",
@@ -80,6 +82,7 @@ async function identify(wrapper: VueWrapper) {
 describe("级联快速接入与原表单集成", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    push.mockResolvedValue(undefined);
     permission.mockReturnValue(true);
     api.listCascadePlatforms.mockResolvedValue({ list: [] });
     api.fetchSipSetupStatus.mockResolvedValue({ code: 0, data: { config: local } });
@@ -95,6 +98,7 @@ describe("级联快速接入与原表单集成", () => {
     expect(api.createCascadePlatform).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain(payload.serverId);
     expect(wrapper.text()).toContain(local.serverId);
+    expect(wrapper.get('[data-action="confirm-cascade"]').text()).toContain("保存并配置共享");
     await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
     await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
     await flushPromises();
@@ -130,6 +134,66 @@ describe("级联快速接入与原表单集成", () => {
       })
     );
     expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/gb28181/cascade/1/resources");
+  });
+
+  it("手动新增未启用的平台也可直接配置共享，使用已持久化的平台 ID 并保留同步警告", async () => {
+    api.createCascadePlatform.mockResolvedValueOnce({ platform: { id: 42 }, runtimeSynced: false, warning: "等待同步" });
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    await vm.openCreate();
+    Object.assign(vm.form, {
+      name: "测试上级",
+      upstreamServerId: payload.serverId,
+      upstreamDomain: payload.domain,
+      host: payload.ip,
+      enabled: false
+    });
+    for (let step = 1; step <= 4; step++) vm.nextEditorStep();
+    await flushPromises();
+    await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
+    await flushPromises();
+    expect(Message.warning).toHaveBeenCalledWith("等待同步");
+    expect(push).toHaveBeenCalledWith("/gb28181/cascade/42/resources");
+  });
+
+  it("仅保存创建平台并刷新列表，不进入共享页", async () => {
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    api.listCascadePlatforms.mockClear();
+    await wrapper.get('[data-action="save-only"]').trigger("click");
+    await flushPromises();
+    expect(api.createCascadePlatform).toHaveBeenCalledTimes(1);
+    expect(api.listCascadePlatforms).toHaveBeenCalledOnce();
+    expect(wrapper.find("[data-dialog]").exists()).toBe(false);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("缺少共享权限时只允许确认保存", async () => {
+    permission.mockImplementation((key: string) => key !== "gb28181:cascade:share");
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    expect(wrapper.find('[data-action="save-only"]').exists()).toBe(false);
+    const confirm = wrapper.get('[data-action="confirm-cascade"]');
+    expect(confirm.text()).toBe("确认保存");
+    await confirm.trigger("click");
+    await flushPromises();
+    expect(api.createCascadePlatform).toHaveBeenCalledOnce();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("平台已创建但共享页打开失败时提示从列表进入，不要求重复保存", async () => {
+    push.mockRejectedValueOnce(new Error("页面加载失败"));
+    const wrapper = render();
+    await identify(wrapper);
+    await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
+    await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
+    await flushPromises();
+    expect(Message.warning).toHaveBeenCalledWith(expect.stringContaining("共享与目录"));
+    expect(Message.error).not.toHaveBeenCalled();
+    expect(wrapper.find("[data-dialog]").exists()).toBe(false);
   });
 
   it("编辑保留已关闭的开关，未返回的旧版权限也不会自动打开", async () => {
@@ -280,7 +344,14 @@ describe("级联快速接入与原表单集成", () => {
     expect(wrapper.get("details").element.open).toBe(true);
     expect(vm.buildInput().mediaAdvertiseIp).toBe("192.0.2.55");
     vm.mediaMode = "auto";
-    await vm.savePlatform();
+    vm.editorStep = 5;
+    await flushPromises();
+    expect(wrapper.find('[data-action="save-only"]').exists()).toBe(false);
+    const confirm = wrapper.get('[data-action="confirm-cascade"]');
+    expect(confirm.text()).toBe("确认保存");
+    await confirm.trigger("click");
+    await flushPromises();
+    expect(push).not.toHaveBeenCalled();
     expect(api.updateCascadePlatform).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ localSipPort: local.port, mediaAdvertiseIp: "" }),
@@ -296,6 +367,7 @@ describe("级联快速接入与原表单集成", () => {
     await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-dialog]").exists()).toBe(true);
+    expect(push).not.toHaveBeenCalled();
     expect(wrapper.get<HTMLInputElement>('[data-test="quick-access-name"]').element.value).toBe("测试上级");
     await wrapper.get('[data-action="confirm-cascade"]').trigger("click");
     await flushPromises();
@@ -315,6 +387,7 @@ describe("级联快速接入与原表单集成", () => {
     await wrapper.get('[data-test="quick-access-name"]').setValue("测试上级");
     const button = wrapper.get('[data-action="confirm-cascade"]');
     await button.trigger("click");
+    expect(wrapper.get<HTMLButtonElement>('[data-action="save-only"]').element.disabled).toBe(true);
     await button.trigger("click");
     expect(api.createCascadePlatform).toHaveBeenCalledTimes(1);
     finish({ id: 1 });

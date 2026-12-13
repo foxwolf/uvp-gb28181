@@ -245,13 +245,13 @@ describe("cascade platform editor layout", () => {
     expect(source).toContain(':disabled="!canShare || !record.enabled"');
     expect(source).toContain(':disabled="!canManage" @click="openEdit(record)"');
     expect(source).toContain("function openEdit(platform: CascadePlatform)");
-    expect(source).toContain("async function savePlatform()");
+    expect(source).toContain("async function savePlatform(");
     expect(source.match(/if \(cascadeRuntimeSyncPending\(response\)\)/g)).toHaveLength(2);
     expect(source).toContain("配置已保存，但运行时尚未同步；请稍后重试");
     expect(source).toContain("平台已启用，但运行时尚未完成注册同步");
     expect(source).toContain("上级平台已保存并启用，正在向上级注册；通道请到“共享与目录”配置");
     expect(source).toContain("上级平台已保存，当前未启用；通道请到“共享与目录”配置");
-    expect(source).toContain("保存后可到平台列表的“共享与目录”配置通道。");
+    expect(source).toContain("配置共享通道后，上级平台才能查看对应的视频资源。");
     expect(source).toContain('<a-table-column title="操作" :width="340"');
   });
 

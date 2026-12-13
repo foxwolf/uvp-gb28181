@@ -600,12 +600,13 @@
             <a-tag :color="form.enabled ? 'green' : 'gray'">{{
               form.enabled ? "保存后启用级联，向上级注册" : "保存后停用级联，不向上级注册"
             }}</a-tag>
-            <span>保存后可到平台列表的“共享与目录”配置通道。</span>
+            <span v-if="!editing">配置共享通道后，上级平台才能查看对应的视频资源。</span>
+            <span v-else>保存后可到平台列表的“共享与目录”配置通道。</span>
           </div>
         </section>
       </a-form>
       <template #footer>
-        <div class="dialog-actions">
+        <div class="dialog-actions" :class="{ 'has-sharing': editorStep === 5 && canConfigureSharing }">
           <a-button :disabled="saving" @click="editorVisible = false" class="uvp-btn-neutral">取消</a-button>
           <a-button v-if="editorStep > 1" :disabled="saving || resolvingQuickAccess" @click="editorStep--">上一步</a-button>
           <a-button
@@ -615,15 +616,26 @@
             @click="nextEditorStep"
             >下一步</a-button
           >
-          <a-button
-            v-else-if="editorStep === 5"
-            data-action="confirm-cascade"
-            type="primary"
-            :loading="saving"
-            :disabled="!canManage || resolvingQuickAccess || (quickMode && !quickResolved)"
-            @click="savePlatform"
-            >{{ quickMode ? "确认接入" : "确认保存" }}</a-button
-          >
+          <template v-else-if="editorStep === 5">
+            <a-button
+              v-if="canConfigureSharing"
+              data-action="save-only"
+              :loading="savingAction === 'save'"
+              :disabled="!canSave"
+              @click="savePlatform('save')"
+              >仅保存</a-button
+            >
+            <a-button
+              data-action="confirm-cascade"
+              type="primary"
+              :loading="savingAction === (canConfigureSharing ? 'share' : 'save')"
+              :disabled="!canSave"
+              @click="savePlatform(canConfigureSharing ? 'share' : 'save')"
+            >
+              <template v-if="canConfigureSharing">保存并配置共享 <ArrowRight :size="16" /></template>
+              <template v-else>确认保存</template>
+            </a-button>
+          </template>
         </div>
       </template>
     </a-modal>
@@ -636,6 +648,7 @@ import { useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import dayjs from "dayjs";
 import {
+  ArrowRight,
   Building2,
   CircleCheck,
   Fingerprint,
@@ -700,7 +713,7 @@ const canManage = computed(() => hasPermission("gb28181:cascade:manage"));
 const canEnable = computed(() => hasPermission("gb28181:cascade:enable"));
 const canShare = computed(() => hasPermission("gb28181:cascade:share"));
 function openSharedDirectory(platform: CascadePlatform) {
-  void router.push(`/gb28181/cascade/${platform.id}/resources`);
+  return router.push(`/gb28181/cascade/${platform.id}/resources`);
 }
 /** 上级平台的注册状态文案（`cascade_register_state` 字典；色/说明仍在代码里）。 */
 const cascadeRegisterLabels = useDictLabelMap(DICT_CODE_CASCADE_REGISTER_STATE, CASCADE_REGISTER_STATE_LABEL_FALLBACK);
@@ -710,7 +723,8 @@ function cascadeStatus(platform: Parameters<typeof cascadePresentation>[0]) {
 
 const platforms = ref<CascadePlatform[]>([]);
 const loading = ref(false);
-const saving = ref(false);
+const savingAction = ref<"save" | "share" | null>(null);
+const saving = computed(() => savingAction.value !== null);
 const actionId = ref<number | null>(null);
 const errorMessage = ref("");
 const keyword = ref("");
@@ -772,6 +786,10 @@ function nextEditorStep() {
   editorStep.value++;
 }
 const editing = ref<CascadePlatform | null>(null);
+const canConfigureSharing = computed(() => !editing.value && canView.value && canShare.value);
+const canSave = computed(
+  () => !saving.value && canManage.value && !resolvingQuickAccess.value && (!quickMode.value || quickResolved.value)
+);
 const form = reactive(defaultCascadePlatform());
 const catalogSummary = computed(() => [
   { label: "发布平台目录", enabled: form.publishPlatform, status: form.publishPlatform ? "发布" : "不发布" },
@@ -995,8 +1013,8 @@ function buildInput(): CascadePlatformInput {
   return data;
 }
 
-async function savePlatform() {
-  if (saving.value || !canManage.value || resolvingQuickAccess.value || (quickMode.value && !quickResolved.value)) return;
+async function savePlatform(action: "save" | "share") {
+  if (!canSave.value) return;
   for (let step = 1; step <= 4; step++) {
     const errors = validateCascadeStep(form, step, editing.value?.catalogBatchSize);
     const numericError = stepNumberFields(step)
@@ -1023,9 +1041,9 @@ async function savePlatform() {
     Message.warning(errors[0]);
     return;
   }
-  saving.value = true;
+  savingAction.value = action;
   try {
-    const response: any = editing.value
+    const response = editing.value
       ? await updateCascadePlatform(editing.value.id, buildInput(), editing.value.configRevision)
       : await createCascadePlatform(buildInput());
     if (cascadeRuntimeSyncPending(response)) {
@@ -1042,12 +1060,20 @@ async function savePlatform() {
       );
     }
     editorVisible.value = false;
+    if (action === "share" && canConfigureSharing.value) {
+      const platform = response && "platform" in response ? response.platform : response;
+      if (Number.isSafeInteger(platform?.id) && platform.id > 0) {
+        const failure = await openSharedDirectory(platform).catch(() => true);
+        if (!failure) return;
+      }
+      Message.warning("平台已创建，请从平台列表的“共享与目录”继续配置。");
+    }
     await refresh();
   } catch (cause: unknown) {
     const failure = cause as { response?: { data?: { message?: string; msg?: string } } };
     Message.error(failure?.response?.data?.message || failure?.response?.data?.msg || "保存上级平台失败，请稍后重试");
   } finally {
-    saving.value = false;
+    savingAction.value = null;
   }
 }
 
@@ -1535,6 +1561,10 @@ onUnmounted(() => {
 }
 
 @media (width <= 560px) {
+  .dialog-actions.has-sharing {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .cascade-confirm-card .confirm-protocol,
   .cascade-confirm-card .confirm-publication {
     grid-template-columns: minmax(0, 1fr);
