@@ -184,6 +184,41 @@ func TestRequestFactoryPinsLocalAddrForDatagramOnly(t *testing.T) {
 	require.Empty(t, streamRequest.Laddr.IP, "TCP must not pin a local IP")
 }
 
+// TestRequestFactoryRequestsNATTraversalViaRport 锁住「对端按 Via sent-by 回送
+// 应答」这个失联路径：Via 写的是本平台声明的地址，部署在内网时是私网地址，
+// 不带 rport 时对端按 sent-by 回送 ⇒ 公网不可达 ⇒ 注册/心跳静默超时。
+// TCP 不走这条路径(应答沿连接返回)，保持原有线格式。
+func TestRequestFactoryRequestsNATTraversalViaRport(t *testing.T) {
+	udp := mustFactory(t, Identity{
+		UpstreamServerID: "37010000002000000001", UpstreamDomain: "3701000000", Host: "62.234.152.39", Port: 51064,
+		LocalDeviceID: "34020000012000000001", LocalDomain: "3402000001", LocalIP: "192.168.10.106", LocalPort: 52064,
+		Transport: "UDP", Profile: protocol.Version2016,
+	})
+	tcp := mustFactory(t, Identity{
+		UpstreamServerID: "37010000002000000001", UpstreamDomain: "3701000000", Host: "62.234.152.39", Port: 51064,
+		LocalDeviceID: "34020000012000000001", LocalDomain: "3402000001", LocalIP: "192.168.10.106", LocalPort: 52064,
+		Transport: "TCP", Profile: protocol.Version2016,
+	})
+
+	udpRequests := map[string]func() (*sip.Request, error){
+		"REGISTER": func() (*sip.Request, error) { return udp.BuildRegister(3600, "rport-register") },
+		"MESSAGE":  func() (*sip.Request, error) { return udp.BuildMessage([]byte("<Notify/>"), "rport-message") },
+	}
+	for method, build := range udpRequests {
+		request, err := build()
+		require.NoError(t, err)
+		require.NotNil(t, request.Via(), method+" must carry a Via")
+		value, exists := request.Via().Params.Get("rport")
+		require.True(t, exists, method+" Via must request rport, otherwise the upstream replies to the private sent-by address")
+		require.Empty(t, value, method+" rport must be an empty parameter so the upstream fills the real source port")
+	}
+
+	streamRequest, err := tcp.BuildRegister(3600, "rport-tcp")
+	require.NoError(t, err)
+	_, hasRport := streamRequest.Via().Params.Get("rport")
+	require.False(t, hasRport, "TCP responses travel the connection; Via must keep its original wire format")
+}
+
 func mustFactory(t *testing.T, identity Identity) *RequestFactory {
 	t.Helper()
 	factory, err := NewRequestFactory(identity)

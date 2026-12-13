@@ -82,6 +82,10 @@ func TestCascadeRegisterKeepsDeclaredPortAcrossDigestChallenge(t *testing.T) {
 		viaHost, viaPort := request.viaHostPort()
 		require.Equal(t, "127.0.0.1", viaHost, name+" REGISTER 的 Via host 不能是通配地址")
 		require.Equal(t, sipPort, viaPort, name+" REGISTER 的 Via port 必须是声明端口")
+		// 首包与鉴权重试包都必须带 rport：Via 里是私网声明的地址，缺了它，
+		// 公网上级会把应答发回私网地址，注册表现为「无声超时」。
+		require.Contains(t, request.header("Via"), ";rport",
+			name+" REGISTER 的 Via 必须带 rport，否则上级按 sent-by 私网地址回送应答")
 	}
 }
 
@@ -101,11 +105,16 @@ func (r fakePlatformRequest) header(name string) string {
 }
 
 func (r fakePlatformRequest) viaHostPort() (string, int) {
-	value := r.header("Via")
-	if separator := strings.LastIndexByte(value, ';'); separator > 0 {
+	value := strings.TrimSpace(r.header("Via"))
+	// Via 值形如 "SIP/2.0/UDP 127.0.0.1:52064;branch=...;rport"：先跳过协议部分，
+	// 再在**第一个**分号处截断参数 —— 参数可以有多个(补了 rport 之后就不是末尾了)。
+	if space := strings.IndexByte(value, ' '); space >= 0 {
+		value = value[space+1:]
+	}
+	if separator := strings.IndexByte(value, ';'); separator > 0 {
 		value = value[:separator]
 	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(value[strings.LastIndexByte(value, ' ')+1:]))
+	host, port, err := net.SplitHostPort(strings.TrimSpace(value))
 	if err != nil {
 		return value, 0
 	}

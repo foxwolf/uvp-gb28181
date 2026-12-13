@@ -314,7 +314,16 @@ func (s *Server) NewCascadeClient() (*sipgo.Client, error) {
 	if s == nil || s.ua == nil {
 		return nil, fmt.Errorf("GB28181 shared SIP UA is unavailable")
 	}
-	options := []sipgo.ClientOption{sipgo.WithClientLogger(s.logger)}
+	options := []sipgo.ClientOption{
+		sipgo.WithClientLogger(s.logger),
+		// ⛔ 必须声明「客户端在 NAT 后」:sipgo 生成的 Via 才会带 rport。
+		// 我们自建的 Via 由 RequestFactory 补 rport,但 401 挑战重试时 sipgo
+		// 会**删掉自建 Via 重建**(见 digestTransactionRequest),重建路径只认
+		// 这个开关;不打开,带 Authorization 的重试报文就没有 rport,对端仍按
+		// Via 里的私网地址回送 ⇒ 首包能收到 401、重试包却永远超时。
+		// 级联出站请求全走这条客户端,全程都该按 NAT 行为发。
+		sipgo.WithClientNAT(),
+	}
 	// 401 挑战重试时 sipgo 会丢掉我们自建的 Via 并按客户端默认 host 重建
 	// (端口由真实连接补齐)。若不指定 host,通配监听会把 "::" 写进 Via,
 	// 对端据此记下的设备地址就成了非法值。

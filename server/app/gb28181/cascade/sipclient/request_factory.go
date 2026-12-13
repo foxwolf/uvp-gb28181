@@ -53,6 +53,27 @@ func (f *RequestFactory) applyLocalAddr(request *sip.Request) {
 	f.localAddr.Copy(&request.Laddr)
 }
 
+// outboundViaParams 构造出站请求的 Via 参数。
+//
+// ⛔ UDP 必须带 rport。Via 里写的是本平台声明的地址，平台部署在内网时那是
+// 私网地址（如 192.168.10.106:52064）。按 RFC 3261 §18.2.2，不带 rport 时
+// 对端把应答发回 Via 的 sent-by 地址 —— 私网地址在公网不可达，于是 REGISTER
+// / 心跳永远等不到 401/200，客户端只能按 T1 原地重传直到事务超时；上级侧
+// 看不出任何异常（它认为自己已经把应答发出去了）。RFC 3581 的 rport 要求
+// 对端按报文的真实来源地址与端口回送。
+//
+// 实测：同一条 REGISTER 加 ";rport" 立即收到 401，不加则整个超时窗口静默。
+//
+// TCP 不加：应答沿同一条连接返回，不依赖 Via 里的地址。
+func (f *RequestFactory) outboundViaParams() sip.HeaderParams {
+	params := sip.NewParams()
+	params.Add("branch", sip.GenerateBranchN(16))
+	if f != nil && strings.EqualFold(f.transport, "UDP") {
+		params.Add("rport", "")
+	}
+	return params
+}
+
 func NewRequestFactory(identity Identity) (*RequestFactory, error) {
 	if strings.ContainsAny(identity.UserAgent, "\r\n\x00") {
 		return nil, fmt.Errorf("invalid cascade User-Agent")
@@ -106,8 +127,7 @@ func (f *RequestFactory) BuildRegister(expires int, callID string) (*sip.Request
 	})
 	request.AppendHeader(&sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: f.identity.LocalDeviceID, Host: f.identity.LocalDomain}, Params: sip.NewParams()})
 	request.AppendHeader(&sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: f.identity.LocalDeviceID, Host: f.identity.LocalIP, Port: f.identity.LocalPort}})
-	viaParams := sip.NewParams()
-	viaParams.Add("branch", sip.GenerateBranchN(16))
+	viaParams := f.outboundViaParams()
 	request.AppendHeader(&sip.ViaHeader{
 		ProtocolName: "SIP", ProtocolVersion: "2.0", Transport: f.transport,
 		Host: f.identity.LocalIP, Port: f.identity.LocalPort, Params: viaParams,
@@ -144,8 +164,7 @@ func (f *RequestFactory) BuildMessage(body []byte, callID string) (*sip.Request,
 	})
 	request.AppendHeader(&sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: f.identity.UpstreamServerID, Host: f.identity.UpstreamDomain}, Params: sip.NewParams()})
 	request.AppendHeader(&sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: f.identity.LocalDeviceID, Host: f.identity.LocalIP, Port: f.identity.LocalPort}})
-	viaParams := sip.NewParams()
-	viaParams.Add("branch", sip.GenerateBranchN(16))
+	viaParams := f.outboundViaParams()
 	request.AppendHeader(&sip.ViaHeader{
 		ProtocolName: "SIP", ProtocolVersion: "2.0", Transport: f.transport,
 		Host: f.identity.LocalIP, Port: f.identity.LocalPort, Params: viaParams,
