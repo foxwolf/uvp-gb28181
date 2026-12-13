@@ -2449,6 +2449,20 @@ defineExpose({ requestExit });
 .business-group-tree-button {
   flex: none;
 }
+:global(body[arco-theme="dark"] .business-group-tree .business-group-tree-button) {
+  --uvp-btn-danger-soft-bg: transparent;
+  --uvp-btn-danger-soft-border: transparent;
+
+  color: var(--uvp-text-secondary);
+}
+:global(body[arco-theme="dark"] .business-group-tree-button.arco-btn-status-danger:not(:disabled)) {
+  color: var(--uvp-btn-danger-soft-text);
+}
+:global(body[arco-theme="dark"] .business-group-tree-button:not(:disabled, .arco-btn-status-danger):is(:hover, :focus-visible)),
+:global(body[arco-theme="dark"] .business-group-workspace.directory .scope-bar .pane-action),
+:global(body[arco-theme="dark"] .business-group-workspace.directory .uvp-table-action--assign:not(.arco-link-disabled)) {
+  color: var(--uvp-brand-strong);
+}
 .business-group-node-form {
   display: grid;
   gap: 16px;
