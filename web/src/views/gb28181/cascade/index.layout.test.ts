@@ -63,17 +63,17 @@ describe("cascade platform editor layout", () => {
 
   it("uses a preset catalog batch selector and only displays legacy values as disabled choices", () => {
     const field = source.slice(
-      source.indexOf('<a-form-item label="每批目录条数"'),
+      source.indexOf('<a-form-item label="每批最大目录条数"'),
       source.indexOf('<a-form-item label="最大并发流"')
     );
-    expect(field).toContain('<a-select v-model="form.catalogBatchSize">');
+    expect(field).toContain('<a-select v-model="form.catalogBatchSize"');
     expect(field).toContain('v-for="size in CASCADE_CATALOG_BATCH_SIZES"');
     expect(field).toContain(':value="size"');
     expect(field).toContain("editing.catalogBatchSize");
     expect(field).toContain("disabled");
     expect(field).not.toContain("allow-create");
     expect(field).not.toContain("s-number-field");
-    expect(source).toContain("<dt>每批目录条数</dt>");
+    expect(source).toContain("<dt>每批最大目录条数</dt>");
     expect(source).toContain("validateCascadeStep(form, editorStep.value, editing.value?.catalogBatchSize)");
     expect(source).toContain("validateCascadeStep(form, step, editing.value?.catalogBatchSize)");
   });

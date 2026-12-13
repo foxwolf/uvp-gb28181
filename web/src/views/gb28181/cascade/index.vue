@@ -392,8 +392,8 @@
 
         <section v-show="editorStep === 4" class="form-section">
           <div class="publish-grid" role="group" aria-label="传输设置">
-            <a-form-item label="每批目录条数" required help="每次发送的目录项数量。">
-              <a-select v-model="form.catalogBatchSize">
+            <a-form-item label="每批最大目录条数" required :help="catalogBatchHint">
+              <a-select v-model="form.catalogBatchSize" @change="touched.catalogBatchSize = true">
                 <a-option
                   v-if="editing && !CASCADE_CATALOG_BATCH_SIZES.includes(editing.catalogBatchSize)"
                   :value="editing.catalogBatchSize"
@@ -401,7 +401,9 @@
                 >
                   {{ editing.catalogBatchSize }} 条（原配置）
                 </a-option>
-                <a-option v-for="size in CASCADE_CATALOG_BATCH_SIZES" :key="size" :value="size">{{ size }} 条</a-option>
+                <a-option v-for="size in CASCADE_CATALOG_BATCH_SIZES" :key="size" :value="size"
+                  >{{ size }} 条{{ size === recommendedBatchSize ? "（推荐）" : "" }}</a-option
+                >
               </a-select>
             </a-form-item>
             <a-form-item label="最大并发流" help="0 表示不限制并发流。"
@@ -576,7 +578,7 @@
               </header>
               <dl>
                 <div>
-                  <dt>每批目录条数</dt>
+                  <dt>每批最大目录条数</dt>
                   <dd>{{ form.catalogBatchSize }} 条 / 批</dd>
                 </div>
                 <div>
@@ -850,6 +852,13 @@ function nextEditorStep() {
 const editing = ref<CascadePlatform | null>(null);
 const form = reactive(defaultCascadePlatform());
 const touched = reactive<Record<string, boolean>>({});
+const recommendedBatchSize = computed(() => (form.transport === "TCP" ? 16 : 1));
+const catalogBatchHint = computed(() =>
+  form.transport === "TCP" ? "TCP 可增大批次，加快目录同步。" : "UDP 报文过大时会自动减少条数。"
+);
+watch(recommendedBatchSize, size => {
+  if (!editing.value && !touched.catalogBatchSize) form.catalogBatchSize = size;
+});
 const fieldErrors = computed(() => cascadeFormFieldErrors(form, touched));
 type NumberFieldInstance = InstanceType<typeof SNumberField>;
 const portField = ref<NumberFieldInstance | null>(null);

@@ -107,6 +107,7 @@ describe("级联快速接入与原表单集成", () => {
         host: payload.ip,
         port: payload.port,
         transport: "TCP",
+        catalogBatchSize: 16,
         password: payload.password,
         localDeviceId: local.serverId,
         localDomain: local.domain,
@@ -122,6 +123,50 @@ describe("级联快速接入与原表单集成", () => {
       })
     );
     expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("新增时按协议推荐批次，手动改过后保留选择，再次新增时恢复自动", async () => {
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    await vm.openCreate();
+    await flushPromises();
+    const batch = wrapper.get(".publish-grid select");
+    expect(vm.form.catalogBatchSize).toBe(1);
+    expect(batch.get('option[value="1"]').text()).toBe("1 条（推荐）");
+    vm.form.transport = "TCP";
+    await flushPromises();
+    expect(vm.form.catalogBatchSize).toBe(16);
+    expect(batch.get('option[value="16"]').text()).toBe("16 条（推荐）");
+    expect(batch.get('option[value="1"]').text()).toBe("1 条");
+    vm.form.transport = "UDP";
+    await flushPromises();
+    expect(vm.form.catalogBatchSize).toBe(1);
+    await batch.setValue("8");
+    vm.form.transport = "TCP";
+    await flushPromises();
+    expect(vm.buildInput().catalogBatchSize).toBe(8);
+    await vm.openCreate();
+    vm.form.transport = "TCP";
+    await flushPromises();
+    expect(vm.form.catalogBatchSize).toBe(16);
+  });
+
+  it.each([1, 8, 100])("编辑保留已有批次 %i，切换协议也不重置", async catalogBatchSize => {
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    await vm.openEdit({ ...vm.form, transport: "TCP", catalogBatchSize });
+    await flushPromises();
+    expect(vm.form.catalogBatchSize).toBe(catalogBatchSize);
+    vm.form.transport = "UDP";
+    await flushPromises();
+    expect(vm.buildInput().catalogBatchSize).toBe(catalogBatchSize);
+  });
+
+  it("快速接入识别为 UDP 时默认每批 1 条", async () => {
+    api.resolveCascadeQuickAccess.mockResolvedValueOnce({ code: 0, data: { ...payload, transport: "udp" } });
+    const wrapper = render();
+    await identify(wrapper);
+    expect(wrapper.get(".cascade-confirm").text()).toContain("每批最大目录条数1 条 / 批");
   });
 
   it("无法取得本地 SIP 端口时不使用默认端口创建，重试可恢复", async () => {
