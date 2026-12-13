@@ -83,7 +83,7 @@ describe("cascade platform editor layout", () => {
     for (const step of [1, 2, 3, 4]) {
       expect(confirmation).toContain(`@click="editorStep = ${step}"`);
     }
-    for (const label of ["上级平台 ID", "认证用户名", "认证密码", "媒体宣告地址", "注册有效期", "心跳间隔", "发布业务分组"]) {
+    for (const label of ["上级平台 ID", "认证用户名", "认证密码", "媒体服务地址", "注册有效期", "心跳间隔", "发布业务分组"]) {
       expect(confirmation).toContain(`<dt>${label}</dt>`);
     }
     expect(confirmation).toContain('form.profileOverride === "auto" ? "自动协商"');
@@ -119,9 +119,14 @@ describe("cascade platform editor layout", () => {
       expect(upstream).toContain(`v-model="form.${field}"`);
       expect(local).not.toContain(`v-model="form.${field}"`);
     }
+    expect(local).toMatch(/<s-number-field[^>]*:model-value="form.localSipPort"[^>]*disabled/);
+    expect(local).not.toContain('v-model="form.localSipPort"');
+    expect(local).toContain("高级配置");
+    expect(local).toContain("跟随媒体服务配置");
+    expect(local).toContain("手动指定");
     expect(upstream).toContain("editing?.credentialNeedsReset");
     expect(upstream).toContain("留空则保持原密码");
-    for (const field of ["localDeviceId", "localDomain", "localSipIp", "localSipPort", "mediaAdvertiseIp"]) {
+    for (const field of ["localDeviceId", "localDomain", "localSipIp", "mediaAdvertiseIp"]) {
       expect(local).toContain(`v-model="form.${field}"`);
       expect(upstream).not.toContain(`v-model="form.${field}"`);
     }
@@ -147,9 +152,7 @@ describe("cascade platform editor layout", () => {
     expect(source).toContain("fetchSipNetworkInterfaces");
     expect(source).toContain("item.recommended");
     expect(source).toContain("cascadeLocalIdentityDefaults");
-    expect(source).toContain(
-      "Object.assign(form, defaultCascadePlatform(), cascadeLocalIdentityDefaults(localSipConfig.value || undefined))"
-    );
+    expect(source).toContain("cascadeLocalIdentityDefaults(config)");
   });
 
   it("does not repeat the route title and description above the workspace", () => {

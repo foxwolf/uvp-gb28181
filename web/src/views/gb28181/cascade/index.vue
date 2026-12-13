@@ -338,17 +338,39 @@
                 </a-option>
               </a-select>
             </a-form-item>
-            <a-form-item label="本地 SIP 端口" required>
-              <s-number-field ref="localSipPortField" v-model="form.localSipPort" :min="1" :max="65535" required />
-            </a-form-item>
-            <a-form-item
-              label="媒体宣告地址"
-              :validate-status="fieldErrors.mediaAdvertiseIp ? 'error' : ''"
-              :help="fieldErrors.mediaAdvertiseIp"
-            >
-              <a-input v-model="form.mediaAdvertiseIp" allow-clear @blur="touched.mediaAdvertiseIp = true" />
+            <a-form-item label="本地 SIP 端口" :help="localPortHint">
+              <s-number-field :model-value="form.localSipPort" disabled :allow-clear="false" />
             </a-form-item>
           </div>
+          <details ref="mediaSettings" class="media-settings" :open="!!editing?.mediaAdvertiseIp">
+            <summary>
+              高级配置
+              <span>媒体服务地址 · {{ mediaMode === "auto" ? "跟随媒体服务配置" : form.mediaAdvertiseIp || "待填写" }}</span>
+            </summary>
+            <a-form-item
+              label="媒体服务地址"
+              :help="mediaMode === 'auto' ? '视频跟随媒体服务配置，语音广播使用本地 SIP 地址。' : ''"
+            >
+              <a-radio-group v-model="mediaMode">
+                <a-radio value="auto">跟随媒体服务配置</a-radio>
+                <a-radio value="manual">手动指定</a-radio>
+              </a-radio-group>
+            </a-form-item>
+            <a-form-item
+              v-if="mediaMode === 'manual'"
+              label="媒体服务 IP"
+              required
+              :validate-status="fieldErrors.mediaAdvertiseIp ? 'error' : ''"
+              :help="fieldErrors.mediaAdvertiseIp || '跨公网或多网卡部署时，填写上级平台可访问的本方媒体 IPv4 地址。'"
+            >
+              <a-input
+                v-model="form.mediaAdvertiseIp"
+                placeholder="例如 192.168.1.20"
+                allow-clear
+                @blur="touched.mediaAdvertiseIp = true"
+              />
+            </a-form-item>
+          </details>
         </section>
 
         <section v-show="editorStep === 3" class="form-section">
@@ -518,7 +540,7 @@
                   <dd>{{ form.localSipPort }}</dd>
                 </div>
                 <div>
-                  <dt>媒体宣告地址</dt>
+                  <dt>媒体服务地址</dt>
                   <dd :class="{ 'is-code': form.mediaAdvertiseIp }">{{ form.mediaAdvertiseIp || "跟随媒体服务配置" }}</dd>
                 </div>
               </dl>
@@ -716,8 +738,7 @@ import {
   type CascadeQuickAccessInfo,
   type CascadePlatformInput,
   type CascadeShares,
-  type SipNetworkAddress,
-  type SipConfigSummary
+  type SipNetworkAddress
 } from "@/api/gb28181";
 import { hasPermission } from "@/hooks/usePermission";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
@@ -735,6 +756,7 @@ import {
   cascadeRuntimeSyncPending,
   defaultCascadePlatform,
   validGbId,
+  validPort,
   validateCascadeStep,
   validateCascadePlatform
 } from "./cascadeState";
@@ -806,7 +828,7 @@ function applyQuickAccess(info: CascadeQuickAccessInfo) {
 
 async function openQuickAccess() {
   if (!canManage.value) return;
-  await openCreate();
+  if (!(await openCreate())) return;
   quickMode.value = true;
   // 快速接入的确认操作包含注册；资源发布和控制授权仍沿用默认关闭。
   form.enabled = true;
@@ -829,13 +851,11 @@ const touched = reactive<Record<string, boolean>>({});
 const fieldErrors = computed(() => cascadeFormFieldErrors(form, touched));
 type NumberFieldInstance = InstanceType<typeof SNumberField>;
 const portField = ref<NumberFieldInstance | null>(null);
-const localSipPortField = ref<NumberFieldInstance | null>(null);
 const registerExpiresField = ref<NumberFieldInstance | null>(null);
 const keepaliveIntervalField = ref<NumberFieldInstance | null>(null);
 const maxStreamsField = ref<NumberFieldInstance | null>(null);
 function stepNumberFields(step: number) {
   if (step === 1) return [portField];
-  if (step === 2) return [localSipPortField];
   if (step === 3) return [registerExpiresField, keepaliveIntervalField];
   if (step === 4) return [maxStreamsField];
   return [];
@@ -848,12 +868,20 @@ function touchCascadeStep(step: number) {
         ? ["localDeviceId", "localDomain", "localSipIp", "mediaAdvertiseIp"]
         : [];
   fields.forEach(field => (touched[field] = true));
+  if (step === 2 && fieldErrors.value.mediaAdvertiseIp && mediaSettings.value) mediaSettings.value.open = true;
 }
-const localSipConfig = ref<SipConfigSummary | null>(null);
+const mediaSettings = ref<HTMLDetailsElement | null>(null);
+const mediaMode = computed({
+  get: () => (form.mediaAdvertiseIp === undefined ? "auto" : "manual"),
+  set: (mode: string) => {
+    form.mediaAdvertiseIp = mode === "auto" ? undefined : "";
+    touched.mediaAdvertiseIp = false;
+  }
+});
+const localPortHint = ref("");
 const localSipAddresses = ref<SipNetworkAddress[]>([]);
 const networkLoading = ref(false);
 async function loadLocalSipAddresses() {
-  networkLoading.value = true;
   try {
     const response = await fetchSipNetworkInterfaces();
     if (response.code !== 0 || response.data.scanStatus === "failed") throw new Error("network scan failed");
@@ -861,11 +889,8 @@ async function loadLocalSipAddresses() {
   } catch {
     localSipAddresses.value = [];
     Message.warning("网卡列表读取失败，可手动输入本地 SIP 地址");
-  } finally {
-    networkLoading.value = false;
   }
 }
-let localSipConfigRequest: Promise<void> | null = null;
 
 const summary = computed(() => ({
   enabled: platforms.value.filter(item => item.enabled).length,
@@ -924,39 +949,35 @@ async function refresh() {
   }
 }
 
-async function loadLocalSipConfig() {
-  if (localSipConfigRequest) return localSipConfigRequest;
-  localSipConfigRequest = (async () => {
-    try {
-      const response = await fetchSipSetupStatus();
-      if (response.code !== 0 || !response.data?.config) return;
-      const config = response.data.config;
-      let advertiseIp = config.advertiseIp;
-      if (!advertiseIp && config.listenIp === "0.0.0.0") {
-        const networkResponse = await fetchSipNetworkInterfaces();
-        if (networkResponse.code === 0) {
-          const addresses = networkResponse.data?.items || [];
-          // 优先序与平台接入向导一致:推荐且非虚拟 > 非虚拟 > 推荐 > 任意具体地址。
-          // ⛔ "非虚拟"要比"推荐"靠前:后端靠网卡名猜,认不出某些虚拟网卡是常态。
-          const usable = (item: (typeof addresses)[number]) => !item.loopback && !item.listenOnly;
-          advertiseIp =
-            addresses.find(item => usable(item) && item.recommended && !item.virtual)?.ip ||
-            addresses.find(item => usable(item) && !item.virtual)?.ip ||
-            addresses.find(item => usable(item) && item.recommended)?.ip ||
-            addresses.find(usable)?.ip ||
-            "";
-        }
-      }
-      localSipConfig.value = { ...config, advertiseIp };
-    } catch {
-      // 本级 SIP 配置读取失败时保留手工填写能力,不阻塞新增平台。
+async function loadLocalSipConfig(savedPort?: number) {
+  networkLoading.value = true;
+  try {
+    const [response] = await Promise.all([fetchSipSetupStatus().catch(() => null), loadLocalSipAddresses()]);
+    const config = response?.data?.config;
+    if (response?.code === 0 && config && validPort(config.port)) {
+      localPortHint.value =
+        savedPort && savedPort !== config.port
+          ? `原端口为 ${savedPort}，保存后将同步为 ${config.port}。`
+          : "与平台 SIP 监听端口一致，请在 SIP 配置中修改。";
+      if (config.advertiseIp || config.listenIp !== "0.0.0.0") return config;
+      // 通配监听时优先使用真实网卡，再考虑虚拟网卡。
+      const addresses = localSipAddresses.value;
+      const advertiseIp =
+        addresses.find(item => item.recommended && !item.virtual)?.ip ||
+        addresses.find(item => !item.virtual)?.ip ||
+        addresses.find(item => item.recommended)?.ip ||
+        addresses[0]?.ip ||
+        "";
+      return { ...config, advertiseIp };
     }
-  })()
-    .catch(() => undefined)
-    .finally(() => {
-      localSipConfigRequest = null;
-    });
-  return localSipConfigRequest;
+  } finally {
+    networkLoading.value = false;
+  }
+  if (savedPort && validPort(savedPort)) {
+    localPortHint.value = `未能核实平台监听端口，保留原端口 ${savedPort}。`;
+  } else {
+    Message.warning("未能获取本地 SIP 监听端口，请检查平台 SIP 配置和读取权限后重试。");
+  }
 }
 
 function updateUpstreamDomain(value: string) {
@@ -964,22 +985,25 @@ function updateUpstreamDomain(value: string) {
 }
 
 async function openCreate() {
-  if (!canManage.value) return;
-  void loadLocalSipAddresses();
-  if (!localSipConfig.value) await loadLocalSipConfig();
+  if (!canManage.value || networkLoading.value) return;
+  const config = await loadLocalSipConfig();
+  if (!config) return;
   editing.value = null;
   quickMode.value = false;
   quickResolved.value = false;
   Object.keys(touched).forEach(key => delete touched[key]);
-  Object.assign(form, defaultCascadePlatform(), cascadeLocalIdentityDefaults(localSipConfig.value || undefined));
+  Object.assign(form, defaultCascadePlatform(), cascadeLocalIdentityDefaults(config));
   editorStep.value = 1;
   editorVisible.value = true;
+  return true;
 }
 
-function openEdit(platform: CascadePlatform) {
+async function openEdit(platform: CascadePlatform) {
+  if (!canManage.value || networkLoading.value) return;
+  const config = await loadLocalSipConfig(platform.localSipPort);
+  if (!config && !validPort(platform.localSipPort)) return;
   quickMode.value = false;
   quickResolved.value = false;
-  void loadLocalSipAddresses();
   editing.value = platform;
   Object.keys(touched).forEach(key => delete touched[key]);
   Object.assign(form, defaultCascadePlatform(), {
@@ -991,8 +1015,8 @@ function openEdit(platform: CascadePlatform) {
     localDeviceId: platform.localDeviceId,
     localDomain: platform.localDomain,
     localSipIp: platform.localSipIp,
-    localSipPort: platform.localSipPort,
-    mediaAdvertiseIp: platform.mediaAdvertiseIp || "",
+    localSipPort: config?.port ?? platform.localSipPort,
+    mediaAdvertiseIp: platform.mediaAdvertiseIp || undefined,
     authUsername: platform.authUsername || platform.localDeviceId,
     profileOverride: platform.profileOverride,
     charsetOverride: platform.charsetOverride || "",
@@ -1020,7 +1044,7 @@ function openEdit(platform: CascadePlatform) {
 }
 
 function buildInput(): CascadePlatformInput {
-  const data: any = { ...form };
+  const data: any = { ...form, mediaAdvertiseIp: form.mediaAdvertiseIp?.trim() || "" };
   if (!data.password) delete data.password;
   return data;
 }
@@ -1172,7 +1196,6 @@ function stopAutoRefresh() {
 
 onMounted(() => {
   refresh();
-  loadLocalSipConfig();
   startAutoRefresh();
 });
 
@@ -1379,6 +1402,25 @@ onUnmounted(() => {
 .form-grid :deep(.arco-input-number),
 .form-grid :deep(.arco-select) {
   width: 100%;
+}
+.media-settings summary {
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--color-text-1);
+  cursor: pointer;
+}
+.media-settings summary span {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-3);
+  overflow-wrap: anywhere;
+}
+.media-settings[open] summary {
+  margin-bottom: 12px;
+}
+.media-settings[open] summary span {
+  display: none;
 }
 .switch-grid {
   display: grid;

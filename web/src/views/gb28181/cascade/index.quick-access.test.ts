@@ -112,6 +112,7 @@ describe("级联快速接入与原表单集成", () => {
         localDomain: local.domain,
         localSipIp: local.advertiseIp,
         localSipPort: local.port,
+        mediaAdvertiseIp: "",
         authUsername: local.serverId,
         enabled: true,
         publishPlatform: false,
@@ -121,6 +122,59 @@ describe("级联快速接入与原表单集成", () => {
       })
     );
     expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("无法取得本地 SIP 端口时不使用默认端口创建，重试可恢复", async () => {
+    api.fetchSipSetupStatus.mockResolvedValue({ code: 0, data: {} });
+    const wrapper = render();
+    await wrapper.get('[data-action="quick-access"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-dialog]").exists()).toBe(false);
+    api.fetchSipSetupStatus.mockResolvedValue({ code: 0, data: { config: local } });
+    await identify(wrapper);
+    expect(wrapper.text()).toContain(String(local.port));
+  });
+
+  it("读取 SIP 配置失败时编辑沿用原端口且明确提示，空媒体地址保持自动", async () => {
+    api.fetchSipSetupStatus.mockRejectedValueOnce(new Error("读取失败"));
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    await vm.openEdit({ ...vm.form, localSipPort: 5077, mediaAdvertiseIp: "" });
+    await flushPromises();
+    expect(wrapper.text()).toContain("未能核实平台监听端口，保留原端口 5077");
+    expect(vm.buildInput().localSipPort).toBe(5077);
+    expect(vm.mediaMode).toBe("auto");
+    expect(wrapper.get("details").element.open).toBe(false);
+  });
+
+  it("编辑保留已有媒体地址，同步平台端口，切回自动后明确清空覆盖值", async () => {
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    await vm.openEdit({
+      ...vm.form,
+      id: 7,
+      name: "测试上级",
+      host: payload.ip,
+      upstreamServerId: payload.serverId,
+      upstreamDomain: payload.domain,
+      localDeviceId: local.serverId,
+      localDomain: local.domain,
+      localSipIp: local.advertiseIp,
+      localSipPort: 5060,
+      mediaAdvertiseIp: "192.0.2.55",
+      configRevision: 3
+    });
+    await flushPromises();
+    expect(vm.form.localSipPort).toBe(local.port);
+    expect(wrapper.get("details").element.open).toBe(true);
+    expect(vm.buildInput().mediaAdvertiseIp).toBe("192.0.2.55");
+    vm.mediaMode = "auto";
+    await vm.savePlatform();
+    expect(api.updateCascadePlatform).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ localSipPort: local.port, mediaAdvertiseIp: "" }),
+      3
+    );
   });
 
   it("保存失败保留草稿，可重试且不会再次识别", async () => {

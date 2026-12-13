@@ -109,6 +109,13 @@ export function validHost(value: string): boolean {
   return /^[a-zA-Z0-9.:[\]-]+$/.test(host);
 }
 
+// 表单内 undefined 表示自动，空字符串表示已选手动但尚未输入。
+function mediaAddressError(value?: string): string {
+  if (value === undefined) return "";
+  const ip = value.trim();
+  return !ip.includes(":") && isConcreteIp(ip) ? "" : "请输入有效的媒体服务 IPv4 地址";
+}
+
 export function validateCascadePlatform(form: {
   name: string;
   upstreamServerId: string;
@@ -131,7 +138,8 @@ export function validateCascadePlatform(form: {
   if (!/^\d{10}$/.test(form.localDomain)) errors.push("本地域必须是 10 位数字");
   if (!validHost(form.localSipIp)) errors.push("本地 SIP 地址格式不正确");
   if (!validPort(form.localSipPort)) errors.push("本地 SIP 端口必须在 1-65535 之间");
-  if (form.mediaAdvertiseIp && !validHost(form.mediaAdvertiseIp)) errors.push("媒体宣告地址格式不正确");
+  const mediaError = mediaAddressError(form.mediaAdvertiseIp);
+  if (mediaError) errors.push(mediaError);
   return errors;
 }
 
@@ -168,7 +176,8 @@ export function validateCascadeStep(
     if (!validGbId(form.localDeviceId)) errors.push("本平台设备 ID 必须是 20 位数字");
     if (!/^\d{10}$/.test(form.localDomain)) errors.push("本地域必须是 10 位数字");
     if (!validHost(form.localSipIp) || !validPort(form.localSipPort)) errors.push("本地 SIP 地址或端口无效");
-    if (form.mediaAdvertiseIp && !validHost(form.mediaAdvertiseIp)) errors.push("媒体宣告地址格式不正确");
+    const mediaError = mediaAddressError(form.mediaAdvertiseIp);
+    if (mediaError) errors.push(mediaError);
   } else if (
     step === 3 &&
     (!Number.isInteger(form.registerExpires) ||
@@ -249,10 +258,7 @@ export function cascadeFormFieldErrors(
       "localSipIp",
       form.localSipIp.trim() ? (validHost(form.localSipIp) ? "" : "地址格式不正确") : "本地 SIP 地址不能为空"
     ),
-    mediaAdvertiseIp: errorOf(
-      "mediaAdvertiseIp",
-      !form.mediaAdvertiseIp || validHost(form.mediaAdvertiseIp) ? "" : "地址格式不正确"
-    )
+    mediaAdvertiseIp: errorOf("mediaAdvertiseIp", mediaAddressError(form.mediaAdvertiseIp))
   };
 }
 
@@ -266,8 +272,8 @@ export function defaultCascadePlatform() {
     localDeviceId: "",
     localDomain: "",
     localSipIp: "",
-    localSipPort: 5060,
-    mediaAdvertiseIp: "",
+    localSipPort: 0,
+    mediaAdvertiseIp: undefined as string | undefined,
     authUsername: "",
     password: "",
     profileOverride: "auto",
@@ -303,7 +309,6 @@ export function cascadeLocalIdentityDefaults(
     localDomain: config.domain,
     localSipIp,
     localSipPort: config.port,
-    mediaAdvertiseIp: localSipIp,
     // GB/T 28181 认证用户名惯例上与本平台设备编码一致，给默认值省得手填
     authUsername: config.serverId
   };

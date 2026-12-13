@@ -214,9 +214,26 @@ describe("cascade platform state", () => {
       localDomain: "3402000000",
       localSipIp: "192.168.10.106",
       localSipPort: 5061,
-      mediaAdvertiseIp: "192.168.10.106",
+      mediaAdvertiseIp: undefined,
       authUsername: "34020000001320000001"
     });
+  });
+
+  it.each(["", " ", "0.0.0.0", "999.1.1.1", "zlm.example.com", "::1", "192.0.2.1:8000"])(
+    "rejects an empty or invalid manual media address %s on blur, next and save",
+    mediaAdvertiseIp => {
+      const form = { ...defaultCascadePlatform(), mediaAdvertiseIp };
+      const message = "请输入有效的媒体服务 IPv4 地址";
+      expect(cascadeFormFieldErrors(form, {}).mediaAdvertiseIp).toBe("");
+      expect(cascadeFormFieldErrors(form, { mediaAdvertiseIp: true }).mediaAdvertiseIp).toBe(message);
+      expect(validateCascadeStep(form, 2)).toContain(message);
+      expect(validateCascadePlatform(form)).toContain(message);
+    }
+  );
+
+  it.each([undefined, "192.0.2.1"])("accepts automatic or valid manual media configuration %s", mediaAdvertiseIp => {
+    const form = { ...defaultCascadePlatform(), mediaAdvertiseIp };
+    expect(cascadeFormFieldErrors(form, { mediaAdvertiseIp: true }).mediaAdvertiseIp).toBe("");
   });
 
   it("does not use a wildcard listener as the local advertised address", () => {
@@ -274,7 +291,7 @@ describe("cascade platform state", () => {
     expect(errors.name).toBe("");
     expect(errors.upstreamServerId).toBe("");
     expect(errors.localDeviceId).toBe("");
-    expect(errors.mediaAdvertiseIp).toBe("地址格式不正确");
+    expect(errors.mediaAdvertiseIp).toBe("请输入有效的媒体服务 IPv4 地址");
   });
 
   // 保存共享前必须先收敛「勾选通道 → 所属设备」：解析是异步的，用户可能在请求
