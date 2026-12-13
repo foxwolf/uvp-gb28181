@@ -1303,6 +1303,22 @@ body[arco-theme="dark"] .uvp-perm-disabled.arco-link-disabled {
   z-index: 1;
 }
 
+/* ⛔⛔ 横向滚动条会盖住最后一行 —— `arco-scrollbar-track-direction-horizontal` 是
+   `position: absolute; bottom: 0; height: 15px`（见 Arco scrollbar 样式），浮在表体底部
+   15px 上；滚到底时最后一行正好落在这 15px 里（2026-12-13 实测登录日志页：
+   lastTd.bottom = 673 = track.bottom，文字下半截被灰色滑块压住）。
+   给能横向滚动的表体让出 15px 底部内边距：滚到底时最后一行底边恰好等于轨道顶边；
+   内容不满一屏时这 15px 落在空白区，视觉无感。
+   ⚠️ 只对**确实横向溢出**的表格生效：Arco 用 `arco-table-scroll-position-{left,middle,right}`
+   标记「两侧还有内容」，内容不宽于表体时是 `-both`（不占位）。
+   ⛔ 不要改成给表体加 `margin-bottom`（device-mgmt 旧写法）：表体高度由 flex/内容决定，
+   外挤的 15px 会被容器 `overflow: hidden` 裁掉，最后一行直接被切掉半行。 */
+.arco-table-container.arco-table-scroll-position-left .arco-table-body,
+.arco-table-container.arco-table-scroll-position-middle .arco-table-body,
+.arco-table-container.arco-table-scroll-position-right .arco-table-body {
+  padding-bottom: 15px;
+}
+
 /* ⛔⛔ `class="uvp-system-drawer"` 落在 Arco 的 **`.arco-drawer-container`**（`position:fixed; inset:0; z-index:1001`）
    上，**不是抽屉面板** —— 面板是内层 `.arco-drawer`；Arco Drawer 也没有「面板级 class」prop（只有 `body-class`）。
    所以表面样式必须写 `.uvp-system-drawer .arco-drawer`。写在容器上会给整屏铺一块**不透明底**，

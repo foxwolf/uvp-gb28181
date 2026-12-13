@@ -6939,13 +6939,8 @@ $status-online: #10b981;
   min-height: 0;
 }
 
-/* 横向滚动条是 absolute 悬浮在表体底部（实测高 15px），会压住最后一行。
-   ⛔ 原来这里是 height: calc(100% - 15px)，数据只有一两行时把表体硬压到 44px，
-   整行被裁掉一半、还多出一条纵向滚动条（老板 2026-12-11 截图）。
-   改成给表体让出底部 15px：内容多时滚到底最后一行完整，内容少时只多一条 15px 底距。 */
-.uvp-data-table :deep(.arco-table-body.arco-scrollbar-container) {
-  margin-bottom: 15px;
-}
+/* 横向滚动条压最后一行的问题已由全局样式解决（`.arco-table-scroll-position-*` 让出 15px
+   底部内边距，见 style/model/uvp-ui-language.scss）；⛔ 别再在页面里写 height/margin 补偿。 */
 .thumb {
   display: grid;
   place-items: center;

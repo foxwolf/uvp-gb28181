@@ -67,6 +67,34 @@ describe("table body scrollbar vs right fixed column", () => {
   });
 });
 
+/**
+ * 横向滚动条（absolute、bottom:0、高 15px）浮在表体底部，滚到底时正好盖住最后一行。
+ * 全站统一给「能横向滚动的表体」让出这 15px 底部内边距（2026-12-13 老板提的，原来只有
+ * 设备管理页自己用 margin-bottom 绕过）。
+ */
+describe("table body bottom gap for horizontal scrollbar", () => {
+  const positions = ["left", "middle", "right"];
+
+  it("确实横向溢出的三种滚动态都给表体让出 15px 底距", () => {
+    for (const position of positions) {
+      const selector = `.arco-table-container.arco-table-scroll-position-${position} .arco-table-body`;
+      expect(hasRuleBlock(source, selector, "padding-bottom: 15px"), position).toBe(true);
+    }
+  });
+
+  it("内容不宽于表体（-both）时不占位，避免所有表格平白多 15px 空白", () => {
+    expect(source).not.toMatch(/arco-table-scroll-position-both\s+\.arco-table-body/);
+  });
+
+  it("只用内边距，不用 margin —— 外挤的 15px 会被容器 overflow:hidden 裁掉", () => {
+    const blocks = positions.flatMap(position =>
+      ruleBlocks(source, `.arco-table-container.arco-table-scroll-position-${position} .arco-table-body`)
+    );
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    expect(blocks.every(block => !block.includes("margin"))).toBe(true);
+  });
+});
+
 describe("table action spacing", () => {
   it("keeps one compact 4px gap between operation icons and labels", () => {
     expect(source).toMatch(/\.uvp-data-table \.uvp-table-action,\s*\.uvp-data-table \.arco-link\s*\{[^}]*gap:\s*4px;/s);

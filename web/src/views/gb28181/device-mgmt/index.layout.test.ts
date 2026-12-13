@@ -756,7 +756,6 @@ describe("列表模式的表格高度", () => {
   // 减去表头和横向滚动条后表体只剩 44px，行高 59px ⇒ 必然裁切并溢出。
   it("never pins the table body to a percentage height", () => {
     const blocks = ruleBlocks(source, ".uvp-data-table :deep(.arco-table-body.arco-scrollbar-container)");
-    expect(blocks.length).toBeGreaterThan(0);
     expect(blocks.some(block => /(^|[;\s])height:\s*calc/.test(block))).toBe(false);
   });
 
@@ -764,11 +763,24 @@ describe("列表模式的表格高度", () => {
     expect(hasRuleBlock(source, ".uvp-data-table :deep(.arco-table-container)", "flex: 1 1 auto;", "min-height: 0;")).toBe(true);
   });
 
-  it("reserves the 15px strip the floating horizontal scrollbar occupies", () => {
-    // 横向滚动条是 absolute 悬浮在表体底部，不留这 15px 就会压住最后一行。
-    expect(hasRuleBlock(source, ".uvp-data-table :deep(.arco-table-body.arco-scrollbar-container)", "margin-bottom: 15px;")).toBe(
-      true
-    );
+  it("不在页面里补偿横向滚动条的 15px —— 改由全局规则按「确实横向溢出」让位", () => {
+    // 2026-12-13：原来这里是 `margin-bottom: 15px`，但外挤的 15px 会被容器 overflow:hidden
+    // 裁掉；而且只有本页有补偿、其它台账仍被滚动条压住。现统一到全局样式：
+    // 只给 `arco-table-scroll-position-{left,middle,right}` 的表体加 padding-bottom。
+    const blocks = ruleBlocks(source, ".uvp-data-table :deep(.arco-table-body.arco-scrollbar-container)");
+    expect(blocks.some(block => block.includes("margin-bottom"))).toBe(false);
+
+    const globalSource = readFileSync(resolve(process.cwd(), "src/style/model/uvp-ui-language.scss"), "utf8");
+    for (const position of ["left", "middle", "right"]) {
+      expect(
+        hasRuleBlock(
+          globalSource,
+          `.arco-table-container.arco-table-scroll-position-${position} .arco-table-body`,
+          "padding-bottom: 15px;"
+        ),
+        position
+      ).toBe(true);
+    }
   });
 });
 
