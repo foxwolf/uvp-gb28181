@@ -406,7 +406,7 @@
                   </a-tooltip>
                 </div>
               </div>
-              <footer v-if="filteredCurrentScopeChannels.length > 10" class="business-group-pagination uvp-pagination-bar">
+              <footer class="business-group-pagination uvp-pagination-bar">
                 <a-pagination
                   v-model:current="channelPage"
                   v-model:page-size="channelPageSize"
@@ -1969,8 +1969,7 @@ defineExpose({ requestExit });
 .pane-title,
 .scope-bar,
 .shared-row,
-.batch,
-.filters {
+.batch {
   display: flex;
   gap: 9px;
   align-items: center;
@@ -2132,18 +2131,17 @@ defineExpose({ requestExit });
 }
 .filters,
 .batch {
-  flex-wrap: wrap;
   padding-block: 8px;
   border-top: none;
 }
-.filters .arco-input-wrapper {
-  flex: 1;
-  min-width: 100px;
-}
-.filters .arco-select {
-  width: 114px;
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 114px;
+  gap: 9px;
+  align-items: center;
 }
 .batch {
+  flex-wrap: wrap;
   gap: 12px;
   font-size: 12px;
 }
@@ -2214,6 +2212,7 @@ defineExpose({ requestExit });
 .business-group-pagination {
   display: flex;
   flex: none;
+  align-items: center;
   justify-content: flex-end;
   padding: 10px 16px;
 }
@@ -2452,16 +2451,30 @@ defineExpose({ requestExit });
 :global(body[arco-theme="dark"] .business-group-tree .business-group-tree-button) {
   --uvp-btn-danger-soft-bg: transparent;
   --uvp-btn-danger-soft-border: transparent;
+  --uvp-btn-danger-soft-text: #ff829a;
 
   color: var(--uvp-text-secondary);
 }
-:global(body[arco-theme="dark"] .business-group-tree-button.arco-btn-status-danger:not(:disabled)) {
+:global(body[arco-theme="dark"] .business-group-tree-panel [data-action="add-first-level"]:enabled),
+:global(body[arco-theme="dark"] .business-group-tree-button[data-action="add-organization"]:enabled) {
+  color: var(--uvp-btn-success-ink);
+}
+:global(body[arco-theme="dark"] .business-group-tree-button[data-action="edit-organization"]:enabled) {
+  color: #ffda62;
+}
+:global(body[arco-theme="dark"] .business-group-tree-button.arco-btn-status-danger:enabled) {
   color: var(--uvp-btn-danger-soft-text);
 }
-:global(body[arco-theme="dark"] .business-group-tree-button:not(:disabled, .arco-btn-status-danger):is(:hover, :focus-visible)),
+:global(body[arco-theme="dark"] .business-group-tree .business-group-tree-button:enabled) {
+  font-size: 15px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+:global(body[arco-theme="dark"] .business-group-tree .business-group-tree-button:enabled:is(:hover, :focus-visible)) {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
 :global(body[arco-theme="dark"] .business-group-workspace.directory .scope-bar .pane-action),
 :global(body[arco-theme="dark"] .business-group-workspace.directory .uvp-table-action--assign:not(.arco-link-disabled)) {
-  color: var(--uvp-brand-strong);
+  color: var(--uvp-btn-sky-text);
 }
 .business-group-node-form {
   display: grid;
