@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineComponent, h } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Modal } from "@arco-design/web-vue";
+import { Modal, Pagination } from "@arco-design/web-vue";
 import type { CascadeBusinessGroup } from "@/api/gb28181";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), getPlatform: vi.fn(), replace: vi.fn(), push: vi.fn() }));
@@ -436,6 +436,44 @@ describe("cascade business-group manager", () => {
     expect(wrapper.find(".channel-row-31").exists()).toBe(false);
     expect(wrapper.find(".channel-row-32").exists()).toBe(false);
     expect(wrapper.find(".channel-row-33").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("uses the chosen page size for shared rows, page selection and directory location", async () => {
+    const data = baseData();
+    data.channels = Array.from({ length: 23 }, (_, i) => ({
+      ...data.channels[0],
+      sourceChannelId: i + 1,
+      publishedChannelId: String(i + 1).padStart(20, "0")
+    }));
+    api.get.mockResolvedValue(data);
+    const wrapper = mountManager();
+    await flushPromises();
+    const pager = wrapper.getComponent(Pagination);
+    expect(wrapper.find(".uvp-pagination-bar .arco-pagination-item-next").exists()).toBe(true);
+    expect(pager.props()).toMatchObject({
+      pageSize: 10,
+      pageSizeOptions: [10, 20, 50, 100],
+      showTotal: true,
+      showJumper: true,
+      showPageSize: true,
+      simple: false
+    });
+    expect(wrapper.findAll(".shared-row")).toHaveLength(10);
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await wrapper.get(".arco-pagination-item-next").trigger("click");
+    pager.vm.$emit("update:pageSize", 20);
+    await flushPromises();
+    expect(wrapper.findAll(".shared-row")).toHaveLength(20);
+    await wrapper.get('[data-action="select-page"] input').setValue(true);
+    expect(wrapper.get(".batch").text()).toContain("20 路");
+    pager.vm.$emit("update:pageSize", 10);
+    await flushPromises();
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    wrapper.getComponent({ name: "BusinessChannelPicker" }).vm.$emit("locate", 23);
+    await flushPromises();
+    expect(wrapper.get(".arco-pagination-item-active").text()).toBe("3");
+    expect(wrapper.find(".channel-row-23").exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -1436,7 +1474,8 @@ describe("cascade business-group manager", () => {
     expect(wrapper.get("[data-testid='resource-table']").text()).toContain(data.channels[count].name);
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "channel");
     await flushPromises();
-    for (const channel of data.channels) {
+    for (const [index, channel] of data.channels.entries()) {
+      if (index === 10) await wrapper.get(".arco-pagination-item-next").trigger("click");
       expect(wrapper.get(`[data-testid='resource-table'] .channel-row-${channel.sourceChannelId}`).text()).toContain(
         channel.name
       );
@@ -1610,6 +1649,13 @@ describe("shared channel table height chain", () => {
   const read = (file: string) => readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade", file), "utf8");
   const managerSource = read("BusinessGroupManager.vue");
   const pageSource = read("resources.vue");
+  it("keeps the workspace and mode tabs on the application palette in dark mode", () => {
+    expect(managerSource).not.toContain("var(--color-bg-2)");
+    expect(cssBlock(managerSource, ".business-group-content")).toContain("var(--uvp-panel-bg)");
+    expect(cssBlock(managerSource, ".business-group-sharing-tabs :deep(.arco-tabs-tab-active)")).toContain(
+      "var(--uvp-brand-soft)"
+    );
+  });
   const cssBlock = (source: string, selector: string) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";

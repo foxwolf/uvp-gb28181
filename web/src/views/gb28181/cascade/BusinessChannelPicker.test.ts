@@ -1,4 +1,4 @@
-import { Select, Tooltip } from "@arco-design/web-vue";
+import { Pagination, Select, Tooltip } from "@arco-design/web-vue";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BusinessNode, CascadeChannelProjection } from "@/api/gb28181";
@@ -81,7 +81,7 @@ const pick = (id: number) => `${rowSelector(id)} input`;
 const pickPage = "[data-action='pick-page'] input";
 const only = "[data-action='only-unshared'] input";
 const search = "input[data-action='search-input']";
-const nextPage = ".arco-pagination-simple .arco-pagination-item-next";
+const nextPage = ".uvp-pagination-bar .arco-pagination-item-next";
 const page = (list: ChannelVO[], total = list.length) => ({ code: 0, data: { list, total } });
 
 enableAutoUnmount(afterEach);
@@ -243,43 +243,45 @@ describe("inline local channel picker", () => {
     expect(wrapper.emitted("unshare")).toBeUndefined();
   });
 
-  it("paginates server results six at a time and combines search, device and status filters from page one", async () => {
-    const row = channel();
-    api.devices.mockResolvedValue({ code: 0, data: { list: [{ deviceId: row.deviceId, alias: "北区 NVR" }], total: 1 } });
-    api.list.mockResolvedValueOnce(page([row], 7)).mockResolvedValueOnce(page([channel({ id: 50 })], 7));
+  it("uses standard pagination and combines only search and status from page one", async () => {
+    api.list.mockResolvedValueOnce(page([channel()], 22)).mockResolvedValueOnce(page([channel({ id: 50 })], 22));
     const wrapper = mountPicker({ channels: [shared()] });
     await flushPromises();
-    expect(wrapper.text()).toContain("北区 NVR");
-    expect(wrapper.get(".arco-pagination-jumper-total-page").text()).toBe("2");
+    const pager = wrapper.getComponent(Pagination);
+    expect(pager.props()).toMatchObject({
+      pageSize: 10,
+      pageSizeOptions: [10, 20, 50, 100],
+      showTotal: true,
+      showPageSize: true,
+      showJumper: true,
+      simple: false
+    });
     await wrapper.get(nextPage).trigger("click");
     await flushPromises();
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 6 }));
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 10 }));
     expect(wrapper.find(pick(50)).exists()).toBe(true);
-    const [device, status] = wrapper.findAllComponents(Select);
-    expect(device.props()).toMatchObject({ allowSearch: true, allowClear: true });
-    expect(status.props("allowClear")).toBe(true);
-    device.vm.$emit("update:modelValue", row.deviceId);
+    pager.vm.$emit("update:pageSize", 20);
     await flushPromises();
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, deviceId: row.deviceId }));
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 20 }));
+    const status = wrapper.get(".picker-fields").getComponent(Select);
+    expect(status.props("allowClear")).toBe(true);
     status.vm.$emit("update:modelValue", "online");
     await wrapper.get(search).setValue(" 大门 ");
     await wrapper.get(search).trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(api.list).toHaveBeenLastCalledWith({ q: "大门", deviceId: row.deviceId, status: "online", page: 1, pageSize: 6 });
+    expect(api.list).toHaveBeenLastCalledWith({ q: "大门", status: "online", page: 1, pageSize: 20 });
     expect(wrapper.get<HTMLInputElement>(pick(41)).element.checked).toBe(true);
     await wrapper.get(".arco-input-clear-btn").trigger("click");
     await flushPromises();
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: undefined, deviceId: row.deviceId, status: "online" })
-    );
-    await wrapper.get("[data-action='device-select'] .arco-select-view-clear-btn").trigger("click");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: undefined, status: "online" }));
     await wrapper.get("[data-action='status-select'] .arco-select-view-clear-btn").trigger("click");
     await flushPromises();
-    expect(api.list).toHaveBeenLastCalledWith({ q: undefined, deviceId: undefined, status: undefined, page: 1, pageSize: 6 });
+    expect(api.list).toHaveBeenLastCalledWith({ q: undefined, status: undefined, page: 1, pageSize: 20 });
   });
 
   it("reloads the last valid page just once when the server total shrinks", async () => {
-    api.list.mockResolvedValueOnce(page([channel()], 7)).mockResolvedValueOnce(page([], 1));
+    api.list.mockResolvedValueOnce(page([channel()], 11)).mockResolvedValueOnce(page([], 1));
     const wrapper = mountPicker();
     await flushPromises();
     await wrapper.get(nextPage).trigger("click");
@@ -321,9 +323,9 @@ describe("inline local channel picker", () => {
     expect(wrapper.emitted("apply")).toEqual([[[expect.objectContaining({ sourceChannelId: 8 })]]]);
     await wrapper.setProps({ channels: [...channels, shared({ sourceChannelId: 8 })] });
     expect(wrapper.text()).toContain(mode ? "本页没有未共享通道" : "本页没有未选通道");
-    expect(wrapper.text()).toContain("共 601 路通道");
-    expect(wrapper.get<HTMLInputElement>(".arco-pagination-jumper input").element.value).toBe("2");
-    expect(wrapper.get(".arco-pagination-jumper-total-page").text()).toBe("101");
+    expect(wrapper.get(".arco-pagination-total").text()).toContain("601");
+    expect(wrapper.get(".arco-pagination-item-active").text()).toBe("2");
+    expect(wrapper.getComponent(Pagination).props("pageSize")).toBe(10);
     expect(wrapper.get(nextPage).classes()).not.toContain("arco-pagination-item-disabled");
     await wrapper.get(only).setValue(false);
     expect(wrapper.find(mode ? "[data-action='locate']" : pick(7)).exists()).toBe(true);
@@ -331,17 +333,20 @@ describe("inline local channel picker", () => {
     expect(wrapper.emitted("loaded")).toHaveLength(2);
   });
 
-  it("requests just one bounded device page and includes the visible device even when missing from it", async () => {
-    api.devices.mockResolvedValue({ code: 0, data: { list: [{ deviceId: "other", name: "北区 NVR" }], total: 600 } });
-    api.list.mockResolvedValue(page([channel({ deviceName: "南区 NVR" })]));
+  it("keeps device labels from channel rows without a device filter or device list request", async () => {
+    api.list.mockResolvedValue(
+      page([
+        channel({ deviceAlias: "北区", deviceName: "NVR" }),
+        channel({ id: 42, deviceName: "南区 NVR" }),
+        channel({ id: 43 })
+      ])
+    );
     const wrapper = mountPicker();
     await flushPromises();
-    expect(api.devices).toHaveBeenCalledTimes(1);
-    expect(api.devices.mock.calls[0][0]).toEqual({ page: 1, pageSize: 200 });
-    expect(wrapper.getComponent(Select).props("options")).toEqual([
-      { value: "other", label: "北区 NVR" },
-      { value: channel().deviceId, label: "南区 NVR" }
-    ]);
+    expect(wrapper.find('[data-action="device-select"]').exists()).toBe(false);
+    expect(api.devices).not.toHaveBeenCalled();
+    expect(api.list.mock.calls[0][0]).not.toHaveProperty("deviceId");
+    expect(wrapper.findAll(".picker-list .picker-device").map(el => el.text())).toEqual(["北区", "南区 NVR", channel().deviceId]);
   });
 
   it("shows offline only for explicit zero status", async () => {
@@ -351,8 +356,7 @@ describe("inline local channel picker", () => {
     expect(wrapper.findAll(".picker-list .arco-badge").map(item => item.text())).toEqual(["离线", "未知", "未知"]);
   });
 
-  it("distinguishes errors from an empty list and retries even when device options failed", async () => {
-    api.devices.mockRejectedValueOnce(new Error("无设备权限"));
+  it("distinguishes errors from an empty list and retries", async () => {
     api.list.mockRejectedValueOnce(new Error("接口超时")).mockResolvedValueOnce(page([]));
     const wrapper = mountPicker();
     await flushPromises();
@@ -371,7 +375,7 @@ describe("inline local channel picker", () => {
     const wrapper = mountPicker({ onLoaded });
     await wrapper.vm.$nextTick();
     expect(wrapper.find(".arco-spin").exists()).toBe(true);
-    const status = wrapper.findAllComponents(Select)[1];
+    const status = wrapper.get(".picker-fields").getComponent(Select);
     status.vm.$emit("update:modelValue", "offline");
     await flushPromises();
     finish(page([channel({ id: 50 })]));

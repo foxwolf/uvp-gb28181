@@ -406,15 +406,18 @@
                   </a-tooltip>
                 </div>
               </div>
-              <a-pagination
-                v-if="filteredCurrentScopeChannels.length > 20"
-                class="business-group-pagination"
-                simple
-                :current="channelPage"
-                :total="filteredCurrentScopeChannels.length"
-                :page-size="20"
-                @change="channelPage = $event"
-              />
+              <footer v-if="filteredCurrentScopeChannels.length > 10" class="business-group-pagination uvp-pagination-bar">
+                <a-pagination
+                  v-model:current="channelPage"
+                  v-model:page-size="channelPageSize"
+                  :total="filteredCurrentScopeChannels.length"
+                  :page-size-options="[10, 20, 50, 100]"
+                  :buffer-size="1"
+                  show-total
+                  show-page-size
+                  show-jumper
+                />
+              </footer>
             </template>
           </section>
         </div>
@@ -722,6 +725,7 @@ type ChannelStatusFilter = "all" | "online" | "offline" | "unknown";
 const channelStatusFilter = ref<ChannelStatusFilter>("all");
 const channelStatusById = ref<Record<number, number>>({});
 const channelPage = ref(1);
+const channelPageSize = ref(10);
 
 const selectedChannelIds = ref<number[]>([]);
 
@@ -868,7 +872,10 @@ const filteredCurrentScopeChannels = computed(() => {
   });
 });
 const currentPageRows = computed(() =>
-  filteredCurrentScopeChannels.value.slice((channelPage.value - 1) * 20, channelPage.value * 20)
+  filteredCurrentScopeChannels.value.slice(
+    (channelPage.value - 1) * channelPageSize.value,
+    channelPage.value * channelPageSize.value
+  )
 );
 
 /**
@@ -958,11 +965,12 @@ watch([channelKeyword, channelStatusFilter], () => {
   channelPage.value = 1;
   selectedChannelIds.value = [];
 });
+watch(channelPageSize, () => (channelPage.value = 1));
 watch(
   () => filteredCurrentScopeChannels.value.length,
-  n => (channelPage.value = Math.min(channelPage.value, Math.max(1, Math.ceil(n / 20))))
+  n => (channelPage.value = Math.min(channelPage.value, Math.max(1, Math.ceil(n / channelPageSize.value))))
 );
-watch([channelPage, selectedNodeCode, preview], () => {
+watch([channelPage, channelPageSize, selectedNodeCode, preview], () => {
   if (listPanel.value) listPanel.value.scrollTop = 0;
 });
 const currentScopeTitle = computed(() =>
@@ -1456,7 +1464,7 @@ function locateChannel(id: number) {
   revealScope(bindingNodeCode(id) || UNASSIGNED_NODE);
   const index = currentScopeChannels.value.findIndex(row => row.sourceChannelId === id);
   if (index < 0) return;
-  channelPage.value = Math.floor(index / 20) + 1;
+  channelPage.value = Math.floor(index / channelPageSize.value) + 1;
   nextTick(() => listPanel.value?.querySelector<HTMLElement>(`.channel-row-${id} .row-info`)?.focus());
 }
 function publication(row: CascadeChannelProjection) {
@@ -1903,13 +1911,28 @@ defineExpose({ requestExit });
 
 <style scoped>
 .business-group-manager {
-  --line: var(--color-border-2);
-  --brand: rgb(var(--primary-6));
-  --muted: var(--color-text-3);
+  --line: var(--uvp-panel-border);
+  --brand: var(--uvp-brand);
+  --muted: var(--uvp-text-tertiary);
 
   gap: 14px;
   font-size: 13px;
-  color: var(--color-text-1);
+  color: var(--uvp-text-primary);
+}
+.business-group-workspace :deep(.arco-input-wrapper) {
+  color: var(--uvp-text-primary);
+  background: var(--uvp-dialog-control-bg);
+  border-color: var(--uvp-dialog-border);
+  border-radius: 8px;
+}
+.business-group-workspace :deep(.arco-input-wrapper:hover),
+.business-group-workspace :deep(.arco-input-wrapper.arco-input-focus) {
+  border-color: var(--brand);
+}
+.business-group-workspace :deep(.arco-empty-description),
+.business-group-workspace :deep(.arco-badge-status-text),
+.business-group-workspace :deep(.arco-checkbox-label) {
+  color: var(--uvp-text-secondary);
 }
 .business-group-manager,
 .business-group-content,
@@ -1965,7 +1988,7 @@ defineExpose({ requestExit });
 .business-group-sharing-tabs {
   flex: none;
   padding: 4px;
-  background: var(--color-fill-2);
+  background: var(--uvp-bg-secondary);
   border-radius: 9px;
 }
 .business-group-sharing-tabs :deep(.arco-tabs-nav)::before,
@@ -1976,13 +1999,12 @@ defineExpose({ requestExit });
 .business-group-sharing-tabs :deep(.arco-tabs-tab) {
   padding: 0;
   margin: 0;
-  color: var(--color-text-2);
+  color: var(--uvp-text-secondary);
   border-radius: 6px;
 }
 .business-group-sharing-tabs :deep(.arco-tabs-tab-active) {
-  color: var(--brand);
-  background: var(--color-bg-2);
-  box-shadow: 0 1px 4px rgb(30 70 130 / 10%);
+  color: var(--uvp-brand-strong);
+  background: var(--uvp-brand-soft);
 }
 .business-group-sharing-tabs span {
   gap: 6px;
@@ -1992,16 +2014,27 @@ defineExpose({ requestExit });
 }
 .business-group-content {
   overflow: hidden;
-  background: var(--color-bg-2);
+  background: var(--uvp-panel-bg);
   border: 1px solid var(--line);
   border-radius: 12px;
 }
 .business-group-workspace {
+  --color-text-4: var(--uvp-text-tertiary);
+
   display: grid;
   flex: 1;
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 4fr) minmax(335px, 3fr);
   min-height: 0;
+}
+.business-group-workspace :deep(.arco-checkbox-icon) {
+  --color-bg-2: var(--uvp-dialog-control-bg);
+  --color-fill-3: color-mix(in srgb, var(--uvp-text-tertiary) 55%, var(--uvp-panel-border));
+  --color-fill-4: var(--uvp-brand);
+}
+.business-group-workspace :deep(.arco-tag.arco-tag-checked.arco-tag-arcoblue) {
+  color: var(--uvp-brand-strong);
+  background: var(--uvp-brand-soft);
 }
 .business-group-detail {
   border-left: 1px solid var(--line);
@@ -2022,7 +2055,7 @@ defineExpose({ requestExit });
 }
 .pane-title strong {
   font-weight: 600;
-  color: var(--color-text-1);
+  color: var(--uvp-text-primary);
   white-space: nowrap;
 }
 .pane-action,
@@ -2051,7 +2084,7 @@ defineExpose({ requestExit });
 }
 .business-group-tree :deep(.arco-tree-node-selected .arco-tree-node-title) {
   color: var(--brand);
-  background: var(--color-primary-light-1);
+  background: var(--uvp-brand-soft);
 }
 .node-count,
 .scope-bar > span,
@@ -2066,15 +2099,14 @@ defineExpose({ requestExit });
   margin-inline: 12px;
 }
 .unassigned.active,
-.shared-row:focus-within,
-.batch {
-  background: var(--color-primary-light-1);
+.shared-row:focus-within {
+  background: var(--uvp-table-row-checked-bg);
 }
 .scope-bar,
 .batch,
 .filters {
   min-height: 42px;
-  background: var(--color-fill-1);
+  background: var(--uvp-table-header-bg);
   border-block: 1px solid var(--line);
 }
 .pane-action,
@@ -2108,16 +2140,17 @@ defineExpose({ requestExit });
 }
 .shared-row {
   min-height: 54px;
+  background: var(--uvp-table-row-bg);
   border-bottom: 1px solid var(--line);
 }
 .shared-row:hover {
-  background: var(--color-fill-1);
+  background: var(--uvp-table-row-hover-bg);
 }
 .row-info {
   display: block;
   flex: 1;
   min-width: 0;
-  color: var(--color-text-1);
+  color: var(--uvp-text-primary);
   text-align: left;
 }
 .row-info strong,
@@ -2150,7 +2183,7 @@ defineExpose({ requestExit });
 }
 .empty strong {
   font-size: 15px;
-  color: var(--color-text-1);
+  color: var(--uvp-text-primary);
 }
 .empty p {
   margin: 8px 0;
@@ -2162,16 +2195,17 @@ defineExpose({ requestExit });
   overflow: auto;
 }
 .business-group-pagination {
+  display: flex;
+  flex: none;
   justify-content: flex-end;
   padding: 10px 16px;
-  border-top: 1px solid var(--line);
 }
 .business-group-footer {
   box-sizing: border-box;
   flex-wrap: wrap;
   min-height: 70px;
   padding-block: 10px;
-  color: var(--color-text-2);
+  color: var(--uvp-text-secondary);
   border-top: 1px solid var(--line);
 }
 .business-group-footer .changes {
@@ -2184,7 +2218,7 @@ defineExpose({ requestExit });
   flex: none;
 }
 .online {
-  color: rgb(var(--success-6));
+  color: var(--uvp-success);
 }
 .business-group-node-form details label + label,
 .business-group-node-form summary {
@@ -2201,7 +2235,7 @@ defineExpose({ requestExit });
   overflow-wrap: anywhere;
 }
 .channel-detail dt {
-  color: var(--color-text-3);
+  color: var(--uvp-text-tertiary);
 }
 .change-list {
   max-height: 55vh;

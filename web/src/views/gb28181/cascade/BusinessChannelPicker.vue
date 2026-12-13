@@ -11,7 +11,6 @@
     <div class="picker-fields">
       <a-input
         v-model="keyword"
-        class="picker-search"
         allow-clear
         :input-attrs="{ 'data-action': 'search-input', 'aria-label': '搜索通道' }"
         placeholder="通道名称 / 编号"
@@ -20,15 +19,6 @@
       >
         <template #prefix><Search :size="16" /></template>
       </a-input>
-      <a-select
-        v-model="deviceId"
-        data-action="device-select"
-        aria-label="所属设备"
-        placeholder="全部设备"
-        allow-search
-        allow-clear
-        :options="deviceOptions"
-      />
       <a-select v-model="status" data-action="status-select" aria-label="在线状态" placeholder="全部状态" allow-clear>
         <a-option value="online">在线</a-option>
         <a-option value="offline">离线</a-option>
@@ -63,7 +53,7 @@
     </div>
     <div v-else-if="!items.length" class="picker-state">
       <a-empty v-if="onlyUnshared && rows.length" :description="directory ? '本页没有未共享通道' : '本页没有未选通道'" />
-      <template v-else-if="query || deviceId || status">
+      <template v-else-if="query || status">
         <a-empty description="没有符合条件的通道" />
         <a-button type="text" size="small" data-action="reset" @click="resetFilters">清除筛选</a-button>
       </template>
@@ -107,14 +97,16 @@
         </component>
       </a-tooltip>
     </div>
-    <footer class="picker-footer">
-      <span>共 {{ total }} 路通道</span>
+    <footer class="picker-footer uvp-pagination-bar">
       <a-pagination
-        simple
-        size="small"
+        show-total
+        show-page-size
+        show-jumper
+        :page-size-options="[10, 20, 50, 100]"
+        :buffer-size="1"
         :current="page"
         :total="total"
-        :page-size="PAGE_SIZE"
+        v-model:page-size="pageSize"
         :disabled="loading"
         @change="changePage"
       />
@@ -140,12 +132,11 @@ import {
 import { Cctv, CircleCheck, Folder, Search, Video } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, withModifiers } from "vue";
 import type { BusinessBinding, BusinessNode, CascadeChannelProjection } from "@/api/gb28181";
-import { listChannels, listDevices, type ChannelVO } from "@/views/gb28181/device-mgmt/api";
+import { listChannels, type ChannelVO } from "@/views/gb28181/device-mgmt/api";
 import { formatBusinessNodePath } from "./businessGroupState";
 
 defineOptions({ name: "BusinessChannelPicker" });
 
-const PAGE_SIZE = 6;
 const props = defineProps<{
   platformName: string;
   targetPath: string;
@@ -166,17 +157,15 @@ const emit = defineEmits<{
 const keyword = ref("");
 const query = ref("");
 const status = ref<"" | "online" | "offline">("");
-const deviceId = ref("");
 const onlyUnshared = ref(false);
-const deviceNames = ref<Record<string, string>>({});
 const rows = shallowRef<ChannelVO[]>([]);
 const localTotal = ref(0);
 const total = ref(0);
 const page = ref(1);
+const pageSize = ref(10);
 const loading = ref(false);
 const loadError = ref("");
 let sequence = 0;
-let disposed = false;
 let searchTimer: ReturnType<typeof setTimeout>;
 
 const projections = computed(() => new Map(props.channels.map(row => [row.sourceChannelId, row])));
@@ -188,16 +177,6 @@ function isShared(id: number) {
   return !!projection && projection.active !== false;
 }
 
-const deviceLabels = computed(() => {
-  const options = { ...deviceNames.value };
-  for (const row of rows.value) {
-    if (row.deviceId)
-      options[row.deviceId] = row.deviceAlias?.trim() || row.deviceName?.trim() || options[row.deviceId] || row.deviceId;
-  }
-  if (deviceId.value) options[deviceId.value] ||= deviceId.value;
-  return options;
-});
-const deviceOptions = computed(() => Object.entries(deviceLabels.value).map(([value, label]) => ({ value, label })));
 const items = computed(() => {
   const list = onlyUnshared.value ? rows.value.filter(row => !isShared(row.id)) : rows.value;
   return list.map(channel => {
@@ -213,7 +192,7 @@ const items = computed(() => {
       here: props.directory ? locate && code === props.targetCode : shared,
       path: code ? formatBusinessNodePath(props.nodes, code) || code : folder,
       name: channel.alias?.trim() || channel.name?.trim() || channel.channelId || `通道 ${channel.id}`,
-      device: deviceLabels.value[channel.deviceId],
+      device: channel.deviceAlias?.trim() || channel.deviceName?.trim() || channel.deviceId,
       reason:
         !projections.value.has(channel.id) && !/^\d{20}$/.test(channel.channelId)
           ? "来源通道编号不是 20 位数字，不能新增共享"
@@ -262,30 +241,18 @@ function togglePage() {
     );
 }
 
-async function loadDevices() {
-  try {
-    const { code, data } = await listDevices({ page: 1, pageSize: 200 }, { showErrorMessage: false });
-    if (disposed || code !== 0) return;
-    for (const device of data?.list || []) {
-      deviceNames.value[device.deviceId] = device.alias?.trim() || device.name?.trim() || device.deviceId;
-    }
-  } catch {
-    // 设备列表权限独立，仍可使用通道行自带的设备名和编号。
-  }
-}
-
 async function loadChannels() {
   const request = ++sequence;
   loading.value = true;
   loadError.value = "";
-  const params = { q: query.value || undefined, status: status.value || undefined, deviceId: deviceId.value || undefined };
+  const params = { q: query.value || undefined, status: status.value || undefined };
   try {
-    const response = await listChannels({ ...params, page: page.value, pageSize: PAGE_SIZE });
+    const response = await listChannels({ ...params, page: page.value, pageSize: pageSize.value });
     if (request !== sequence) return;
     if (response.code !== 0) throw new Error(response.message || "接口返回失败");
     rows.value = response.data?.list || [];
     total.value = response.data?.total ?? rows.value.length;
-    if (!params.q && !params.deviceId && !params.status) localTotal.value = total.value;
+    if (!params.q && !params.status) localTotal.value = total.value;
     emit("loaded", rows.value);
   } catch (cause) {
     if (request !== sequence) return;
@@ -305,21 +272,17 @@ function commitSearch() {
   query.value = keyword.value.trim();
 }
 function resetFilters() {
-  keyword.value = query.value = deviceId.value = status.value = "";
+  keyword.value = query.value = status.value = "";
   onlyUnshared.value = false;
 }
 watch(keyword, () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(commitSearch, 250);
 });
-watch([query, deviceId, status], () => changePage(1));
-onMounted(() => {
-  loadChannels();
-  loadDevices();
-});
+watch([query, status, pageSize], () => changePage(1));
+onMounted(loadChannels);
 onUnmounted(() => {
   clearTimeout(searchTimer);
-  disposed = true;
   sequence++;
 });
 </script>
@@ -370,7 +333,7 @@ h2 svg,
 }
 .picker-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26% 22%;
+  grid-template-columns: minmax(0, 1fr) clamp(108px, 24%, 168px);
   gap: 8px;
   padding: 0 var(--inset) 14px;
 }
@@ -394,6 +357,7 @@ h2 svg,
   flex: 1 1 auto;
   min-height: 54px;
   overflow: auto;
+  background: var(--uvp-table-row-bg);
 }
 .picker-row {
   box-sizing: border-box;
@@ -429,6 +393,9 @@ h2 svg,
 }
 .picker-list .is-selected {
   background: var(--uvp-table-row-checked-bg);
+}
+.picker-list .is-selected:hover {
+  background: var(--uvp-table-row-checked-hover-bg);
 }
 .picker-camera {
   display: grid;
@@ -485,9 +452,8 @@ h2 svg,
 }
 .picker-footer {
   flex: none;
-  justify-content: space-between;
-  padding: 12px var(--inset);
-  color: var(--uvp-text-tertiary);
+  justify-content: flex-end;
+  padding: 12px;
 }
 
 @container (width < 490px) {
@@ -506,18 +472,11 @@ h2 svg,
     display: block;
   }
   .picker-fields {
-    grid-template-columns: minmax(0, 1fr) 28% 25%;
     gap: 6px;
   }
 }
 
 @container (width < 390px) {
-  .picker-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .picker-search {
-    grid-column: 1 / -1;
-  }
   .picker-header {
     padding-block: 12px;
   }
