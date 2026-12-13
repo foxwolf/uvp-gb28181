@@ -145,8 +145,10 @@ func TestExecuteDeviceRebootBlocksActiveFirmwareUpgrade(t *testing.T) {
 	require.Zero(t, sender.calls)
 }
 
-func TestExecuteDeviceRebootReleasesUnknownUpgradeAfterAcknowledgement(t *testing.T) {
-	sender := &rebootSender{results: []uac.TrackedMessageResult{{CallID: "call-ack", CSeq: "1", StatusCode: 200}}}
+// 「结果未知」不能永久挡住重启：设备刷机时本来就不回最终结果，unknown 是常态。
+// 但一分钟内刚创建的记录仍然挡 —— 那是"刚点完升级马上点重启"。
+func TestExecuteDeviceRebootStopsBlockingStaleUnknownUpgrade(t *testing.T) {
+	sender := &rebootSender{results: []uac.TrackedMessageResult{{CallID: "call-unknown", CSeq: "1", StatusCode: 200}}}
 	service, db, device := newDeviceRebootService(t, sender, time.Now)
 	now := time.Now()
 	upgrade := &gbmodels.GbDeviceFirmwareUpgrade{
@@ -157,16 +159,17 @@ func TestExecuteDeviceRebootReleasesUnknownUpgradeAfterAcknowledgement(t *testin
 	}
 	require.NoError(t, db.Create(upgrade).Error)
 
-	// 未确认：unknown 仍按"升级进行中"拦住重启（默认行为不变）。
-	_, err := service.ExecuteDeviceReboot(context.Background(), deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022)), "reboot-unacknowledged", 1, 1)
+	// 刚产生：仍在观察窗内，拦住重启。
+	_, err := service.ExecuteDeviceReboot(context.Background(), deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022)), "reboot-recent-unknown", 1, 1)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "设备固件升级进行中")
 	require.Zero(t, sender.calls)
 
-	// 确认后：只拦真在跑的任务，unknown 放行。
-	ackTarget := deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022))
-	ackTarget.AcknowledgeUnknownUpgrade = true
-	_, err = service.ExecuteDeviceReboot(context.Background(), ackTarget, "reboot-acknowledged", 1, 1)
+	// 过了观察窗：unknown 不再挡路。
+	require.NoError(t, db.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
+		Where("operation_id = ?", "unknown-upgrade").
+		Update("created_at", now.Add(-2*time.Minute)).Error)
+	_, err = service.ExecuteDeviceReboot(context.Background(), deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022)), "reboot-stale-unknown", 1, 1)
 	require.NoError(t, err)
 	require.Equal(t, 1, sender.calls)
 
@@ -176,7 +179,7 @@ func TestExecuteDeviceRebootReleasesUnknownUpgradeAfterAcknowledgement(t *testin
 	require.Equal(t, gbmodels.FirmwareUpgradeUnknown, stored.Status)
 }
 
-func TestExecuteDeviceRebootStillBlocksRunningUpgradeAfterAcknowledgement(t *testing.T) {
+func TestExecuteDeviceRebootStillBlocksRunningUpgrade(t *testing.T) {
 	sender := &rebootSender{}
 	service, db, device := newDeviceRebootService(t, sender, time.Now)
 	now := time.Now()
@@ -184,13 +187,11 @@ func TestExecuteDeviceRebootStillBlocksRunningUpgradeAfterAcknowledgement(t *tes
 		OperationID: "running-upgrade", IdempotencyKey: "running-upgrade-key", DeviceID: device.ID, DeviceCode: device.DeviceID,
 		Firmware: "v2.3.4", FileURL: "https://fixture.example/v2.3.4.bin", Manufacturer: "UVP",
 		SessionID: "0123456789abcdef0123456789abcdef", SN: 90, ProfileVersion: protocol.Version2022,
-		ProfileCharset: "GB18030", Status: gbmodels.FirmwareUpgradeAccepted, CreatedAt: now, UpdatedAt: now,
+		ProfileCharset: "GB18030", Status: gbmodels.FirmwareUpgradeAccepted, CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now,
 	}
 	require.NoError(t, db.Create(upgrade).Error)
 
-	ackTarget := deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022))
-	ackTarget.AcknowledgeUnknownUpgrade = true
-	_, err := service.ExecuteDeviceReboot(context.Background(), ackTarget, "reboot-while-running", 1, 1)
+	_, err := service.ExecuteDeviceReboot(context.Background(), deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022)), "reboot-while-running", 1, 1)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "设备固件升级进行中")
 	require.Zero(t, sender.calls)

@@ -58,13 +58,24 @@ describe("maintenance activity across operation surfaces", () => {
   });
   it("restores remote upgrade and reboot locks without an open dialog", async () => {
     const { activity, api } = fixture();
-    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
+    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("accepted")] } });
     api.listMaintenanceOperations.mockResolvedValue({
       code: 0,
       data: { list: [{ operationId: "r1", status: "sent", responseRequired: true }] }
     });
     await activity.refresh(31);
     expect(activity.reason(31, "reboot")).toContain("升级");
+    expect(activity.reason(31, "upgrade")).toContain("重启");
+  });
+  it("把库里的「结果未知」恢复出来也不拦任何操作", async () => {
+    const { activity, api } = fixture();
+    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
+    api.listMaintenanceOperations.mockResolvedValue({
+      code: 0,
+      data: { list: [{ operationId: "r1", status: "sent", responseRequired: true }] }
+    });
+    await activity.refresh(31);
+    expect(activity.reason(31, "reboot")).toContain("重启");
     expect(activity.reason(31, "upgrade")).toContain("重启");
   });
   it("does not call a sent reboot with no required response a running task", () => {
@@ -86,18 +97,16 @@ describe("maintenance activity across operation surfaces", () => {
     activity.rememberUpgrade(31, upgrade("accepted"));
     expect(activity.label(31)).toBe("升级处理中");
   });
-  it("确认过「结果未知」之后允许重新升级，刷新不会把这把锁重新加上", async () => {
+  it("「结果未知」不挡升级也不挡重启，刷新回来仍然不挡", async () => {
     const { activity, api } = fixture();
     api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
     await activity.refresh(31);
-    expect(activity.reason(31, "upgrade")).toContain("尚未确认完成");
-    expect(activity.reason(31, "reboot")).toContain("升级");
-
-    activity.acknowledgeUpgrade(31);
-    expect(activity.acknowledgedUpgradeId(31)).toBe("u1");
     expect(activity.reason(31, "upgrade")).toBe("");
     expect(activity.reason(31, "reboot")).toBe("");
 
+    // 确认只是为了让弹窗重开时直接进表单，不再承担"解锁"职责。
+    activity.acknowledgeUpgrade(31);
+    expect(activity.acknowledgedUpgradeId(31)).toBe("u1");
     await activity.refresh(31);
     expect(activity.reason(31, "upgrade")).toBe("");
   });
@@ -106,7 +115,7 @@ describe("maintenance activity across operation surfaces", () => {
     activity.rememberUpgrade(31, upgrade("unknown"));
     activity.acknowledgeUpgrade(31);
     activity.rememberUpgrade(31, { operationId: "u2", deviceId: 31, status: "accepted", firmware: "v3" } as UpgradeOperation);
-    expect(activity.reason(31, "upgrade")).toContain("尚未确认完成");
+    expect(activity.reason(31, "upgrade")).toContain("正在进行");
   });
   it("本地提交结果未知（没有任务记录）也能靠确认解锁", () => {
     const { activity } = fixture();
@@ -115,33 +124,14 @@ describe("maintenance activity across operation surfaces", () => {
     activity.acknowledgeUpgrade(31);
     expect(activity.reason(31, "upgrade")).toBe("");
   });
-  it("未知升级挡住重启时给出「未确认/已确认」两种判定，供重启弹窗开出口", async () => {
-    const { activity, api } = fixture();
-    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
-    await activity.refresh(31);
-    expect(activity.isUpgradeBlocking(31)).toBe(true);
-    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(false);
-
-    activity.acknowledgeUpgrade(31);
-    expect(activity.isUpgradeBlocking(31)).toBe(false);
-    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(true);
-    expect(activity.reason(31, "reboot")).toBe("");
-  });
-  it("确认为未知后记录变成「已受理」时锁必须回来（刷机中不能靠确认重启）", () => {
+  it("设备补发「已受理/已发/排队」时才锁，且不经确认越过", () => {
     const { activity } = fixture();
-    activity.rememberUpgrade(31, upgrade("unknown"));
-    activity.acknowledgeUpgrade(31);
-    expect(activity.reason(31, "reboot")).toBe("");
-    // 设备补发了「已受理」：说明它确实在跑，确认立即失效。
-    activity.rememberUpgrade(31, upgrade("accepted"));
-    expect(activity.reason(31, "reboot")).toContain("升级");
-    expect(activity.isUpgradeBlocking(31)).toBe(true);
-    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(false);
-  });
-  it("真在跑的任务不能被一次确认越过", () => {
-    const { activity } = fixture();
-    activity.rememberUpgrade(31, upgrade("accepted"));
-    activity.acknowledgeUpgrade(31);
-    expect(activity.reason(31, "reboot")).toContain("升级");
+    for (const status of ["queued", "sent", "accepted"]) {
+      activity.rememberUpgrade(31, upgrade(status));
+      expect(activity.reason(31, "reboot"), status).toContain("升级");
+      expect(activity.reason(31, "upgrade"), status).toContain("升级");
+      activity.acknowledgeUpgrade(31);
+      expect(activity.reason(31, "reboot"), status).toContain("升级");
+    }
   });
 });

@@ -20,9 +20,6 @@ type deviceFirmwareUpgradeRequest struct {
 	Firmware       string `json:"firmware"`       // 手填模式：固件版本
 	FileURL        string `json:"fileUrl"`        // 手填模式：下载地址
 	Manufacturer   string `json:"manufacturer"`   // 手填模式：厂商
-	// AcknowledgeUnknown 由前端在用户点过"已核对结果，继续升级"后带上，
-	// 表示库里那条「结果未知」的记录已被人工核对，不再挡这次请求。
-	AcknowledgeUnknown bool `json:"acknowledgeUnknown"`
 }
 
 func (dc *DeviceMgmtController) UpgradeDeviceFirmware(c *gin.Context) {
@@ -61,7 +58,6 @@ func (dc *DeviceMgmtController) UpgradeDeviceFirmware(c *gin.Context) {
 		Confirmed: request.Confirmed, IdempotencyKey: key, FirmwareID: request.FirmwareId,
 		Firmware: request.Firmware, FileURL: request.FileURL, Manufacturer: request.Manufacturer,
 		ActorID: actorID, ActorDeptID: actorDeptID,
-		AcknowledgeUnknown: request.AcknowledgeUnknown,
 	})
 	if executeErr != nil {
 		status := firmwareUpgradeErrorHTTPStatus(executeErr)

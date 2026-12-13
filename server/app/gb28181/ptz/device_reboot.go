@@ -25,6 +25,9 @@ const (
 	deviceRebootDerivedV1     = "reboot:v1:"
 	deviceRebootStatusError   = "DEVICE_REBOOT_SEND_REJECTED"
 	deviceRebootStatusUnknown = "DEVICE_REBOOT_TRANSPORT_UNKNOWN"
+	// deviceRebootUpgradeGrace 是"升级刚发出去、结果还没落地"的观察窗：
+	// 这一分钟内的 unknown 记录仍然挡住重启，之后不再挡。
+	deviceRebootUpgradeGrace = time.Minute
 )
 
 // DeviceRebootTarget contains only the registered parent device facts needed
@@ -39,9 +42,6 @@ type DeviceRebootTarget struct {
 	DeviceOnline         bool
 	Profile              protocol.Profile
 	CascadeAuthorization *CascadeMaintenanceAuthorization
-	// AcknowledgeUnknownUpgrade 表示调用方已人工核对过该设备「结果未知」的升级记录，
-	// 要求这次重启不再被那些 unknown 记录挡住（见 firmwareUpgradeBlockingStatuses）。
-	AcknowledgeUnknownUpgrade bool
 }
 
 type deviceRebootResult struct {
@@ -182,7 +182,7 @@ func (s *Service) executeDeviceRebootDetailed(ctx context.Context, target Device
 		if device.Status != gbmodels.DeviceStatusOnline {
 			return operationError(ErrorCodeHomePositionDeviceOffline, "设备离线", nil)
 		}
-		if active, activeErr := hasActiveFirmwareUpgrade(tx, device.ID, target.AcknowledgeUnknownUpgrade); activeErr != nil {
+		if active, activeErr := hasActiveFirmwareUpgrade(tx, device.ID, s.now()); activeErr != nil {
 			return operationError(ErrorCodeHomePositionUnavailable, "检查设备升级状态失败", activeErr)
 		} else if active {
 			return operationError(ErrorCodeHomePositionUnavailable, "设备固件升级进行中,禁止重启", nil)
@@ -287,35 +287,28 @@ func lockDeviceRebootRow(tx *gorm.DB, target DeviceRebootTarget) (gbmodels.GbDev
 	return device, err
 }
 
-// firmwareUpgradeBlockingStatuses 决定"这台设备能不能重启"。
-// 默认把 unknown 也算阻塞：平台没拿到升级结论时，重启有可能打断一次正在进行的刷机。
-// 但 unknown 同时是"没有出口"的终局 —— 设备不补发最终通知就永远是 unknown，
-// 于是这台设备连重启都会被永久挡住。所以调用方显式声明已核对过设备状态时，
-// 只拦真在跑的任务（queued/sent/accepted）。unknown 记录本身不改写：
-// 设备若补发最终通知，它仍要能如实收敛成 succeeded/failed。
-func firmwareUpgradeBlockingStatuses(acknowledgeUnknown bool) []gbmodels.FirmwareUpgradeStatus {
-	if acknowledgeUnknown {
-		return []gbmodels.FirmwareUpgradeStatus{
-			gbmodels.FirmwareUpgradeQueued,
-			gbmodels.FirmwareUpgradeSent,
-			gbmodels.FirmwareUpgradeAccepted,
-		}
-	}
-	return []gbmodels.FirmwareUpgradeStatus{
-		gbmodels.FirmwareUpgradeQueued,
-		gbmodels.FirmwareUpgradeSent,
-		gbmodels.FirmwareUpgradeAccepted,
-		gbmodels.FirmwareUpgradeUnknown,
-	}
-}
-
-func hasActiveFirmwareUpgrade(tx *gorm.DB, deviceID uint, acknowledgeUnknown bool) (bool, error) {
+// hasActiveFirmwareUpgrade 决定"这台设备能不能重启"。
+//
+// 只算两类：设备确实可能还在执行的任务（排队/已发/已受理），以及一分钟内刚创建、
+// 结论还没回来的记录（防"刚点升级马上点重启"）。
+// ⛔ unknown 不永久阻塞：设备刷机时本来就不回最终结果，unknown 是常态。
+// 把它当"升级进行中"，这台设备就永久不能重启 —— 平台观测不到的东西，
+// 不该变成用户操作上的死路。
+func hasActiveFirmwareUpgrade(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
 	// Firmware upgrade migration is a runtime prerequisite for device-level
 	// maintenance. Query errors, including a missing table, stay fail-closed so
 	// a reboot can never slip through an upgrade state we failed to read.
 	var count int64
 	err := tx.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
-		Where("device_id = ? AND status IN ?", deviceID, firmwareUpgradeBlockingStatuses(acknowledgeUnknown)).Count(&count).Error
+		Where(
+			"device_id = ? AND (status IN ? OR (status = ? AND created_at >= ?))",
+			deviceID,
+			[]gbmodels.FirmwareUpgradeStatus{
+				gbmodels.FirmwareUpgradeQueued, gbmodels.FirmwareUpgradeSent, gbmodels.FirmwareUpgradeAccepted,
+			},
+			gbmodels.FirmwareUpgradeUnknown,
+			now.Add(-deviceRebootUpgradeGrace),
+		).Count(&count).Error
 	return count > 0, err
 }
 

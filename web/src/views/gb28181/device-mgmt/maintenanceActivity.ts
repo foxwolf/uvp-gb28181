@@ -35,17 +35,15 @@ export function isRebootPending(operation?: Reboot) {
 export function isUpgradeUnresolved(operation?: UpgradeOperation) {
   return !!operation && ["queued", "sent", "accepted", "unknown"].includes(operation.status);
 }
-/** 这条"结果未知"的升级是否已被人确认过（确认后不再阻塞新的升级/重启）。 */
-function isAcknowledged(state: Activity) {
-  // 确认只对「结果未知」有效。记录一旦变成 queued/sent/accepted（设备确实在跑），
-  // 确认立刻失效 —— 刷机中重启会打断升级，这道理不能用一次确认越过。
-  return (
-    !!state.acknowledgedUpgradeId &&
-    state.upgrade?.operationId === state.acknowledgedUpgradeId &&
-    String(state.upgrade?.status || "").toLowerCase() === "unknown"
-  );
+/**
+ * 设备确实可能还在跑升级（排队/已发/已受理）。
+ *
+ * ⛔ unknown 不算：设备刷机时本来就不回最终结果，unknown 是平台观测不到的常态，
+ * 不是"正在跑"的证据。把它当进行中，这台设备就永久升不了级、也永久不能重启。
+ */
+export function isUpgradeRunning(operation?: UpgradeOperation) {
+  return !!operation && ["queued", "sent", "accepted"].includes(operation.status);
 }
-
 // Page-owned state: closing a dialog does not change an operation's lifetime.
 export function createMaintenanceActivity(api = { listFirmwareUpgrades, listMaintenanceOperations }) {
   const devices = reactive<Record<number, Activity>>({});
@@ -112,20 +110,12 @@ export function createMaintenanceActivity(api = { listFirmwareUpgrades, listMain
     if (state.loading) return "正在核查设备维护状态，请稍候。";
     if (state.error) return "未能核查维护状态，请关闭后重新打开重试。";
     if (state.uncertain) return "上一次请求结果未知，请先核对维护记录，暂不要重复操作。";
-    if (action === "reboot" && isUpgradeBlocking(id)) return "升级任务尚未确认完成，暂不能重启设备。";
+    // 只拦"设备确实还在跑"的升级。unknown 不拦：设备刷机时本来就不回最终结果，
+    // 拿一个平台永远等不到的状态去堵用户，最后就是双双死锁（升级进不去、重启也不行）。
+    if (action === "reboot" && isUpgradeRunning(state.upgrade)) return "升级任务尚未完成，暂不能重启设备。";
     if (isRebootPending(state.reboot)) return "设备重启请求处理中，暂不能发起新的维护操作。";
-    if (action === "upgrade" && isUpgradeBlocking(id)) return "已有升级任务尚未确认完成，请查看当前任务或维护记录。";
+    if (action === "upgrade" && isUpgradeRunning(state.upgrade)) return "已有升级任务正在进行中，请查看当前任务或维护记录。";
     return "";
-  }
-  /** 这台设备是否有「尚未确认」的未知升级在挡着其他维护操作（重启/升级共用一道锁）。 */
-  function isUpgradeBlocking(id: number) {
-    const state = devices[id];
-    return !!state && isUpgradeUnresolved(state.upgrade) && !isAcknowledged(state);
-  }
-  /** 未知升级记录是否已被用户核对过（此时重启/升级请求要带 acknowledgeUnknown）。 */
-  function hasAcknowledgedUnknownUpgrade(id: number) {
-    const state = devices[id];
-    return !!state && isUpgradeUnresolved(state.upgrade) && isAcknowledged(state);
   }
   function label(id: number) {
     const state = devices[id];
@@ -155,8 +145,6 @@ export function createMaintenanceActivity(api = { listFirmwareUpgrades, listMain
     reason,
     label,
     isTracked,
-    isUpgradeBlocking,
-    hasAcknowledgedUnknownUpgrade,
     acknowledgedUpgradeId
   };
 }

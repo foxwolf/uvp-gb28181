@@ -279,12 +279,14 @@ describe("DeviceFirmwareUpgradePanel", () => {
     wrapper.unmount();
   });
 
-  it("tells the server that an unknown result was acknowledged", async () => {
+  it("lets a previously acknowledged unknown go straight to the form and submit", async () => {
     api.upgradeDeviceFirmware.mockResolvedValueOnce({ code: 0, message: "", data: operation({ status: "sent" }) });
     api.listFirmwareUpgrades.mockResolvedValue(response([operation({ status: "unknown" })]));
     const wrapper = mountPanel({ acknowledgedOperationId: "upgrade-op-1" });
     await flushPromises();
 
+    // 已确认过 ⇒ 直接进表单，不再退回任务页。
+    expect(wrapper.find("[data-testid='firmware-upgrade-form']").exists()).toBe(true);
     await wrapper.get("[data-testid='firmware-mode-switch']").trigger("click");
     await wrapper.vm.$nextTick();
 
@@ -295,10 +297,7 @@ describe("DeviceFirmwareUpgradePanel", () => {
     await wrapper.get("[data-testid='firmware-upgrade-confirm']").trigger("click");
     await flushPromises();
 
-    expect(api.upgradeDeviceFirmware).toHaveBeenCalledWith(
-      expect.any(Number),
-      expect.objectContaining({ acknowledgeUnknown: true, confirmed: true })
-    );
+    expect(api.upgradeDeviceFirmware).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({ confirmed: true }));
     wrapper.unmount();
   });
 

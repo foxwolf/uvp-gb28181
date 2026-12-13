@@ -234,12 +234,6 @@ export interface UpgradeOperation {
 export interface FirmwareUpgradeRequest {
   confirmed: true;
   idempotencyKey: string;
-  /**
-   * 用户已在「结果未知」的升级任务上点过确认（核对过记录、决定继续升级）。
-   * 后端把它当作"unknown 不算阻塞"，否则那条 unknown 记录会让这台设备永久升不了级。
-   * 真在跑（排队/已发/已受理）的任务仍然会被拒绝。
-   */
-  acknowledgeUnknown?: boolean;
   // 两条互斥的升级路径，两种模式各填一半：
   //   - 固件仓库模式：只填 firmwareId，版本/地址/厂商由后端按仓库记录补齐；
   //   - 手填模式：填 firmware + fileUrl + manufacturer，firmwareId 传空串。
@@ -574,16 +568,8 @@ export const listDevices = (params: DeviceQuery, options?: { showErrorMessage?: 
 export const getDevice = (id: number) =>
   http.request<BaseResult<DeviceVO>>("get", baseUrlApi(`gb28181/device-mgmt/device/${id}`));
 
-export const rebootDevice = (
-  id: number,
-  data: {
-    confirmed: true;
-    idempotencyKey: string;
-    // 用户已核对过该设备「结果未知」的升级记录：后端只拦真在跑的升级任务。
-    // 不传时 unknown 仍按「升级进行中」处理（拒绝重启）。
-    acknowledgeUnknown?: boolean;
-  }
-) => http.request<BaseResult<DeviceOperationResult>>("post", baseUrlApi(`gb28181/device-mgmt/device/${id}/reboot`), { data });
+export const rebootDevice = (id: number, data: { confirmed: true; idempotencyKey: string }) =>
+  http.request<BaseResult<DeviceOperationResult>>("post", baseUrlApi(`gb28181/device-mgmt/device/${id}/reboot`), { data });
 
 export const listMaintenanceOperations = (id: number, params: MaintenanceOperationsQuery = {}) =>
   http.request<BaseResult<PageResult<MaintenanceOperation>>>(

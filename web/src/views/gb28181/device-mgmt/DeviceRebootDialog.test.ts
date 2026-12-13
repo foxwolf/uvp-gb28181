@@ -46,13 +46,10 @@ type DialogOptions = {
   canReboot?: boolean;
   blockedReason?: string;
   result?: DeviceOperationResult | null;
-  upgradeUnknownBlocking?: boolean;
-  upgradeUnknownAcknowledged?: boolean;
   onDeviceUpdated?: (device: Device) => void;
   onOperationUpdated?: (result: DeviceOperationResult) => void;
   onViewRecords?: (operationId?: string) => void;
   onSubmissionUncertain?: () => void;
-  onUnknownUpgradeAcknowledged?: () => void;
 };
 
 function mountDialog(options: DialogOptions = {}) {
@@ -76,16 +73,13 @@ function mountDialog(options: DialogOptions = {}) {
   if (options.onOperationUpdated) attrs.onOperationUpdated = options.onOperationUpdated;
   if (options.onViewRecords) attrs.onViewRecords = options.onViewRecords;
   if (options.onSubmissionUncertain) attrs.onSubmissionUncertain = options.onSubmissionUncertain;
-  if (options.onUnknownUpgradeAcknowledged) attrs.onUnknownUpgradeAcknowledged = options.onUnknownUpgradeAcknowledged;
   return mount(DeviceRebootDialog, {
     props: {
       visible: true,
       device: options.device || onlineDevice,
       canReboot: options.canReboot ?? true,
       blockedReason: options.blockedReason || "",
-      result: options.result || null,
-      upgradeUnknownBlocking: options.upgradeUnknownBlocking ?? false,
-      upgradeUnknownAcknowledged: options.upgradeUnknownAcknowledged ?? false
+      result: options.result || null
     },
     attrs,
     global: { stubs }
@@ -210,44 +204,16 @@ describe("DeviceRebootDialog", () => {
     wrapper.unmount();
   });
 
-  it("opens an exit when an unknown upgrade blocks the reboot, and declares the acknowledgement upstream", async () => {
-    const onUnknownUpgradeAcknowledged = vi.fn();
-    const wrapper = mountDialog({
-      blockedReason: "升级任务尚未确认完成，暂不能重启设备。",
-      upgradeUnknownBlocking: true,
-      onUnknownUpgradeAcknowledged
-    });
+  it("posts immediately when the only upgrade record is a stale unknown", async () => {
+    // unknown 不再挡住重启：页面侧不会再传「升级任务尚未确认完成」这种 blockage。
+    const wrapper = mountDialog();
     await flushPromises();
-
-    expect(wrapper.text()).toContain("升级任务尚未确认完成");
-    expect(wrapper.get("[data-testid='device-reboot-confirm']").attributes("disabled")).toBeDefined();
-    const ack = wrapper.get("[data-testid='device-reboot-acknowledge']");
-    expect(ack.attributes("disabled")).toBeUndefined();
-
-    await ack.trigger("click");
-    expect(onUnknownUpgradeAcknowledged).toHaveBeenCalledTimes(1);
-    // 父组件随即清掉阻断：确认按钮可用，请求必须带上 acknowledgeUnknown，
-    // 否则后端仍按「升级进行中」拒绝。
-    await wrapper.setProps({ blockedReason: "", upgradeUnknownBlocking: false, upgradeUnknownAcknowledged: true });
-    await flushPromises();
-    expect(wrapper.find("[data-testid='device-reboot-acknowledge']").exists()).toBe(false);
-    expect(wrapper.text()).toContain("你已确认继续");
 
     await wrapper.get("[data-testid='device-reboot-confirm']").trigger("click");
     await flushPromises();
+
     expect(api.rebootDevice).toHaveBeenCalledTimes(1);
-    expect(api.rebootDevice.mock.calls[0][1]).toMatchObject({ confirmed: true, acknowledgeUnknown: true });
-    wrapper.unmount();
-  });
-
-  it("carries the acknowledgement when the upgrade was already confirmed before opening the dialog", async () => {
-    const wrapper = mountDialog({ upgradeUnknownAcknowledged: true });
-    await flushPromises();
-
-    await wrapper.get("[data-testid='device-reboot-confirm']").trigger("click");
-    await flushPromises();
-
-    expect(api.rebootDevice.mock.calls[0][1]).toMatchObject({ acknowledgeUnknown: true });
+    expect(api.rebootDevice.mock.calls[0][1]).toEqual({ confirmed: true, idempotencyKey: expect.any(String) });
     wrapper.unmount();
   });
 

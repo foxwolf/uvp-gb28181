@@ -557,9 +557,6 @@ async function confirmUpgrade() {
     const result = await upgradeDeviceFirmware(device.id, {
       confirmed: true,
       idempotencyKey: createIdempotencyKey(),
-      // 带上这个标记后端才肯放过"库里还躺着一条 unknown"的情况；
-      // 它只在用户点过「已核对结果，继续升级」之后为真，不会凭空放开。
-      acknowledgeUnknown: acknowledgedUnknown.value || acknowledgedOperationStillUnknown.value,
       ...payload
     });
     if (!isActive(version, device.id)) return;

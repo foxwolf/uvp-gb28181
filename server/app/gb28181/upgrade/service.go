@@ -93,15 +93,7 @@ type Request struct {
 	Manufacturer   string
 	ActorID        uint
 	ActorDeptID    uint
-	// AcknowledgeUnknown 表示调用方已人工核对过该设备「结果未知」的升级记录，
-	// 要求本次请求不再被那些 unknown 记录挡住。
-	//
-	// 为什么需要它：unknown 是平台侧"没拿到设备结论"的终局，设备若不补发最终通知
-	// 就永远是 unknown。把它算作"任务进行中"会让这台设备永久无法再升级
-	// （用户唯一能做的只剩翻记录）。放开又必须先有人确认过 —— 所以由调用方显式声明，
-	// 而不是平台自己猜。真在跑（queued/sent/accepted）的任务仍然照常拒绝。
-	AcknowledgeUnknown bool
-	Cascade            *CascadeBinding
+	Cascade        *CascadeBinding
 }
 
 type Service struct {
@@ -299,13 +291,32 @@ func runningUpgradeStatuses() []gbmodels.FirmwareUpgradeStatus {
 }
 
 // upgradeBlockingStatuses 决定"能不能给这台设备再发一次升级"。
-// 默认把 unknown 也算阻塞（多发一条升级可能造成重复刷机）；只有调用方
-// 显式声明已核对过未知结果时，才只拦真在跑的任务。
-func upgradeBlockingStatuses(acknowledgeUnknown bool) []gbmodels.FirmwareUpgradeStatus {
-	if acknowledgeUnknown {
-		return runningUpgradeStatuses()
-	}
-	return activeUpgradeStatuses()
+//
+// 只算设备确实可能还在执行的任务（排队/已发/已受理）。
+// ⛔ 不要把 unknown 加回来：设备刷机时本来就不回最终结果，unknown 是常态而不是
+// "正在跑"的证据。把它当成进行中，这台设备就永久升不了级 —— 用户只剩翻记录一条路。
+// 防连点交给 upgradeRecentWindow 的时间窗，不靠一个永远不会自己消失的状态。
+func upgradeBlockingStatuses() []gbmodels.FirmwareUpgradeStatus {
+	return runningUpgradeStatuses()
+}
+
+// upgradeRecentWindow 是"刚发出去、结果还没落地"的观察窗：
+// 一分钟内的记录仍然挡住重复下发，避免同一次点击被连成两条升级。
+const upgradeRecentWindow = time.Minute
+
+// hasBlockingDeviceUpgrade 汇总一次升级的阻塞判定：
+// 真在跑的任务，或一分钟内刚创建、结论还没回来的任务。
+func hasBlockingDeviceUpgrade(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
+	var count int64
+	err := tx.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
+		Where(
+			"device_id = ? AND (status IN ? OR (status = ? AND created_at >= ?))",
+			deviceID,
+			upgradeBlockingStatuses(),
+			gbmodels.FirmwareUpgradeUnknown,
+			now.Add(-upgradeRecentWindow),
+		).Count(&count).Error
+	return count > 0, err
 }
 
 func hasRecentDeviceReboot(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
@@ -486,7 +497,13 @@ func (s *Service) execute(ctx context.Context, target Target, request Request, a
 		}
 		var active int64
 		if err := tx.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
-			Where("device_id = ? AND status IN ?", device.ID, upgradeBlockingStatuses(request.AcknowledgeUnknown)).Count(&active).Error; err != nil {
+			Where(
+				"device_id = ? AND (status IN ? OR (status = ? AND created_at >= ?))",
+				device.ID,
+				upgradeBlockingStatuses(),
+				gbmodels.FirmwareUpgradeUnknown,
+				s.now().Add(-upgradeRecentWindow),
+			).Count(&active).Error; err != nil {
 			return err
 		}
 		if active > 0 {
