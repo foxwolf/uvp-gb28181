@@ -471,6 +471,28 @@ describe("cascade business-group manager", () => {
     wrapper.unmount();
   });
 
+  it.each([0, 1, 9, 10])("keeps the shared list pager visible with %i channels", async count => {
+    const data = baseData();
+    data.channels = Array.from({ length: count }, (_, i) => ({ ...data.channels[0], sourceChannelId: i + 1 }));
+    api.get.mockResolvedValue(data);
+    const wrapper = mountManager();
+    await flushPromises();
+    expect(wrapper.find(".business-group-pagination .arco-pagination").exists()).toBe(true);
+    expect(wrapper.getComponent(Pagination).props()).toMatchObject({ total: count, current: 1, pageSize: 10 });
+    wrapper.unmount();
+  });
+
+  it("keeps the pager when preview filters produce no matches", async () => {
+    const wrapper = mountManager();
+    await flushPromises();
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await wrapper.get(".filters input").setValue("不存在的通道");
+    await flushPromises();
+    expect(wrapper.findAll(".shared-row")).toHaveLength(0);
+    expect(wrapper.getComponent(Pagination).props("total")).toBe(0);
+    wrapper.unmount();
+  });
+
   it("uses the chosen page size for shared rows, page selection and directory location", async () => {
     const data = baseData();
     data.channels = Array.from({ length: 23 }, (_, i) => ({
