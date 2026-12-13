@@ -95,7 +95,9 @@ function mountPanel(state = createDirectoryState(), selectedDeviceId: number | n
     props: { modelValue: state, selectedDeviceId },
     global: {
       stubs: {
-        "a-spin": { template: "<div><slot /></div>" },
+        // a-spin 只关心「遮罩有没有亮」：把 loading 落到 data-loading 上，
+        // 用例才能断言「后台增量同步转圈但**不**亮遮罩」这条契约。
+        "a-spin": { props: ["loading"], template: '<div :data-loading="String(loading)"><slot /></div>' },
         // 提示从原生 title 换成了 a-tooltip（原生 title 在暗色下是刺眼的浏览器灰块，
         // 且任何 CSS 都改不动）。stub 把 content 落到 data-tooltip 上，好让用例继续
         // 断言「目录编码只在提示里出现、行内不显示」这条契约。
@@ -382,6 +384,51 @@ describe("DirectoryPanel", () => {
 
     expect(wrapper.find('[data-node-key="device:31"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("山东省");
+    wrapper.unmount();
+  });
+
+  it("keeps the refresh icon spinning for a minimum time even when the request is instant", async () => {
+    const wrapper = mountPanel();
+    await flushPromises();
+    const icon = () => wrapper.get("[aria-label='刷新目录'] svg").classes();
+    const mask = () => wrapper.get(".directory-tree-wrap").attributes("data-loading");
+    expect(icon()).not.toContain("spin");
+
+    // 接口是 mock：几十毫秒就回来。若严格跟着 loading 走，图标只会闪一下，
+    // 用户看到的就是「点了没反应」——所以要有人为撑住的最短可见时长（600ms）。
+    await wrapper.get("[aria-label='刷新目录']").trigger("click");
+    await flushPromises();
+    expect(icon()).toContain("spin");
+    expect(mask()).toBe("true");
+    expect(wrapper.get("[aria-label='刷新目录']").attributes("aria-busy")).toBe("true");
+
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(icon()).not.toContain("spin");
+    expect(mask()).toBe("false");
+    expect(wrapper.get("[aria-label='刷新目录']").attributes("aria-busy")).toBe("false");
+    wrapper.unmount();
+  });
+
+  it("spins the icon for background syncs without dimming the tree", async () => {
+    const wrapper = mountPanel();
+    await flushPromises();
+    const icon = () => wrapper.get("[aria-label='刷新目录'] svg").classes();
+    const mask = () => wrapper.get(".directory-tree-wrap").attributes("data-loading");
+    const delta = deferred<any>();
+    listDirectoryTree.mockReturnValueOnce(delta.promise);
+
+    const syncing = (wrapper.vm as any).sync();
+    await wrapper.vm.$nextTick();
+    // 10s 轮询的增量同步：图标转起来给「还在同步」的暗示，但⛔ 不能亮遮罩 ——
+    // 每 10 秒把树盖一层灰，用户点目录会被打断。
+    expect(icon()).toContain("spin");
+    expect(mask()).toBe("false");
+
+    delta.resolve({ code: 0, data: { reset: true, revision: "v9", list: administrativeTree } });
+    await syncing;
+    await flushPromises();
+    expect(icon()).not.toContain("spin");
+    expect(mask()).toBe("false");
     wrapper.unmount();
   });
 });

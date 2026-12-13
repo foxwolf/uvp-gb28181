@@ -30,6 +30,22 @@ const emit = defineEmits<{
 }>();
 
 const loading = ref(false);
+/**
+ * 后台增量同步（父页面 10s 轮询调的 `sync()`）在飞。
+ * 只驱动刷新图标的转圈，**不许**进来驱动遮罩 —— 每 10 秒把目录树盖一层灰
+ * 等于打断了用户正在的点击（与列表的 `rowsLoading` / `rowsRefreshing` 同一套分法）。
+ */
+const refreshing = ref(false);
+let backgroundLoads = 0;
+/**
+ * ⛔ 转圈必须有**最短可见时长**：目录接口在内网常常几十毫秒就返回，
+ * `loading` 只在那一瞬为 true —— 用户看到的结论就是「点了没反应，图标一动不动」。
+ * 只给「用户主动点刷新」撑住（见 refresh()）；切目录类型/搜索重载本身有内容变化，
+ * 不额外拖时间。
+ */
+const REFRESH_MIN_SPIN_MS = 600;
+let loadingClearTimer: ReturnType<typeof setTimeout> | undefined;
+let loadingVisibleUntil = 0;
 const trees = ref<Record<DirectoryView, DirectoryNode[]>>({ administrative: [], department: [], business: [] });
 const loaded = ref<Record<DirectoryView, boolean>>({ administrative: false, department: false, business: false });
 const requestTokens: Record<DirectoryView, number> = { administrative: 0, department: 0, business: 0 };
@@ -76,6 +92,9 @@ watch(
 onBeforeUnmount(() => {
   disposed = true;
   clearTimeout(filterTimer);
+  clearTimeout(loadingClearTimer);
+  loadingClearTimer = undefined;
+  backgroundLoads = 0;
 });
 
 watch(
@@ -173,13 +192,46 @@ function setExpanded(keys: string[]) {
   });
 }
 
-async function load(view: DirectoryView, force = false, background = false) {
+/**
+ * 收掉这一轮的可见加载态。
+ *
+ * ⛔ 不能直接 `loading.value = false`：手动刷新那条路径要求「图标至少转够
+ * REFRESH_MIN_SPIN_MS」，否则请求一快就等于没给反馈（见文件头的 REFRESH_MIN_SPIN_MS 注释）。
+ * 延时回调里必须再校一次 token —— 期间可能已经有更新的一轮接手，
+ * 拿老轮次去清会把新一轮的转圈/遮罩提前掐掉。
+ */
+function settleLoading(token: number) {
+  if (token !== loadingToken) return;
+  if (loadingVisibleUntil > Date.now()) {
+    loadingClearTimer = setTimeout(() => {
+      loadingClearTimer = undefined;
+      if (token === loadingToken) loading.value = false;
+    }, loadingVisibleUntil - Date.now());
+    return;
+  }
+  loading.value = false;
+}
+
+async function load(view: DirectoryView, force = false, background = false, minVisibleMs = 0) {
   if (disposed || (background && (pending.has(view) || filterTimer))) return;
   if (loaded.value[view] && !force) return;
   const requestToken = ++requestTokens[view];
   const currentLoadingToken = ++loadingToken;
   const firstLoad = !loaded.value[view];
-  if (!background || firstLoad) loading.value = true;
+  const visible = !background || firstLoad;
+  const silentSync = background && !firstLoad;
+  if (visible) {
+    // 新一轮可见加载：把上一轮遗留的收尾定时器作废（token 已变，它自己也会空转，
+    // 这里显式清掉只是别让它白挂一个 timer）。
+    clearTimeout(loadingClearTimer);
+    loadingClearTimer = undefined;
+    loadingVisibleUntil = minVisibleMs > 0 ? Date.now() + minVisibleMs : 0;
+    loading.value = true;
+  }
+  if (silentSync) {
+    backgroundLoads += 1;
+    refreshing.value = true;
+  }
   pending.add(view);
   try {
     const response = await listDirectoryTree(view, { ...props.resourceFilter, sync: 1, since: revisions[view] });
@@ -227,7 +279,11 @@ async function load(view: DirectoryView, force = false, background = false) {
     }
   } finally {
     if (requestToken === requestTokens[view]) pending.delete(view);
-    if (currentLoadingToken === loadingToken) loading.value = false;
+    if (silentSync) {
+      backgroundLoads = Math.max(0, backgroundLoads - 1);
+      refreshing.value = backgroundLoads > 0;
+    }
+    if (visible) settleLoading(currentLoadingToken);
   }
 }
 
@@ -267,7 +323,9 @@ function nodeTitle(node: DirectoryNode) {
 }
 
 async function refresh(view: DirectoryView = props.modelValue.view) {
-  await load(view, true);
+  // 手动刷新：请求再快也把转圈撑到 REFRESH_MIN_SPIN_MS，否则图标只闪一下就停，
+  // 看起来和「点了没反应」没区别。
+  await load(view, true, false, REFRESH_MIN_SPIN_MS);
 }
 
 async function sync() {
@@ -301,8 +359,17 @@ onMounted(() => load(props.modelValue.view));
           </span>
         </a-tooltip>
         <a-tooltip content="刷新目录">
-          <button class="icon-button uvp-refresh-btn" type="button" aria-label="刷新目录" @click="refresh()">
-            <RefreshCcw :size="13" :class="{ spin: loading }" />
+          <!-- 转圈由两个状态驱动：`loading`（可见加载：首进/切类型/手动刷新/搜索重载）
+               与 `refreshing`（后台 10s 增量同步，无遮罩）。只绑 loading 的话，
+               每分钟那 6 次同步、以及几十毫秒就返回的手动刷新都看不到任何反馈。 -->
+          <button
+            class="icon-button uvp-refresh-btn"
+            type="button"
+            aria-label="刷新目录"
+            :aria-busy="loading || refreshing"
+            @click="refresh()"
+          >
+            <RefreshCcw :size="13" :class="{ spin: loading || refreshing }" />
           </button>
         </a-tooltip>
       </div>
@@ -721,7 +788,11 @@ onMounted(() => load(props.modelValue.view));
   color: var(--uvp-text-tertiary);
 }
 .spin {
-  animation: directory-spin 0.9s linear infinite;
+  transform-origin: center;
+
+  /* 0.7s 一圈：配合刷新时最短 600ms 的可见时长，至少能看出「转了将近一整圈」。
+     0.9s 那种慢转会让人以为动画卡住了。 */
+  animation: directory-spin 0.7s linear infinite;
 }
 
 @keyframes directory-spin {
