@@ -11,7 +11,31 @@ describe("cascade platform editor layout", () => {
   it("shows sharing mode as a summary and directs changes to the resource workspace", () => {
     expect(source).not.toContain('v-model="form.publishGroup"');
     expect(source).toContain('form.publishGroup ? "按照目录共享" : "按照通道共享"');
-    expect(source).toContain("共享方式请在“共享与目录”页面切换并保存");
+    expect(source).toContain("保存后可在“共享与目录”中调整共享方式和通道");
+  });
+  it("separates publishing, upstream permissions and registration without changing the switch bindings", () => {
+    const step = source.slice(
+      source.indexOf('<section v-show="editorStep === 4"'),
+      source.indexOf('<section v-show="editorStep === 5"')
+    );
+    const groups = [
+      ["传输设置", ["catalogBatchSize", "maxStreams", "rtcpKeepalive"]],
+      ["目录发布", ["publishPlatform", "publishCivil", "autoPushCatalog"]],
+      [
+        "上级权限",
+        ["ptzEnabled", "recordingEnabled", "deviceControlEnabled", "configEnabled", "maintenanceEnabled", "upgradeEnabled"]
+      ],
+      ["启用级联", ["enabled"]]
+    ] as const;
+    const sections = step.split('role="group"').slice(1);
+    expect(sections).toHaveLength(groups.length);
+    groups.forEach(([name, fields], index) => {
+      expect(sections[index]).toContain(`aria-label="${name}"`);
+      for (const field of fields) expect(sections[index]).toContain(`v-model="form.${field}"`);
+    });
+    expect(step.match(/<a-switch /g)).toHaveLength(11);
+    expect(step).toContain("维护权限包含设备重启和存储卡格式化，升级会影响整机");
+    expect(step).toContain('form.enabled ? "保存后向上级平台注册" : "仅保存配置，暂不注册"');
   });
   it("edits and confirms catalog automation, recording authorization and RTCP without codec policy", () => {
     for (const [field, label] of [

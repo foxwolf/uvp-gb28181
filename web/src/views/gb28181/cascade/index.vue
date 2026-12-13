@@ -391,8 +391,8 @@
         </section>
 
         <section v-show="editorStep === 4" class="form-section">
-          <div class="form-grid">
-            <a-form-item label="每批目录条数" required>
+          <div class="publish-grid" role="group" aria-label="传输设置">
+            <a-form-item label="每批目录条数" required help="每次发送的目录项数量。">
               <a-select v-model="form.catalogBatchSize">
                 <a-option
                   v-if="editing && !CASCADE_CATALOG_BATCH_SIZES.includes(editing.catalogBatchSize)"
@@ -407,37 +407,53 @@
             <a-form-item label="最大并发流" help="0 表示不限制并发流。"
               ><s-number-field ref="maxStreamsField" v-model="form.maxStreams" :min="0" :max="10000" required
             /></a-form-item>
+            <a-form-item label="RTCP 保活" help="适用于 UDP 媒体传输。">
+              <a-switch v-model="form.rtcpKeepalive" aria-label="RTCP 保活" />
+            </a-form-item>
           </div>
-          <div class="switch-grid">
-            <label><span>发布平台目录</span><a-switch v-model="form.publishPlatform" /></label>
-            <label><span>发布行政区划</span><a-switch v-model="form.publishCivil" /></label>
-            <label>
-              <span>共享方式</span>
-              <a-tag size="small" :color="form.publishGroup ? 'blue' : 'gray'">{{
-                form.publishGroup ? "按照目录共享" : "按照通道共享"
-              }}</a-tag>
-            </label>
-            <label><span>允许云台控制</span><a-switch v-model="form.ptzEnabled" /></label>
-            <label title="允许上级对已共享通道执行录像启停、布撤防和报警复位"
-              ><span>允许录像/报警控制</span><a-switch v-model="form.deviceControlEnabled"
-            /></label>
-            <label title="独立授权设备重启与存储卡格式化；默认关闭"
-              ><span>允许维护类控制</span><a-switch v-model="form.maintenanceEnabled"
-            /></label>
-            <label title="允许上级修改已共享通道及其所属设备的国标配置"
-              ><span>允许设备配置</span><a-switch v-model="form.configEnabled"
-            /></label>
-            <label title="允许上级通过共享通道升级其所属整机；默认关闭"
-              ><span>允许设备升级</span><a-switch v-model="form.upgradeEnabled"
-            /></label>
-            <label><span>自动推送目录</span><a-switch v-model="form.autoPushCatalog" /></label>
-            <label><span>允许录像查询与回放</span><a-switch v-model="form.recordingEnabled" /></label>
-            <label><span>RTCP 保活</span><a-switch v-model="form.rtcpKeepalive" /></label>
-            <label><span>启用级联</span><a-switch v-model="form.enabled" /></label>
+          <div class="publish-group" role="group" aria-label="目录发布">
+            <div class="publish-heading">
+              <strong><FolderTree :size="16" />目录发布</strong>
+              <a-tooltip content="目录共享需先建立业务根和虚拟组织，未归类通道仍保留共享。">
+                <a-tag size="small" color="blue">{{ form.publishGroup ? "按照目录共享" : "按照通道共享" }}</a-tag>
+              </a-tooltip>
+              <span>保存后可在“共享与目录”中调整共享方式和通道</span>
+            </div>
+            <div class="switch-grid">
+              <label><span>发布平台目录</span><a-switch v-model="form.publishPlatform" /></label>
+              <label><span>发布行政区划</span><a-switch v-model="form.publishCivil" /></label>
+              <label title="注册成功后主动向上级平台推送目录"
+                ><span>自动推送目录</span><a-switch v-model="form.autoPushCatalog"
+              /></label>
+            </div>
           </div>
-          <a-alert type="info" class="cascade-publish-group-hint">
-            共享方式请在“共享与目录”页面切换并保存；目录共享需先建立业务根和虚拟组织，未归类通道仍保留共享。
-          </a-alert>
+          <div class="publish-group" role="group" aria-label="上级权限">
+            <div class="publish-heading">
+              <strong><ShieldCheck :size="16" />上级权限</strong>
+              <span>维护权限包含设备重启和存储卡格式化，升级会影响整机</span>
+            </div>
+            <div class="switch-grid">
+              <label><span>云台控制</span><a-switch v-model="form.ptzEnabled" /></label>
+              <label><span>录像查询与回放</span><a-switch v-model="form.recordingEnabled" /></label>
+              <label title="允许上级对已共享通道执行录像启停、布撤防和报警复位">
+                <span>录像与报警控制</span><a-switch v-model="form.deviceControlEnabled" />
+              </label>
+              <label title="允许上级修改已共享通道及其所属设备的国标配置">
+                <span>设备配置</span><a-switch v-model="form.configEnabled" />
+              </label>
+              <label title="独立授权设备重启与存储卡格式化，默认关闭">
+                <span>设备维护</span><a-switch v-model="form.maintenanceEnabled" />
+              </label>
+              <label title="允许上级通过共享通道升级其所属整机；默认关闭">
+                <span>设备升级</span><a-switch v-model="form.upgradeEnabled" />
+              </label>
+            </div>
+          </div>
+          <div class="publish-activation" role="group" aria-label="启用级联">
+            <strong>启用级联</strong>
+            <span>{{ form.enabled ? "保存后向上级平台注册" : "仅保存配置，暂不注册" }}</span>
+            <a-switch v-model="form.enabled" aria-label="启用级联" />
+          </div>
         </section>
         <section v-show="editorStep === 5" class="cascade-confirm">
           <a-form-item
@@ -697,6 +713,7 @@ import {
   Building2,
   CircleCheck,
   Fingerprint,
+  FolderTree,
   ListVideo,
   Link2,
   Plus,
@@ -704,6 +721,7 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   TriangleAlert
@@ -1389,17 +1407,53 @@ onUnmounted(() => {
 .media-settings[open] summary span {
   display: none;
 }
+.publish-grid,
 .switch-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 32px;
+}
+.publish-group {
+  margin-block: 16px;
+}
+.publish-heading,
+.publish-activation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--color-text-2);
+}
+.publish-heading {
+  margin-bottom: 6px;
+}
+.publish-heading strong,
+.publish-activation strong {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  color: var(--color-text-1);
+}
+.publish-heading svg {
+  color: rgb(var(--primary-6));
 }
 .switch-grid label {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 36px;
-  padding: 0 10px;
+  cursor: pointer;
+}
+.publish-activation {
+  padding: 12px 14px;
+  background: var(--color-fill-1);
+  border-radius: 8px;
+}
+.publish-activation :deep(.arco-switch) {
+  margin-left: auto;
 }
 .cascade-confirm {
   display: flex;
@@ -1481,7 +1535,26 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+@media (width <= 760px) {
+  .cascade-editor-steps :deep(.arco-steps-item:not(:last-child)) {
+    flex: 1 0 auto;
+    margin-right: 6px;
+  }
+  .cascade-editor-steps :deep(.arco-steps-item-node) {
+    margin-right: 6px;
+  }
+  .cascade-editor-steps :deep(.arco-steps-item:not(.arco-steps-item-active) .arco-steps-item-title) {
+    padding-right: 0;
+    font-size: 0;
+  }
+}
+
 @media (width <= 680px) {
+  .publish-grid,
+  .switch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
   .cascade-confirm-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1514,6 +1587,7 @@ onUnmounted(() => {
     width: 100%;
   }
   .form-grid,
+  .publish-grid,
   .switch-grid {
     grid-template-columns: 1fr;
   }
