@@ -30,7 +30,7 @@
 
 ---
 
-**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本 **v1.1.33**，版本号唯一来源为根目录 [`VERSION`](VERSION)。
+**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本 **v1.2.0**，版本号唯一来源为根目录 [`VERSION`](VERSION)。
 
 ## 在线体验
 
@@ -56,13 +56,11 @@
 | **信令成功但没画面，能定位到哪一环** | SIP 追踪 + 流探针 + 前端 SIP 日志，把一次业务拆成 7 个可验证环节（见[可观测链路](#可观测链路)） |
 | **部署有文档背书** | Linux / Windows 绿色包解压即用（SQLite + 内置 Redis + ZLM + nginx + ffmpeg 全随包），65 个端口逐个归属见 [`PORTS.md`](deploy/standalone/PORTS.md) |
 | **2022 是按字段分支实现的** | `X-GB-Ver` 协商、PTZType string 化、SecurityLevelCode 仅 2022——不是贴个徽章 |
-| **开放接口可直接对接** | `/openapi/v1/*` 共 **106 个操作**（HMAC-SHA256 签名），Java / Python / Go SDK 在独立仓库 [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
+| **开放接口可直接对接** | `/openapi/v1/*` 共 **121 个操作**（106 设备业务 + 15 拉流/推流接入管理，HMAC-SHA256 签名），Java / Python 零依赖 / Go SDK 与 Postman/Apifox 自动签名集合见 [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
 
 **诚实说明**：本仓库不含负载测试报告与容量数字，容量取决于设备规模、并发观看、码率与媒体节点配置，评估方法见官网[资源测算](https://uvplatform.com/sizing/uvp-gb28181)。媒体节点支持 ONVIF 拉流（ZLMediaKit 提供），平台本身不做 ONVIF 设备接入。
 
 ## 快速上手（3 步出画面）
-
-<!-- TODO-VERIFY: “5 分钟出画面”需在干净环境实测确认（计划 Q1-4），以下命令本身与现有部署文档一致 -->
 
 **第 1 步 — 起平台（Docker Compose，host 网络）**
 
@@ -174,16 +172,17 @@ flowchart TB
 4. 平台向前端返回播放地址与会话状态，EasyPlayer.js 在浏览器中播放。
 5. 播放失败时，结合 SIP 会话、设备状态、媒体注册、流探针与节点状态逐层判断问题位置。
 
-## 配套模拟器与生态
+## 配套模拟器与 UVP 开源生态
 
 | 项目 | 角色 | 什么时候用 |
 | --- | --- | --- |
-| **UVP-GB28181**（本项目） | 国标上级平台（服务端） | 需要一套能接入、管理、分发视频的平台 |
-| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) | 手机端单设备模拟器（Android / iOS） | 手边只有手机、出差现场，先跑通一条注册 → 点播 → 回放链路 |
-| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop) | 桌面端单设备模拟器 + 万级压测工具 | 办公室 / 机房长时间联调、抠协议细节、测平台承载上限 |
-| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) | OpenAPI 接入套件（Java / Python / Go SDK） | 第三方系统对接平台 |
+| **UVP-GB28181**（本项目） | 国标上级平台（Go + Vue 3 + ZLM） | 需要一套可观测、开箱即用的 GB/T 28181-2016/2022 接入与管理平台 |
+| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)） | 手机端单设备模拟器（Android / iOS） | 手边只有手机、出差现场，扫码快速跑通注册 → 点播 → 回放全链路 |
+| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)） | 桌面端模拟器 + 万级压测工具（Rust + Tauri 2） | 办公室 / 机房长时间联调、215/216 多级目录、摸底上级平台承载上限 |
+| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)） | OpenAPI v1 接入套件（121 接口 · Python/Java/Go + Postman/Apifox） | 业务系统、AI 视觉分析网关或指挥大屏免抓包对接国标平台 |
+| [ZLMediaKit-UVP](https://github.com/Frank-Coding97/ZLMediaKit-UVP)（[Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)） | 配套流媒体服务分支（基于 ZLMediaKit） | 需要与 UVP-GB28181 同步基线的流媒体节点源码构建与私有化定制 |
 
-三者遵循同一套 GB/T 28181 协议语义，可以互相注册联调；模拟器也可直接对接 WVP-Pro、EasyGBS、LiveGBS 等第三方国标平台。
+核心平台与两款模拟器遵循同一套 GB/T 28181 协议语义，可以互相注册联调；模拟器也可直接对接 WVP-Pro、EasyGBS、LiveGBS 等第三方国标平台。
 
 ## 部署与限制（先说清楚）
 
@@ -192,7 +191,7 @@ flowchart TB
 - **首次启动**约 1 分钟建库，之后强制改密 + 引导页录入 SIP 配置；SIP 关键项存在 `gb_sip_config` 表里而非配置文件。
 - **默认 HTTP 明文**，首次访问 `http://<本机IP>:51000`；HTTPS 需登录后手动开启（自签证书随包）。
 - **Windows 包**解压目录不能含中文与空格；Windows 端口段 15500–15564 与 Linux 不同。
-- **多库不完全对等**：SQL Server 在线升级当前版本不自动执行其备份或在线升级，推广时不把三库说成完全对等。
+- **多库能力说明**：当前版本暂不自动执行 SQL Server 的在线备份与在线升级；大规模生产环境推荐 MySQL / PostgreSQL，轻量单机交付可直接使用内置 SQLite。
 - **源码运行门槛**：Go 1.25 + Node 18.12 + pnpm 8.7；后端不服务 SPA，开发要同时起 8280 与 5177 两个端口；只想「先跑起来看看」请用绿色包。
 
 ## 常见问题
@@ -209,7 +208,7 @@ flowchart TB
 
 ## 版本与发布
 
-- 版本号唯一来源为根目录 `VERSION`，前后端版本需与其一致；当前 **v1.1.33**（2026-12-01）。
+- 版本号唯一来源为根目录 `VERSION`，前后端版本需与其一致；当前 **v1.2.0**（以 [`VERSION`](VERSION) 为准）。
 - 每个版本的升版说明写在 `docs/releases/v<版本号>.md`，发布脚本会原样写入 Gitee / GitHub Release 与官网升级日志。
 - 升版说明共 25 份，缺 v1.1.1–v1.1.4、v1.1.8–v1.1.11，版本历史有断档，补不上的会注明原因。
 - 发布流程由 `scripts/publish-release.mjs` 与 `scripts/publish-upgrade-release.mjs` 驱动；仓库同时维护 Gitee 与 GitHub 两个远程，发版需两边同步；每次发版打 tag（`vX.Y.Z`）+ 写 CHANGELOG。
@@ -227,9 +226,15 @@ scripts/quality-gate.sh --full   # 完整档：追加 vue-tsc 类型检查与全
 
 ## 提问与反馈
 
-遇到 Bug、想要新功能、做平台兼容性反馈，欢迎提 [Issue](https://gitee.com/Frank-Coding97/uvp-gb28181/issues)（GitHub 侧也有 [Issues](https://github.com/Frank-Coding97/uvp-gb28181/issues)）。把 SIP 报文片段、平台类型与复现步骤一起贴出来，排查会快很多；讨论留在 Issue 区也方便后来的人检索。目标首次回复时间 < 24 小时。
+遇到 Bug、想要新功能、做平台兼容性反馈，欢迎提 [Gitee Issue](https://gitee.com/Frank-Coding/uvp-gb28181/issues) 或 [GitHub Issue](https://github.com/Frank-Coding97/uvp-gb28181/issues)。把 SIP 报文片段、平台类型与复现步骤一起贴出来，排查会快很多；讨论留在 Issue 区也方便后来的人检索。目标首次回复时间 < 24 小时。
 
-项目相关的技术问题会在 Issue 区一起讨论。技术合作、二次开发、设备与协议适配、私有化部署或疑难问题排查方面的需求，同样欢迎通过 Issue 联系。
+### 企业支持与商业合作
+
+UVP-GB28181 开源版本永久遵循 MIT 协议免费使用。如果您的团队在项目交付中有以下进阶需求，欢迎联系交流：
+
+- **高并发集群与架构调优**：多 ZLMediaKit 媒体节点调度、跨网段/NAT 穿透与复杂防火墙落地；
+- **行业定制与协议适配**：非标摄像机/NVR 兼容适配、多级国标平台级联定制、国产化/信创环境部署；
+- **AI 视觉分析与业务集成**：结合 OpenAPI v1 对接 AI 视觉分析网关、指挥调度大屏或既有业务系统二次开发。
 
 ## 关于作者
 
