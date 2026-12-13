@@ -89,7 +89,7 @@ describe("级联快速接入与原表单集成", () => {
   });
   afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()));
 
-  it("识别不创建记录，确认时提交正确上下级身份并启用注册，发布授权仍关闭", async () => {
+  it("识别不创建记录，确认时提交正确上下级身份并默认开启全部发布和权限开关", async () => {
     const wrapper = render();
     await identify(wrapper);
     expect(api.createCascadePlatform).not.toHaveBeenCalled();
@@ -116,13 +116,43 @@ describe("级联快速接入与原表单集成", () => {
         mediaAdvertiseIp: "",
         authUsername: local.serverId,
         enabled: true,
-        publishPlatform: false,
-        publishCivil: false,
+        publishPlatform: true,
+        publishCivil: true,
         publishGroup: false,
-        ptzEnabled: false
+        ptzEnabled: true,
+        recordingEnabled: true,
+        deviceControlEnabled: true,
+        configEnabled: true,
+        maintenanceEnabled: true,
+        upgradeEnabled: true,
+        autoPushCatalog: true,
+        rtcpKeepalive: true
       })
     );
     expect(api.resolveCascadeQuickAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("编辑保留已关闭的开关，未返回的旧版权限也不会自动打开", async () => {
+    const wrapper = render();
+    const vm = wrapper.vm as any;
+    const disabled = {
+      enabled: false,
+      publishPlatform: false,
+      publishCivil: false,
+      ptzEnabled: false,
+      recordingEnabled: false,
+      deviceControlEnabled: false,
+      configEnabled: false,
+      maintenanceEnabled: false,
+      upgradeEnabled: false,
+      autoPushCatalog: false,
+      rtcpKeepalive: false
+    };
+    await vm.openEdit({ ...vm.form, ...disabled, maintenanceEnabled: undefined, upgradeEnabled: undefined });
+    expect(vm.buildInput()).toMatchObject(disabled);
+    await vm.openCreate();
+    expect(vm.form.enabled).toBe(true);
+    expect(vm.form.maintenanceEnabled).toBe(true);
   });
 
   it("新增时按协议推荐批次，手动改过后保留选择，再次新增时恢复自动", async () => {

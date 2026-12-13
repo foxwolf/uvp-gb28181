@@ -443,10 +443,10 @@
               <label title="允许上级修改已共享通道及其所属设备的国标配置">
                 <span>设备配置</span><a-switch v-model="form.configEnabled" />
               </label>
-              <label title="独立授权设备重启与存储卡格式化，默认关闭">
+              <label title="允许上级重启设备和格式化存储卡">
                 <span>设备维护</span><a-switch v-model="form.maintenanceEnabled" />
               </label>
-              <label title="允许上级通过共享通道升级其所属整机；默认关闭">
+              <label title="允许上级通过共享通道升级其所属整机">
                 <span>设备升级</span><a-switch v-model="form.upgradeEnabled" />
               </label>
             </div>
@@ -834,8 +834,6 @@ async function openQuickAccess() {
   if (!canManage.value) return;
   if (!(await openCreate())) return;
   quickMode.value = true;
-  // 快速接入的确认操作包含注册；资源发布和控制授权仍沿用默认关闭。
-  form.enabled = true;
 }
 function nextEditorStep() {
   const errors = validateCascadeStep(form, editorStep.value, editing.value?.catalogBatchSize);

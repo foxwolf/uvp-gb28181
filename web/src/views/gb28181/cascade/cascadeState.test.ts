@@ -26,15 +26,20 @@ describe("cascade platform state", () => {
     expect(cascadeRuntimeSyncPending(null)).toBe(false);
   });
 
-  it("keeps automatic catalog publication, recording authorization and RTCP opt-in", () => {
+  it("新建平台默认打开目录与发布的 11 个开关，仍按通道共享", () => {
     expect(defaultCascadePlatform()).toMatchObject({
-      autoPushCatalog: false,
-      recordingEnabled: false,
-      rtcpKeepalive: false,
-      configEnabled: false,
-      upgradeEnabled: false,
-      deviceControlEnabled: false,
-      maintenanceEnabled: false
+      publishGroup: false,
+      publishPlatform: true,
+      publishCivil: true,
+      autoPushCatalog: true,
+      ptzEnabled: true,
+      recordingEnabled: true,
+      deviceControlEnabled: true,
+      configEnabled: true,
+      maintenanceEnabled: true,
+      upgradeEnabled: true,
+      rtcpKeepalive: true,
+      enabled: true
     });
   });
   it("defaults catalog batches to one and limits new choices to powers of two through 64", () => {

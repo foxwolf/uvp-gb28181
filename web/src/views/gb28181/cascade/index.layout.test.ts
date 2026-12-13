@@ -6,7 +6,8 @@ const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade/in
 
 describe("cascade platform editor layout", () => {
   it("explains the whole-device scope of an upstream upgrade grant", () => {
-    expect(source).toContain("允许上级通过共享通道升级其所属整机；默认关闭");
+    expect(source).toContain("允许上级通过共享通道升级其所属整机");
+    expect(source).not.toContain("默认关闭");
   });
   it("shows sharing mode as a summary and directs changes to the resource workspace", () => {
     expect(source).not.toContain('v-model="form.publishGroup"');

@@ -283,19 +283,19 @@ export function defaultCascadePlatform() {
     retryPolicy: "",
     transport: "UDP",
     catalogBatchSize: 1,
-    publishPlatform: false,
-    publishCivil: false,
+    publishPlatform: true,
+    publishCivil: true,
     publishGroup: false,
     maxStreams: 0,
-    ptzEnabled: false,
-    deviceControlEnabled: false,
-    maintenanceEnabled: false,
-    autoPushCatalog: false,
-    configEnabled: false,
-    upgradeEnabled: false,
-    recordingEnabled: false,
-    rtcpKeepalive: false,
-    enabled: false
+    ptzEnabled: true,
+    deviceControlEnabled: true,
+    maintenanceEnabled: true,
+    autoPushCatalog: true,
+    configEnabled: true,
+    upgradeEnabled: true,
+    recordingEnabled: true,
+    rtcpKeepalive: true,
+    enabled: true
   };
 }
 
