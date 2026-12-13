@@ -39,17 +39,16 @@ describe("cascade platform editor layout", () => {
     expect(step).toContain('form.enabled ? "保存后向上级平台注册" : "仅保存配置，暂不注册"');
   });
   it("edits and confirms catalog automation, recording authorization and RTCP without codec policy", () => {
-    for (const [field, label] of [
-      ["autoPushCatalog", "自动推送目录"],
-      ["recordingEnabled", "允许录像查询与回放"],
-      ["configEnabled", "允许设备配置"],
-      ["upgradeEnabled", "允许设备升级"],
-      ["deviceControlEnabled", "允许录像/报警控制"],
-      ["maintenanceEnabled", "允许维护类控制"],
-      ["rtcpKeepalive", "RTCP 保活"]
+    for (const field of [
+      "autoPushCatalog",
+      "recordingEnabled",
+      "configEnabled",
+      "upgradeEnabled",
+      "deviceControlEnabled",
+      "maintenanceEnabled",
+      "rtcpKeepalive"
     ]) {
       expect(source).toContain(`v-model="form.${field}"`);
-      expect(source).toContain(`<dt>${label}</dt>`);
       expect(source).toContain(`${field}: platform.${field} ?? false`);
     }
     expect(source).not.toContain("视频编码策略");
@@ -104,11 +103,14 @@ describe("cascade platform editor layout", () => {
   it("presents confirmation as labelled groups with edit links and safe credential status", () => {
     const confirmation = source.slice(source.indexOf('<section v-show="editorStep === 5"'), source.indexOf("</a-form>"));
     expect(confirmation).toContain('class="cascade-confirm-grid"');
-    expect(confirmation.match(/<dl>/g)).toHaveLength(4);
+    expect(confirmation.match(/<article class="cascade-confirm-card/g)).toHaveLength(4);
+    expect(confirmation.match(/class="cascade-confirm-card is-wide/g)).toHaveLength(2);
+    expect(confirmation).not.toContain("核对平台配置");
+    expect(confirmation).not.toContain("cascade-confirm-heading");
     for (const step of [1, 2, 3, 4]) {
       expect(confirmation).toContain(`@click="editorStep = ${step}"`);
     }
-    for (const label of ["上级平台 ID", "认证用户名", "认证密码", "媒体服务地址", "注册有效期", "心跳间隔", "发布业务分组"]) {
+    for (const label of ["上级平台 ID", "认证用户名", "认证密码", "媒体服务地址", "注册有效期", "心跳间隔", "RTCP 保活"]) {
       expect(confirmation).toContain(`<dt>${label}</dt>`);
     }
     expect(confirmation).toContain('form.profileOverride === "auto" ? "自动协商"');
@@ -130,7 +132,7 @@ describe("cascade platform editor layout", () => {
     expect(source).toContain("step === 3) return [registerExpiresField, keepaliveIntervalField]");
     expect(source).toContain("step === 4) return [maxStreamsField]");
     expect(source).toContain("form.authUsername || form.localDeviceId");
-    expect(source).toContain('form.publishGroup ? "发布" : "不发布"');
+    expect(source).toContain('form.publishGroup ? "按照目录共享" : "按照通道共享"');
     for (const field of ["upstreamDomain", "localDomain", "authUsername"]) {
       expect(source).toContain(`:value="form.${field}.length"`);
     }

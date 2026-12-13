@@ -192,6 +192,42 @@ describe("级联快速接入与原表单集成", () => {
     expect(vm.buildInput().catalogBatchSize).toBe(catalogBatchSize);
   });
 
+  it("确认页逐项反映发布与权限变更，区分注册状态且不展示密码", async () => {
+    const wrapper = render();
+    await identify(wrapper);
+    const vm = wrapper.vm as any;
+    const review = wrapper.get(".cascade-confirm");
+    expect(review.text()).not.toContain(payload.password);
+    expect(review.text()).toContain("保存后启用级联");
+    expect(review.text()).toContain("按照通道共享");
+    const states = () => Object.fromEntries(review.findAll("dl > div").map(row => [row.get("dt").text(), row.get("dd").text()]));
+    expect(states()).toMatchObject({
+      "RTCP 保活": "开启",
+      发布平台目录: "发布",
+      发布行政区划: "发布",
+      自动推送目录: "开启",
+      云台控制: "允许",
+      录像查询与回放: "允许",
+      录像与报警控制: "允许",
+      设备配置: "允许",
+      设备维护: "允许",
+      设备升级: "允许"
+    });
+    Object.assign(vm.form, {
+      enabled: false,
+      publishGroup: true,
+      publishCivil: false,
+      rtcpKeepalive: false,
+      maintenanceEnabled: false
+    });
+    await flushPromises();
+    expect(review.text()).toContain("不向上级注册");
+    expect(review.text()).toContain("按照目录共享");
+    expect(states()).toMatchObject({ "RTCP 保活": "关闭", 发布行政区划: "不发布", 设备维护: "禁止", 设备升级: "允许" });
+    await review.findAll("a")[3].trigger("click");
+    expect(vm.editorStep).toBe(4);
+  });
+
   it("快速接入识别为 UDP 时默认每批 1 条", async () => {
     api.resolveCascadeQuickAccess.mockResolvedValueOnce({ code: 0, data: { ...payload, transport: "udp" } });
     const wrapper = render();

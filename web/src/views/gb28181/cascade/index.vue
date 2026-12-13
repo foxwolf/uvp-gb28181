@@ -475,13 +475,6 @@
               @blur="touched.name = true"
             />
           </a-form-item>
-          <div class="cascade-confirm-heading">
-            <div>
-              <h3>核对平台配置</h3>
-              <p>请核对以下信息，如需调整可返回对应步骤修改。</p>
-            </div>
-            <a-tag :color="form.enabled ? 'green' : 'gray'">{{ form.enabled ? "保存后启用" : "保存后停用" }}</a-tag>
-          </div>
           <div class="cascade-confirm-grid">
             <article class="cascade-confirm-card">
               <header>
@@ -503,11 +496,9 @@
                 </div>
                 <div>
                   <dt>上级地址</dt>
-                  <dd class="is-code">{{ form.host }}:{{ form.port }}</dd>
-                </div>
-                <div>
-                  <dt>传输协议</dt>
-                  <dd>{{ form.transport }}</dd>
+                  <dd class="is-code">
+                    {{ form.host }}:{{ form.port }} <a-tag size="small">{{ form.transport }}</a-tag>
+                  </dd>
                 </div>
                 <div>
                   <dt>认证用户名</dt>
@@ -547,12 +538,12 @@
                 </div>
               </dl>
             </article>
-            <article class="cascade-confirm-card">
+            <article class="cascade-confirm-card is-wide">
               <header>
                 <h4><SlidersHorizontal :size="16" />注册与协议</h4>
                 <a-link :disabled="saving" @click="editorStep = 3">修改</a-link>
               </header>
-              <dl>
+              <dl class="confirm-protocol">
                 <div>
                   <dt>协议版本</dt>
                   <dd>{{ form.profileOverride === "auto" ? "自动协商" : `GB/T 28181-${form.profileOverride}` }}</dd>
@@ -571,12 +562,15 @@
                 </div>
               </dl>
             </article>
-            <article class="cascade-confirm-card">
+            <article class="cascade-confirm-card is-wide">
               <header>
-                <h4><SlidersHorizontal :size="16" />目录与发布</h4>
+                <h4>
+                  <FolderTree :size="16" />目录与发布
+                  <a-tag size="small" color="blue">{{ form.publishGroup ? "按照目录共享" : "按照通道共享" }}</a-tag>
+                </h4>
                 <a-link :disabled="saving" @click="editorStep = 4">修改</a-link>
               </header>
-              <dl>
+              <dl class="confirm-publication">
                 <div>
                   <dt>每批最大目录条数</dt>
                   <dd>{{ form.catalogBatchSize }} 条 / 批</dd>
@@ -586,98 +580,28 @@
                   <dd>{{ form.maxStreams === 0 ? "不限制" : `${form.maxStreams} 路` }}</dd>
                 </div>
                 <div>
-                  <dt>发布平台目录</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.publishPlatform ? 'blue' : 'gray'">{{
-                      form.publishPlatform ? "发布" : "不发布"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>发布行政区划</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.publishCivil ? 'blue' : 'gray'">{{
-                      form.publishCivil ? "发布" : "不发布"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>发布业务分组</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.publishGroup ? 'blue' : 'gray'">{{
-                      form.publishGroup ? "发布" : "不发布"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>云台控制</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.ptzEnabled ? 'blue' : 'gray'">{{ form.ptzEnabled ? "允许" : "禁止" }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>允许录像/报警控制</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.deviceControlEnabled ? 'blue' : 'gray'">{{
-                      form.deviceControlEnabled ? "允许" : "禁止"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>允许维护类控制</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.maintenanceEnabled ? 'blue' : 'gray'">{{
-                      form.maintenanceEnabled ? "允许" : "禁止"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>允许设备配置</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.configEnabled ? 'blue' : 'gray'">{{
-                      form.configEnabled ? "允许" : "禁止"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>允许设备升级</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.upgradeEnabled ? 'blue' : 'gray'">{{
-                      form.upgradeEnabled ? "允许" : "禁止"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>自动推送目录</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.autoPushCatalog ? 'blue' : 'gray'">{{
-                      form.autoPushCatalog ? "开启" : "关闭"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
-                  <dt>允许录像查询与回放</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.recordingEnabled ? 'blue' : 'gray'">{{
-                      form.recordingEnabled ? "允许" : "禁止"
-                    }}</a-tag>
-                  </dd>
-                </div>
-                <div>
                   <dt>RTCP 保活</dt>
-                  <dd>
-                    <a-tag size="small" :color="form.rtcpKeepalive ? 'blue' : 'gray'">{{
-                      form.rtcpKeepalive ? "开启" : "关闭"
-                    }}</a-tag>
-                  </dd>
+                  <dd :class="{ 'is-on': form.rtcpKeepalive }">{{ form.rtcpKeepalive ? "开启" : "关闭" }}</dd>
+                </div>
+                <div v-for="item in catalogSummary" :key="item.label">
+                  <dt>{{ item.label }}</dt>
+                  <dd :class="{ 'is-on': item.enabled }">{{ item.status }}</dd>
+                </div>
+              </dl>
+              <dl class="confirm-publication confirm-permissions" aria-label="上级权限">
+                <div v-for="item in permissionSummary" :key="item.label">
+                  <dt>{{ item.label }}</dt>
+                  <dd :class="{ 'is-on': item.enabled }">{{ item.enabled ? "允许" : "禁止" }}</dd>
                 </div>
               </dl>
             </article>
           </div>
-          <a-alert :type="form.enabled ? 'success' : 'info'">{{
-            form.enabled ? "保存后启用级联，并向上级发起注册。" : "保存后级联保持停用，不会向上级注册。"
-          }}</a-alert>
-          <p class="cascade-confirm-hint">保存后可到平台列表的“共享与目录”配置通道。</p>
+          <div class="cascade-confirm-hint">
+            <a-tag :color="form.enabled ? 'green' : 'gray'">{{
+              form.enabled ? "保存后启用级联，向上级注册" : "保存后停用级联，不向上级注册"
+            }}</a-tag>
+            <span>保存后可到平台列表的“共享与目录”配置通道。</span>
+          </div>
         </section>
       </a-form>
       <template #footer>
@@ -849,6 +773,19 @@ function nextEditorStep() {
 }
 const editing = ref<CascadePlatform | null>(null);
 const form = reactive(defaultCascadePlatform());
+const catalogSummary = computed(() => [
+  { label: "发布平台目录", enabled: form.publishPlatform, status: form.publishPlatform ? "发布" : "不发布" },
+  { label: "发布行政区划", enabled: form.publishCivil, status: form.publishCivil ? "发布" : "不发布" },
+  { label: "自动推送目录", enabled: form.autoPushCatalog, status: form.autoPushCatalog ? "开启" : "关闭" }
+]);
+const permissionSummary = computed(() => [
+  { label: "云台控制", enabled: form.ptzEnabled },
+  { label: "录像查询与回放", enabled: form.recordingEnabled },
+  { label: "录像与报警控制", enabled: form.deviceControlEnabled },
+  { label: "设备配置", enabled: form.configEnabled },
+  { label: "设备维护", enabled: form.maintenanceEnabled },
+  { label: "设备升级", enabled: form.upgradeEnabled }
+]);
 const touched = reactive<Record<string, boolean>>({});
 const recommendedBatchSize = computed(() => (form.transport === "TCP" ? 16 : 1));
 const catalogBatchHint = computed(() =>
@@ -1465,43 +1402,37 @@ onUnmounted(() => {
 .cascade-confirm {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
-.cascade-confirm-heading,
+.cascade-confirm-hint,
 .cascade-confirm-card > header {
   display: flex;
-  gap: 12px;
+  gap: 6px 12px;
   align-items: center;
   justify-content: space-between;
 }
-.cascade-confirm-heading h3 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--color-text-1);
-}
-.cascade-confirm-heading p,
 .cascade-confirm-hint {
-  margin: 4px 0 0;
+  flex-wrap: wrap;
   font-size: 12px;
   line-height: 20px;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 .cascade-confirm-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 .cascade-confirm-card {
   min-width: 0;
-  padding: 14px 16px;
-  background: var(--color-fill-1);
+  padding: 8px 14px;
   border: 1px solid var(--color-border-2);
   border-radius: 8px;
 }
+.cascade-confirm-card.is-wide {
+  grid-column: 1 / -1;
+}
 .cascade-confirm-card > header {
-  padding-bottom: 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--color-border-2);
+  margin-bottom: 6px;
 }
 .cascade-confirm-card h4 {
   display: flex;
@@ -1512,29 +1443,48 @@ onUnmounted(() => {
   color: var(--color-text-1);
 }
 .cascade-confirm-card h4 svg {
-  color: var(--color-text-3);
+  color: rgb(var(--primary-6));
 }
 .cascade-confirm-card dl {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  gap: 4px 16px;
   margin: 0;
 }
 .cascade-confirm-card dl > div {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr);
   gap: 8px;
   font-size: 13px;
-  line-height: 22px;
+  line-height: 20px;
 }
 .cascade-confirm-card dt {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 .cascade-confirm-card dd {
   min-width: 0;
   margin: 0;
   color: var(--color-text-1);
   overflow-wrap: anywhere;
+}
+.cascade-confirm-card .confirm-protocol {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.cascade-confirm-card .confirm-protocol > div {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.cascade-confirm-card .confirm-publication {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cascade-confirm-card .confirm-publication > div {
+  grid-template-columns: 106px minmax(0, 1fr);
+}
+.cascade-confirm-card .confirm-permissions {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--color-border-2);
+}
+.cascade-confirm-card .is-on {
+  color: rgb(var(--success-7));
 }
 .cascade-confirm-card .is-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1543,6 +1493,10 @@ onUnmounted(() => {
 }
 
 @media (width <= 760px) {
+  .cascade-confirm-card .confirm-protocol,
+  .cascade-confirm-card .confirm-publication {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .cascade-editor-steps :deep(.arco-steps-item:not(:last-child)) {
     flex: 1 0 auto;
     margin-right: 6px;
@@ -1581,6 +1535,13 @@ onUnmounted(() => {
 }
 
 @media (width <= 560px) {
+  .cascade-confirm-card .confirm-protocol,
+  .cascade-confirm-card .confirm-publication {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cascade-confirm-card .confirm-protocol > div {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
   .cascade-search-actions {
     align-items: stretch;
     width: 100%;
