@@ -2441,7 +2441,7 @@ defineExpose({ requestExit });
   gap: 8px;
   min-width: 0;
 }
-.business-group-node-form label > span {
+.business-group-node-form label > span:first-child {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
