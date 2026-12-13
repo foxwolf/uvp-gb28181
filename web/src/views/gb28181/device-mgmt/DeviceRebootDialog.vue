@@ -10,12 +10,18 @@ const props = withDefaults(
     canReboot: boolean;
     blockedReason?: string;
     result?: DeviceOperationResult | null;
+    /** 该设备有一条「尚未确认」的未知升级记录，正在挡住重启。 */
+    upgradeUnknownBlocking?: boolean;
+    /** 那条未知升级记录已经被用户核对过（请求要带 acknowledgeUnknown）。 */
+    upgradeUnknownAcknowledged?: boolean;
   }>(),
   {
     device: null,
     canReboot: false,
     blockedReason: "",
-    result: null
+    result: null,
+    upgradeUnknownBlocking: false,
+    upgradeUnknownAcknowledged: false
   }
 );
 
@@ -25,6 +31,7 @@ const emit = defineEmits<{
   operationUpdated: [result: DeviceOperationResult];
   viewRecords: [operationId?: string];
   submissionUncertain: [];
+  unknownUpgradeAcknowledged: [];
 }>();
 
 const currentDevice = ref<DeviceVO | null>(props.device);
@@ -35,6 +42,9 @@ const submitPending = ref(false);
 const submissionError = ref("");
 const localResult = ref<DeviceOperationResult | null>(props.result ?? null);
 const hasSubmitted = ref(Boolean(props.result));
+// 用户在本次弹窗里点过「已核对结果，继续重启」：父组件随即记下确认，
+// 但请求体也要带上同样的声明，否则后端仍会按「升级进行中」拒绝。
+const acknowledgedUpgradeLocally = ref(false);
 
 let requestVersion = 0;
 
@@ -120,6 +130,7 @@ function clearSession() {
   deviceLoadError.value = "";
   submitPending.value = false;
   submissionError.value = "";
+  acknowledgedUpgradeLocally.value = false;
 }
 
 function isActive(version: number, deviceId: number) {
@@ -166,6 +177,13 @@ function viewRecords() {
   emit("viewRecords", displayResult.value?.operationId);
 }
 
+function acknowledgeUnknownUpgrade() {
+  // 幂等：确认只发一次（重复 emit 会让页面重复记账）。
+  if (submitPending.value || acknowledgedUpgradeLocally.value) return;
+  acknowledgedUpgradeLocally.value = true;
+  emit("unknownUpgradeAcknowledged");
+}
+
 async function confirmReboot() {
   const device = currentDevice.value;
   const version = requestVersion;
@@ -174,10 +192,12 @@ async function confirmReboot() {
   submitPending.value = true;
   submissionError.value = "";
   let responseReturned = false;
+  const acknowledgeUnknown = acknowledgedUpgradeLocally.value || props.upgradeUnknownAcknowledged;
   try {
     const response = await rebootDevice(device.id, {
       confirmed: true,
-      idempotencyKey: createIdempotencyKey()
+      idempotencyKey: createIdempotencyKey(),
+      ...(acknowledgeUnknown ? { acknowledgeUnknown: true } : {})
     });
     if (!isActive(version, device.id)) return;
     responseReturned = true;
@@ -341,6 +361,19 @@ onBeforeUnmount(() => clearSession());
           <p v-if="deviceLoadError" class="reboot-hint warning" role="alert"><CircleX :size="14" />{{ deviceLoadError }}</p>
           <p v-else-if="unavailableReason" class="reboot-hint warning"><CircleX :size="14" />{{ unavailableReason }}</p>
           <p v-else class="reboot-hint"><AlertTriangle :size="14" />“请求已发送”只代表平台发出请求，不代表设备已经完成重启。</p>
+          <div
+            v-if="upgradeUnknownBlocking && !acknowledgedUpgradeLocally && !upgradeUnknownAcknowledged"
+            class="reboot-ack"
+            data-testid="device-reboot-upgrade-unknown"
+          >
+            <span>上一次升级结果未知。重启会打断可能仍在进行的升级，请先确认设备当前没有在刷机。</span>
+            <a-button data-testid="device-reboot-acknowledge" :disabled="submitPending" @click="acknowledgeUnknownUpgrade">
+              已核对结果，继续重启
+            </a-button>
+          </div>
+          <p v-if="upgradeUnknownAcknowledged || acknowledgedUpgradeLocally" class="reboot-hint warning">
+            <AlertTriangle :size="14" />你已确认继续。请按设备实际版本核对状态后再重启。
+          </p>
           <p v-if="submissionError" class="reboot-error" role="alert"><CircleX :size="14" />{{ submissionError }}</p>
           <div class="reboot-confirm-actions">
             <a-button data-testid="device-reboot-cancel" :disabled="submitPending" @click="closeDialog" class="uvp-btn-neutral"
@@ -507,6 +540,27 @@ onBeforeUnmount(() => clearSession());
 }
 .reboot-hint.warning {
   color: var(--uvp-warning);
+}
+.reboot-ack {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--uvp-warning);
+  background: var(--uvp-warning-soft);
+  border: 1px solid var(--uvp-warning-border);
+  border-radius: 8px;
+}
+.reboot-ack span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.reboot-ack :deep(.arco-btn) {
+  flex: 0 0 auto;
 }
 .reboot-error {
   padding: 8px 10px;

@@ -115,4 +115,33 @@ describe("maintenance activity across operation surfaces", () => {
     activity.acknowledgeUpgrade(31);
     expect(activity.reason(31, "upgrade")).toBe("");
   });
+  it("未知升级挡住重启时给出「未确认/已确认」两种判定，供重启弹窗开出口", async () => {
+    const { activity, api } = fixture();
+    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
+    await activity.refresh(31);
+    expect(activity.isUpgradeBlocking(31)).toBe(true);
+    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(false);
+
+    activity.acknowledgeUpgrade(31);
+    expect(activity.isUpgradeBlocking(31)).toBe(false);
+    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(true);
+    expect(activity.reason(31, "reboot")).toBe("");
+  });
+  it("确认为未知后记录变成「已受理」时锁必须回来（刷机中不能靠确认重启）", () => {
+    const { activity } = fixture();
+    activity.rememberUpgrade(31, upgrade("unknown"));
+    activity.acknowledgeUpgrade(31);
+    expect(activity.reason(31, "reboot")).toBe("");
+    // 设备补发了「已受理」：说明它确实在跑，确认立即失效。
+    activity.rememberUpgrade(31, upgrade("accepted"));
+    expect(activity.reason(31, "reboot")).toContain("升级");
+    expect(activity.isUpgradeBlocking(31)).toBe(true);
+    expect(activity.hasAcknowledgedUnknownUpgrade(31)).toBe(false);
+  });
+  it("真在跑的任务不能被一次确认越过", () => {
+    const { activity } = fixture();
+    activity.rememberUpgrade(31, upgrade("accepted"));
+    activity.acknowledgeUpgrade(31);
+    expect(activity.reason(31, "reboot")).toContain("升级");
+  });
 });

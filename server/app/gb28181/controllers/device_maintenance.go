@@ -36,6 +36,10 @@ var errMaintenanceActorNotFound = errors.New("操作者不存在")
 type deviceRebootRequest struct {
 	Confirmed      bool   `json:"confirmed"`
 	IdempotencyKey string `json:"idempotencyKey"`
+	// AcknowledgeUnknown 由前端在用户点过"已核对结果，继续重启"后带上：
+	// 要求这次重启不再被该设备「结果未知」的升级记录挡住。
+	// 不传时行为不变（unknown 仍按"升级进行中"处理，拒绝重启）。
+	AcknowledgeUnknown bool `json:"acknowledgeUnknown"`
 }
 
 // MaintenanceOperation is the public, deliberately narrow view of a device
@@ -184,7 +188,8 @@ func (dc *DeviceMgmtController) RebootDevice(c *gin.Context) {
 	operation, deduplicated, err := service.ExecuteDeviceRebootDetailed(c.Request.Context(), ptz.DeviceRebootTarget{
 		DeviceID: device.ID, DeviceCode: device.DeviceID, IP: device.IP, Port: device.Port,
 		Transport: device.Transport, DeviceOnline: device.Status == gbmodels.DeviceStatusOnline,
-		Profile: profileForDevice(device),
+		Profile:                   profileForDevice(device),
+		AcknowledgeUnknownUpgrade: request.AcknowledgeUnknown,
 	}, key, actorID, actorDeptID)
 	if err != nil {
 		dc.FailAndAbort(c, "下发设备重启失败", err)

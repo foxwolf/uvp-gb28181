@@ -302,6 +302,14 @@ export interface DeviceSubscription {
 export interface ChannelVO {
   id: number;
   videoShare?: ChannelVideoShareState;
+  /**
+   * 国标类型码（20 位编码第 11-13 位）：131/132 视频、134/135/140 报警、
+   * 136/137 语音。空串 = 存量/人工通道，按视频通道处理。
+   *
+   * ⛔ 报警/语音通道与视频通道同表（2026-12-13 重构），判能否点播一律走
+   * channelType.ts 的 isPlayableChannelType，不要自己写 if。
+   */
+  channelType?: string;
   channelId: string;
   deviceId: string;
   /** 所属设备名称（设备自上报）；设备行不存在时为空，前端回退显示 deviceId。 */
@@ -566,8 +574,16 @@ export const listDevices = (params: DeviceQuery, options?: { showErrorMessage?: 
 export const getDevice = (id: number) =>
   http.request<BaseResult<DeviceVO>>("get", baseUrlApi(`gb28181/device-mgmt/device/${id}`));
 
-export const rebootDevice = (id: number, data: { confirmed: true; idempotencyKey: string }) =>
-  http.request<BaseResult<DeviceOperationResult>>("post", baseUrlApi(`gb28181/device-mgmt/device/${id}/reboot`), { data });
+export const rebootDevice = (
+  id: number,
+  data: {
+    confirmed: true;
+    idempotencyKey: string;
+    // 用户已核对过该设备「结果未知」的升级记录：后端只拦真在跑的升级任务。
+    // 不传时 unknown 仍按「升级进行中」处理（拒绝重启）。
+    acknowledgeUnknown?: boolean;
+  }
+) => http.request<BaseResult<DeviceOperationResult>>("post", baseUrlApi(`gb28181/device-mgmt/device/${id}/reboot`), { data });
 
 export const listMaintenanceOperations = (id: number, params: MaintenanceOperationsQuery = {}) =>
   http.request<BaseResult<PageResult<MaintenanceOperation>>>(

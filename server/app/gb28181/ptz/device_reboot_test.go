@@ -145,6 +145,57 @@ func TestExecuteDeviceRebootBlocksActiveFirmwareUpgrade(t *testing.T) {
 	require.Zero(t, sender.calls)
 }
 
+func TestExecuteDeviceRebootReleasesUnknownUpgradeAfterAcknowledgement(t *testing.T) {
+	sender := &rebootSender{results: []uac.TrackedMessageResult{{CallID: "call-ack", CSeq: "1", StatusCode: 200}}}
+	service, db, device := newDeviceRebootService(t, sender, time.Now)
+	now := time.Now()
+	upgrade := &gbmodels.GbDeviceFirmwareUpgrade{
+		OperationID: "unknown-upgrade", IdempotencyKey: "unknown-upgrade-key", DeviceID: device.ID, DeviceCode: device.DeviceID,
+		Firmware: "v2.3.4", FileURL: "https://fixture.example/v2.3.4.bin", Manufacturer: "UVP",
+		SessionID: "0123456789abcdef0123456789abcdef", SN: 89, ProfileVersion: protocol.Version2022,
+		ProfileCharset: "GB18030", Status: gbmodels.FirmwareUpgradeUnknown, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, db.Create(upgrade).Error)
+
+	// 未确认：unknown 仍按"升级进行中"拦住重启（默认行为不变）。
+	_, err := service.ExecuteDeviceReboot(context.Background(), deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022)), "reboot-unacknowledged", 1, 1)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "设备固件升级进行中")
+	require.Zero(t, sender.calls)
+
+	// 确认后：只拦真在跑的任务，unknown 放行。
+	ackTarget := deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022))
+	ackTarget.AcknowledgeUnknownUpgrade = true
+	_, err = service.ExecuteDeviceReboot(context.Background(), ackTarget, "reboot-acknowledged", 1, 1)
+	require.NoError(t, err)
+	require.Equal(t, 1, sender.calls)
+
+	// 旧 unknown 记录原样保留：设备补发最终通知时还要能收敛。
+	var stored gbmodels.GbDeviceFirmwareUpgrade
+	require.NoError(t, db.Where("operation_id = ?", "unknown-upgrade").Limit(1).Find(&stored).Error)
+	require.Equal(t, gbmodels.FirmwareUpgradeUnknown, stored.Status)
+}
+
+func TestExecuteDeviceRebootStillBlocksRunningUpgradeAfterAcknowledgement(t *testing.T) {
+	sender := &rebootSender{}
+	service, db, device := newDeviceRebootService(t, sender, time.Now)
+	now := time.Now()
+	upgrade := &gbmodels.GbDeviceFirmwareUpgrade{
+		OperationID: "running-upgrade", IdempotencyKey: "running-upgrade-key", DeviceID: device.ID, DeviceCode: device.DeviceID,
+		Firmware: "v2.3.4", FileURL: "https://fixture.example/v2.3.4.bin", Manufacturer: "UVP",
+		SessionID: "0123456789abcdef0123456789abcdef", SN: 90, ProfileVersion: protocol.Version2022,
+		ProfileCharset: "GB18030", Status: gbmodels.FirmwareUpgradeAccepted, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, db.Create(upgrade).Error)
+
+	ackTarget := deviceRebootTarget(device, protocol.ProfileFor(protocol.Version2022))
+	ackTarget.AcknowledgeUnknownUpgrade = true
+	_, err := service.ExecuteDeviceReboot(context.Background(), ackTarget, "reboot-while-running", 1, 1)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "设备固件升级进行中")
+	require.Zero(t, sender.calls)
+}
+
 func TestExecuteDeviceRebootRejectsOfflineAndMissingSource(t *testing.T) {
 	sender := &rebootSender{}
 	service, db, device := newDeviceRebootService(t, sender, time.Now)

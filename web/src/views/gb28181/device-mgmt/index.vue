@@ -5785,6 +5785,11 @@ onUnmounted(() => {
       @device-updated="onMaintenanceDeviceUpdated"
       @operation-updated="onRebootOperation"
       @submission-uncertain="onMaintenanceUncertain('reboot')"
+      @unknown-upgrade-acknowledged="onUpgradeUnknownAcknowledged"
+      :upgrade-unknown-blocking="maintenanceDevice ? maintenanceActivity.isUpgradeBlocking(maintenanceDevice.id) : false"
+      :upgrade-unknown-acknowledged="
+        maintenanceDevice ? maintenanceActivity.hasAcknowledgedUnknownUpgrade(maintenanceDevice.id) : false
+      "
       @view-records="viewMaintenanceRecord('reboot', $event)"
     />
     <DeviceFirmwareUpgradeDialog
