@@ -99,7 +99,13 @@ function mountPanel(state = createDirectoryState(), selectedDeviceId: number | n
         // 提示从原生 title 换成了 a-tooltip（原生 title 在暗色下是刺眼的浏览器灰块，
         // 且任何 CSS 都改不动）。stub 把 content 落到 data-tooltip 上，好让用例继续
         // 断言「目录编码只在提示里出现、行内不显示」这条契约。
-        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' }
+        "a-tooltip": { props: ["content"], template: '<span :data-tooltip="content"><slot /></span>' },
+        // 「设备」开关：点一下就把当前模型取反并抛 change，够用例断言开/关两种树形态。
+        "a-switch": {
+          props: ["modelValue"],
+          emits: ["change"],
+          template: "<button @click=\"$emit('change', !modelValue)\">{{ modelValue }}</button>"
+        }
       }
     }
   });
@@ -340,6 +346,42 @@ describe("DirectoryPanel", () => {
 
     expect(wrapper.text()).toContain("最新部门");
     expect(wrapper.text()).not.toContain("过期部门");
+    wrapper.unmount();
+  });
+
+  it("hides device leaves when the device switch is turned off and remembers the choice", async () => {
+    const state = createDirectoryState();
+    state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
+    const wrapper = mountPanel(state, 31);
+    await flushPromises();
+
+    // 默认开着：与历史行为一致，设备叶子在树里可直接点选
+    expect(wrapper.get(".directory-device-switch").text()).toContain("设备");
+    expect(wrapper.find('[data-node-key="device:31"]').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="directory-device-toggle"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-node-key="device:31"]').exists()).toBe(false);
+    expect(directoryPreferences.get("uvp.gb28181.device-mgmt.directory-device-nodes")).toBe("0");
+    // 设备没了，它所在的目录还得在 —— 点目录照样按 key 过滤右侧列表
+    const jinan = wrapper.get('[data-node-key="administrative:area:370100"]');
+    expect(jinan.text()).toContain("济南市");
+    // ⛔ 只有设备、没有子目录的目录不能再留一个点了没反应的折叠箭头（看着像加载失败）
+    expect(jinan.get(".twist-button").classes()).toContain("hidden");
+
+    wrapper.unmount();
+  });
+
+  it("restores the hidden-device preference on the next mount", async () => {
+    directoryPreferences.set("uvp.gb28181.device-mgmt.directory-device-nodes", "0");
+    const state = createDirectoryState();
+    state.expandedKeys.administrative = ["administrative:area:370000", "administrative:area:370100"];
+    const wrapper = mountPanel(state, 31);
+    await flushPromises();
+
+    expect(wrapper.find('[data-node-key="device:31"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("山东省");
     wrapper.unmount();
   });
 });

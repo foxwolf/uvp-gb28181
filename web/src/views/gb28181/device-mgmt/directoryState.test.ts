@@ -4,7 +4,9 @@ import {
   directoryQuery,
   findDirectoryNode,
   normalizeDirectoryView,
+  persistDirectoryDeviceNodesPreference,
   persistDirectoryViewPreference,
+  readDirectoryDeviceNodesPreference,
   readDirectoryViewPreference,
   selectDirectory,
   switchDirectoryView
@@ -76,5 +78,38 @@ describe("directoryState", () => {
   it("finds a department in a nested tree", () => {
     expect(findDirectoryNode([{ ...departmentNode, children: [departmentNode] }], departmentNode.key)?.name).toBe("安保部");
     expect(findDirectoryNode([], departmentNode.key)).toBeNull();
+  });
+
+  // 开关默认必须是「显示」：老用户没这个键，升级后不能莫名其妙看不到设备（会以为设备丢了）。
+  it("defaults the device-node switch to visible and only hides on an explicit 0", () => {
+    let storedValue: string | null = null;
+    const storage = {
+      getItem: () => storedValue,
+      setItem: (_key: string, value: string) => {
+        storedValue = value;
+      }
+    };
+    expect(readDirectoryDeviceNodesPreference(storage)).toBe(true);
+    persistDirectoryDeviceNodesPreference(false, storage);
+    expect(storedValue).toBe("0");
+    expect(readDirectoryDeviceNodesPreference(storage)).toBe(false);
+    persistDirectoryDeviceNodesPreference(true, storage);
+    expect(readDirectoryDeviceNodesPreference(storage)).toBe(true);
+    storedValue = "garbage";
+    expect(readDirectoryDeviceNodesPreference(storage)).toBe(true);
+  });
+
+  // localStorage 在受限上下文里会抛异常，偏好读写不能把目录面板带崩。
+  it("keeps showing device nodes when storage is unavailable", () => {
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      }
+    };
+    expect(readDirectoryDeviceNodesPreference(storage)).toBe(true);
+    expect(() => persistDirectoryDeviceNodesPreference(false, storage)).not.toThrow();
   });
 });

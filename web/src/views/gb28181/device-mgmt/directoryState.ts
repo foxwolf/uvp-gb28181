@@ -11,6 +11,13 @@ export interface DirectoryState {
 }
 
 const directoryViewStorageKey = "uvp.gb28181.device-mgmt.directory-view";
+/**
+ * 「目录树里是否显示设备节点」的偏好（开关默认打开 = 与历史行为一致）。
+ *
+ * 刻意只存浏览器本地：这是「个人看屏幕」的偏好（大屏想全看、笔记本想收起来），
+ * 不同机器本来就该不一样，走账号级反而会互相打架；与目录类型偏好同一套做法。
+ */
+const directoryDeviceNodesStorageKey = "uvp.gb28181.device-mgmt.directory-device-nodes";
 type DirectoryViewStorage = Pick<Storage, "getItem" | "setItem">;
 
 function browserStorage(): DirectoryViewStorage | undefined {
@@ -39,6 +46,24 @@ export function persistDirectoryViewPreference(view: DirectoryView, storage = br
     storage?.setItem(directoryViewStorageKey, view);
   } catch {
     // Storage may be unavailable in restricted browser contexts; the current view still works.
+  }
+}
+
+// ⛔ 只有显式存了 "0" 才算关闭：没这个键（老用户/首次访问）或值被写坏都按「显示」处理，
+// 否则升级后会有人莫名其妙看不到设备，还以为设备丢了。
+export function readDirectoryDeviceNodesPreference(storage = browserStorage()): boolean {
+  try {
+    return storage?.getItem(directoryDeviceNodesStorageKey) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function persistDirectoryDeviceNodesPreference(visible: boolean, storage = browserStorage()): void {
+  try {
+    storage?.setItem(directoryDeviceNodesStorageKey, visible ? "1" : "0");
+  } catch {
+    // 同 view 偏好：受限浏览器里存不下也不影响当前会话，只是下次进来回到默认。
   }
 }
 

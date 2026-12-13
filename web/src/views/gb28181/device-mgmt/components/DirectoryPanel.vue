@@ -4,7 +4,9 @@ import { Camera, ChevronRight, Circle, Folder, FolderTree, MapPin, RefreshCcw, S
 import { Message } from "@arco-design/web-vue";
 import { listDirectoryTree, type DirectoryNode, type DirectoryResourceFilter } from "../api";
 import {
+  persistDirectoryDeviceNodesPreference,
   persistDirectoryViewPreference,
+  readDirectoryDeviceNodesPreference,
   selectDirectory,
   switchDirectoryView,
   type DirectoryState,
@@ -91,10 +93,37 @@ const selectedKey = computed(() => props.modelValue.selectedKey[props.modelValue
 const expandedKeys = computed(() => props.modelValue.expandedKeys[props.modelValue.view]);
 const normalizedKeyword = computed(() => props.modelValue.treeKeyword.trim().toLocaleLowerCase());
 
+/**
+ * 目录树上方的「设备」开关：关掉只留目录层级。
+ *
+ * 状态只影响本组件的渲染，不进 DirectoryState —— 它不需要参与目录查询
+ * （选中目录照样按 key 过滤右侧列表），存 localStorage 是为了下次进来还保持选择。
+ */
+const showDeviceNodes = ref(readDirectoryDeviceNodesPreference());
+
+function setShowDeviceNodes(value: boolean) {
+  if (value === showDeviceNodes.value) return;
+  showDeviceNodes.value = value;
+  persistDirectoryDeviceNodesPreference(value);
+}
+
+/**
+ * ⛔ 剔除设备节点时**必须连父子结构一起重建**，不能只在渲染时跳过：
+ * 折叠箭头是按 `node.children?.length` 判断的，若沿用原节点，那些「只有设备、
+ * 没有子目录」的目录会留下一个点了没反应的箭头，看着像加载失败。
+ */
+function withoutDeviceNodes(nodes: DirectoryNode[]): DirectoryNode[] {
+  return nodes.filter(node => !node.device).map(node => ({ ...node, children: withoutDeviceNodes(node.children || []) }));
+}
+
+const displayTree = computed(() => (showDeviceNodes.value ? currentTree.value : withoutDeviceNodes(currentTree.value)));
+
 // ⛔ 业务分组视图只展示设备**实际上报**的业务分组（国标附录 J），没上报的设备不属于本视图，
 // 所以「空」是正常状态而非故障 —— 文案必须说清楚，否则会被当成加载失败。
 const emptyHint = computed(() => {
   if (normalizedKeyword.value || props.resourceFilter?.q || props.resourceFilter?.status) return "暂无匹配目录或设备";
+  // 只有「本来有内容、被开关关掉后变空」才这么提示；树本身就是空的时候不许把锅推给开关。
+  if (!showDeviceNodes.value && currentTree.value.length > 0) return "已隐藏设备节点";
   if (props.modelValue.view === "business") return "当前设备未上报业务分组";
   return "暂无目录数据";
 });
@@ -121,7 +150,7 @@ const visibleRows = computed(() => {
       if (keyword || expandedKeys.value.includes(node.key)) walk(node.children || [], level + 1);
     });
   };
-  walk(filterTree(currentTree.value, keyword), 0);
+  walk(filterTree(displayTree.value, keyword), 0);
   return rows;
 });
 
@@ -254,6 +283,23 @@ onMounted(() => load(props.modelValue.view));
     <div class="directory-head">
       <div class="directory-title"><FolderTree :size="14" /><span>设备目录</span></div>
       <div class="directory-actions">
+        <!-- 设备多了以后整棵树会被设备叶子淹掉，开关放标题行最省地方（左栏只有 240px，
+             单独占一行会挤掉目录树的可视高度）。⛔ 不要用 <label> 包 a-switch：
+             label 会把点击转发给内部控件，和开关自身的事件叠加成「点了没反应」。 -->
+        <a-tooltip :content="showDeviceNodes ? '隐藏设备节点，只看目录层级' : '显示设备节点，可直接点选设备'">
+          <span class="directory-device-switch" @click="setShowDeviceNodes(!showDeviceNodes)">
+            <span class="directory-device-switch-label">设备</span>
+            <!-- ⛔ @click.stop：点开关本体别再冒泡上去重复切换一次（两次 = 看起来「点了没反应」） -->
+            <a-switch
+              data-testid="directory-device-toggle"
+              size="small"
+              aria-label="显示设备节点"
+              :model-value="showDeviceNodes"
+              @click.stop
+              @change="(value: boolean) => setShowDeviceNodes(value)"
+            />
+          </span>
+        </a-tooltip>
         <a-tooltip content="刷新目录">
           <button class="icon-button uvp-refresh-btn" type="button" aria-label="刷新目录" @click="refresh()">
             <RefreshCcw :size="13" :class="{ spin: loading }" />
@@ -446,6 +492,19 @@ onMounted(() => load(props.modelValue.view));
 }
 .directory-actions {
   gap: 2px;
+}
+.directory-device-switch {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--uvp-text-tertiary);
+  cursor: pointer;
+  user-select: none;
+}
+.directory-device-switch:hover {
+  color: var(--uvp-text-primary);
 }
 .icon-button,
 .twist-button {
