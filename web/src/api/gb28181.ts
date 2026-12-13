@@ -1965,11 +1965,44 @@ export interface CascadeSettingsConfig {
   address: string;
 }
 
+/**
+ * 设备校时（NTP）运行时状态。
+ *
+ * platformTime 是平台本机时间，effectiveTime 是「现在给设备下发会用的时间」，
+ * 两者之差就是 offsetMs。现场排查「设备时间还是不对」时先比这两个值：
+ * 不一致说明校时源已生效、问题在设备侧；一致但都不对说明校时源本身没通。
+ */
+export interface DeviceTimeSyncStatus {
+  server: string;
+  synced: boolean;
+  syncing: boolean;
+  lastOk: boolean;
+  lastSyncAt?: string;
+  offsetMs: number;
+  rttMs: number;
+  lastError?: string;
+  platformTime?: string;
+  effectiveTime?: string;
+}
+
+/**
+ * 设备校时配置。
+ *
+ * ⛔ 它只决定「下发给设备的时间」，不改平台系统时钟。
+ * ntpServer 可填多个（逗号分隔，按序主备），留空表示用默认的国家授时中心。
+ */
+export interface DeviceTimeSyncConfig {
+  enabled: boolean;
+  ntpServer: string;
+  /** 只读：最近一次取时结果，提交时不必带。 */
+  status?: DeviceTimeSyncStatus;
+}
+
 export interface ServiceConfigAggregate {
   positionHistory: { enabled: boolean; retentionDays: number };
   cloudRecordingRetention: { retentionDays: number };
   sdpExtension: { enabled: boolean };
-  deviceTimeSync: { enabled: boolean };
+  deviceTimeSync: DeviceTimeSyncConfig;
   syncChannelsOnOnline: { enabled: boolean };
   onlineOnHeartbeat: { enabled: boolean };
   saveAlarmMessages: { enabled: boolean };
@@ -1996,8 +2029,19 @@ export interface ServiceConfigAggregate {
 export const fetchServiceConfig = () =>
   http.request<BaseResult<ServiceConfigAggregate>>("get", baseUrlApi("gb28181/sip/service-config"));
 
-export const updateServiceConfig = (config: ServiceConfigAggregate) =>
-  http.request<BaseResult<ServiceConfigAggregate>>("put", baseUrlApi("gb28181/sip/service-config"), { data: config });
+/**
+ * 保存全部国标服务配置。
+ *
+ * options.forceTimeSync = 「立即校时」：带上 ?sync=1 让后端跳过「配置没变就不取时」
+ * 的去重，直接用当前服务器地址跑一次。走同一个 PUT 是为了不给一次动作再开一条
+ * 路由和一套权限（新增路由忘登记是 403 的高发点）。
+ */
+export const updateServiceConfig = (config: ServiceConfigAggregate, options?: { forceTimeSync?: boolean }) =>
+  http.request<BaseResult<ServiceConfigAggregate>>(
+    "put",
+    options?.forceTimeSync ? `${baseUrlApi("gb28181/sip/service-config")}?sync=1` : baseUrlApi("gb28181/sip/service-config"),
+    { data: config }
+  );
 
 export type SipDeploymentMode = "lan" | "public";
 // 2026-07-20 后端简化:runtime state 仍是六态,restart_required 语义已废弃(保留兼容枚举,新代码不产生).

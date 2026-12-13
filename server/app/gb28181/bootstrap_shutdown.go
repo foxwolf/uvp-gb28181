@@ -106,6 +106,8 @@ type controlPlaneShutdownSnapshot struct {
 	metricsPersistDone     <-chan struct{}
 	dashboardCancel        context.CancelFunc
 	dashboardDone          <-chan struct{}
+	timeSyncCancel         context.CancelFunc
+	timeSyncDone           <-chan struct{}
 	videoShareExpiryCancel context.CancelFunc
 	videoShareExpiryDone   <-chan struct{}
 	playLifecycleRecorder  interface{ Shutdown(context.Context) error }
@@ -187,6 +189,7 @@ func captureControlPlaneShutdownSnapshot() controlPlaneShutdownSnapshot {
 		metricsCleanupDone: metricsCleanupDone, metricsPersistCancel: metricsPersistCancel,
 		metricsPersistDone: metricsPersistDone, dashboardCancel: dashboardRetentionCancel,
 		dashboardDone: dashboardRetentionDone, playLifecycleRecorder: playLifecycleRecorder,
+		timeSyncCancel: timeSyncCancel, timeSyncDone: timeSyncDone,
 		videoShareExpiryCancel: videoShareExpiryCancel, videoShareExpiryDone: videoShareExpiryDone,
 		managementCore: zlmManagementCore,
 	}
@@ -659,6 +662,10 @@ func stopControlPlaneSnapshot(ctx context.Context, c controlPlaneShutdownSnapsho
 		c.dashboardCancel()
 	}
 	stopErr = errors.Join(stopErr, shutdownComponentError("dashboard.retention", waitShutdownDone(ctx, c.dashboardDone)))
+	if c.timeSyncCancel != nil {
+		c.timeSyncCancel()
+	}
+	stopErr = errors.Join(stopErr, shutdownComponentError("timesync.loop", waitShutdownDone(ctx, c.timeSyncDone)))
 	if c.videoShareExpiryCancel != nil {
 		c.videoShareExpiryCancel()
 	}
@@ -703,6 +710,7 @@ func clearControlPlaneGlobals() {
 	metricsCleanupStop, metricsCleanupDone = nil, nil
 	metricsPersistCancel, metricsPersistDone = nil, nil
 	dashboardRetentionCancel, dashboardRetentionDone = nil, nil
+	timeSyncCancel, timeSyncDone = nil, nil
 	videoShareExpiryCancel, videoShareExpiryDone = nil, nil
 	videoShareBackendOrigins = nil
 	playLifecycleStore, playLifecycleRecorder = nil, nil

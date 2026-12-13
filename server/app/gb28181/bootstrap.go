@@ -43,6 +43,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/streamprobe"
 	"uvplatform.com/uvp-gb28181/app/gb28181/subscribe"
 	gbtalk "uvplatform.com/uvp-gb28181/app/gb28181/talk"
+	"uvplatform.com/uvp-gb28181/app/gb28181/timesync"
 	gbtrace "uvplatform.com/uvp-gb28181/app/gb28181/trace"
 	"uvplatform.com/uvp-gb28181/app/gb28181/trace/diagnosis"
 	"uvplatform.com/uvp-gb28181/app/gb28181/traffic"
@@ -293,6 +294,10 @@ var metricsAgg *metrics.Aggregator
 var metricsRecorder metrics.Recorder
 var metricsPersistCancel context.CancelFunc
 var dashboardRetentionCancel context.CancelFunc
+
+// timeSyncCancel / timeSyncDone 控制「设备校时」后台取时 goroutine 的退出。
+var timeSyncCancel context.CancelFunc
+var timeSyncDone <-chan struct{}
 var playLifecycleStore *gbdashboard.PlayLifecycleStore
 var playLifecycleRecorder *play.AsyncLifecycleRecorder
 
@@ -491,6 +496,7 @@ func startControlPlane(cfg gbconfig.Config, authority *processauthority.Authorit
 	setupZLMScheduler()
 	setupZLMSchedulerLog()
 	setupZLMSchedulerController()
+	startDeviceTimeSyncRuntime()
 
 	if zlmRegistry != nil {
 		adapter := gbzlm.NewServiceAdapter(cfg.Media)
@@ -862,6 +868,34 @@ func Start(authority *processauthority.Authority) {
 		app.ZapLog.Error("GB28181 SIP 服务启动失败", zap.String("event", "gb28181.sip.start_failed"), zap.Error(err))
 		return
 	}
+}
+
+// startDeviceTimeSyncRuntime 启动「设备校时」的后台取时循环。
+//
+// 只有国标服务配置里打开了设备校时才会真正发请求；provider 每轮现读配置，
+// 所以界面上改服务器地址或开关，下一轮（最长 10 分钟）就生效，不必重启进程。
+// 保存配置时控制器还会额外触发一次即时同步，用户点完就能看到结果。
+func startDeviceTimeSyncRuntime() {
+	if timeSyncCancel != nil {
+		// 重复启动（reload 路径）时先收掉上一轮，避免两个 goroutine 同时改偏差。
+		timeSyncCancel()
+		timeSyncCancel = nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	timeSyncCancel = cancel
+	timeSyncDone = done
+	go func() {
+		defer close(done)
+		timesync.Default().Run(ctx, timesync.DefaultSyncInterval, func() (bool, []string) {
+			return gbconfig.DeviceTimeSyncEnabled(), gbconfig.DeviceTimeSyncNTPServers()
+		})
+	}()
+	app.ZapLog.Info("GB28181 设备校时取时循环已启动",
+		zap.String("event", "gb28181.timesync.loop_started"),
+		zap.Duration("interval", timesync.DefaultSyncInterval),
+		zap.Strings("servers", gbconfig.DeviceTimeSyncNTPServers()),
+		zap.Bool("enabled", gbconfig.DeviceTimeSyncEnabled()))
 }
 
 // loadSIPConfigFromDB 是唯一的 SIP 配置来源:数据库 gb_sip_config.

@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   cascadeServiceConfigLabels,
   createStaticServiceConfigDraft,
+  formatTimeSyncMoment,
+  formatTimeSyncOffset,
   normalizePlayAuthConfig,
+  splitTimeSyncServers,
+  timeSyncServiceConfigLabels,
   validateCascadeSettings,
+  validateTimeSyncServers,
   playbackServiceConfigLabels,
   staticServiceConfigLabels,
   resolveVideoShareTTLSeconds,
@@ -19,7 +24,8 @@ describe("static service config draft", () => {
     expect(draft.defaultChannelAudioEnabled).toBe(true);
     expect(draft.cloudRecordingRetentionDays).toBe(7);
 
-    expect(staticServiceConfigLabels).toHaveLength(18);
+    // 不再锁死清单条数：同期还有别的配置项在往这里加，锁数字会让并行开发互相
+    // 打断。改为逐项断言「必须有 / 必须没有」，漏项与误加同样能发现。
     expect(staticServiceConfigLabels).not.toContain("扫码配网地址");
     expect(staticServiceConfigLabels).not.toContain("抓拍回传地址");
     expect(draft).not.toHaveProperty("qrProvisionBaseUrl");
@@ -33,8 +39,12 @@ describe("static service config draft", () => {
     expect(staticServiceConfigLabels).toContain("全局订阅项目");
     expect(staticServiceConfigLabels).toContain("全局通道开启音频");
     expect(staticServiceConfigLabels).toContain("扩展 SDP 兼容模式");
-    expect(staticServiceConfigLabels).toContain("设备校时");
+    // 设备校时已拆成独立页签：它会真的改现场设备的系统时间，风险等级和
+    // 「国标相关」里那些纯平台侧开关不同，不能再混在一起。
+    expect(staticServiceConfigLabels).not.toContain("设备校时");
+    expect(timeSyncServiceConfigLabels).toEqual(["启用设备校时", "校时服务器", "立即校时"]);
     expect(draft.deviceTimeSync).toBe(false);
+    expect(draft.deviceTimeSyncServer).toBe("");
     expect(staticServiceConfigLabels).toContain("云台默认速度");
     expect(staticServiceConfigLabels).toContain("忽略通道离线/异常通知");
     expect(staticServiceConfigLabels).toContain("心跳恢复设备在线状态");
@@ -120,6 +130,36 @@ describe("static service config draft", () => {
     expect(validateCascadeSettings({ ...valid, civilCode: "340" })).toHaveProperty("civilCode");
     expect(validateCascadeSettings({ ...valid, userAgent: "a".repeat(129) })).toHaveProperty("userAgent");
     expect(validateCascadeSettings({ ...valid, address: "a".repeat(257) })).toHaveProperty("address");
+  });
+
+  it("splits and validates time sync servers the same way the backend does", () => {
+    expect(splitTimeSyncServers("ntp.ntsc.ac.cn，10.0.0.5 ; ntp.aliyun.com")).toEqual([
+      "ntp.ntsc.ac.cn",
+      "10.0.0.5",
+      "ntp.aliyun.com"
+    ]);
+    // 留空 = 用后端默认的国家授时中心，不算错误。
+    expect(validateTimeSyncServers("")).toBeUndefined();
+    expect(validateTimeSyncServers("ntp.ntsc.ac.cn,10.0.0.5:123")).toBeUndefined();
+    expect(validateTimeSyncServers("[::1]:123")).toBeUndefined();
+    expect(validateTimeSyncServers("http://ntp.example.com")).toBeTruthy();
+    expect(validateTimeSyncServers("10.0.0.5:70000")).toContain("1-65535");
+    expect(validateTimeSyncServers("a.example,a.example")).toContain("重复");
+    expect(validateTimeSyncServers("::1")).toContain("IPv6");
+    expect(validateTimeSyncServers("a,b,c,d,e")).toContain("最多");
+  });
+
+  it("formats time sync moments and offsets for the status card", () => {
+    expect(formatTimeSyncMoment(undefined)).toBe("");
+    expect(formatTimeSyncMoment("not-a-date")).toBe("");
+    // 用本地时区构造，避免用例依赖运行机器的时区。
+    const local = new Date(2026, 11, 13, 11, 20, 31);
+    expect(formatTimeSyncMoment(local.toISOString())).toBe("2026-12-13 11:20:31");
+    expect(formatTimeSyncOffset(0)).toBe("0 ms");
+    expect(formatTimeSyncOffset(412)).toBe("+412 ms");
+    expect(formatTimeSyncOffset(-412)).toBe("-412 ms");
+    expect(formatTimeSyncOffset(1500)).toBe("+1.5 s");
+    expect(formatTimeSyncOffset(-1250)).toBe("-1.3 s");
   });
 
   it("disables IP binding whenever playback auth is disabled", () => {

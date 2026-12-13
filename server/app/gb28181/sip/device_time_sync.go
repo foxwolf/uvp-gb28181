@@ -2,9 +2,10 @@ package sip
 
 import (
 	"net/http"
-	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
+
+	"uvplatform.com/uvp-gb28181/app/gb28181/timesync"
 )
 
 // deviceTimeSyncTx 在 SIP 成功应答上补一个 Date 头，供设备校时使用。
@@ -14,6 +15,10 @@ import (
 // 头一旦下发，改的就是现场设备的时钟，且会影响它的录像时间轴与报警时间。
 // 因此它被 gb28181.sip.device_time_sync.enabled 控制，默认关闭；关闭时根本不会
 // 构造这个包装（见 newDeviceTimeSyncTx），报文与历史版本逐字节一致。
+//
+// 时间来源不是直接取本机时钟，而是 timesync 维护的「本机 + NTP 偏差」：
+// 现场很多服务器没有配系统 NTP，本机时钟本身就是错的，直接下发等于把错时间
+// 传给设备。
 type deviceTimeSyncTx struct {
 	siplib.ServerTransaction
 }
@@ -55,6 +60,9 @@ func (t deviceTimeSyncTx) RequestLease() siplib.RequestLease {
 //   - 调用方已显式写了 Date 就不覆盖，避免出现两个时间。
 //
 // Date 插在 Content-Length 之前，保证消息体长度仍留在最后一个头。
+//
+// 时间取 timesync.Now()：没有成功同步过校时服务器时它与 time.Now() 等价，
+// 同步过则带上偏差 —— 平台本机时钟不准也能给设备发准确时间。
 func attachDeviceTimeHeader(res *siplib.Response) {
 	if res == nil || !res.IsSuccess() {
 		return
@@ -62,5 +70,6 @@ func attachDeviceTimeHeader(res *siplib.Response) {
 	if res.GetHeader("Date") != nil {
 		return
 	}
-	res.AppendHeaderAfter(siplib.NewHeader("Date", time.Now().UTC().Format(http.TimeFormat)), "Content-Length")
+	effective := timesync.Default().Now().UTC()
+	res.AppendHeaderAfter(siplib.NewHeader("Date", effective.Format(http.TimeFormat)), "Content-Length")
 }

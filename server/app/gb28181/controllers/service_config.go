@@ -1,9 +1,11 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +14,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/controllers"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
+	"uvplatform.com/uvp-gb28181/app/gb28181/timesync"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/logcleanup"
 )
@@ -50,10 +53,45 @@ type SDPExtensionConfig struct {
 	Enabled bool `json:"enabled"`
 }
 
-// DeviceTimeSyncConfig 控制 SIP 成功应答是否附带 Date 头（设备据此校时）。
-// 默认关闭：开它会实际修改现场设备的系统时间。
+// DeviceTimeSyncConfig 控制 SIP 成功应答是否附带 Date 头（设备据此校时），
+// 以及平台向哪个 NTP 服务器取时。
+//
+// ⛔ 它只决定「下发给设备的时间」，不改平台系统时钟：改系统时钟要 root，
+// 绿色包和容器里都不成立，还会连带改掉录像文件时间轴与日志时间。
 type DeviceTimeSyncConfig struct {
 	Enabled bool `json:"enabled"`
+	// NTPServer 是用户填的原始串（可多个，逗号分隔，按序主备）；空串表示用默认值。
+	NTPServer string `json:"ntpServer"`
+	// Status 只在响应里出现：最近一次取时结果，供页面展示偏差与失败原因。
+	Status *timesync.Status `json:"status,omitempty"`
+
+	// ntpServerPresent 记录请求里是否带了 ntpServer：老前端只发 {enabled}，
+	// 少了这个判断，一次保存就会把用户配好的服务器地址静默抹掉。
+	ntpServerPresent bool
+}
+
+// UnmarshalJSON 兼容两种客户端：新前端发 {enabled, ntpServer}，
+// 老前端（以及只关心开关的第三方聚合客户端）只发 {enabled}。
+// status 是只读字段，但也要认 —— 否则「GET 出来再 PUT 回去」这种 round-trip
+// 会把它丢掉，调用方还得自己判断。
+func (c *DeviceTimeSyncConfig) UnmarshalJSON(data []byte) error {
+	var decoded struct {
+		Enabled   *bool            `json:"enabled"`
+		NTPServer *string          `json:"ntpServer"`
+		Status    *timesync.Status `json:"status"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Enabled != nil {
+		c.Enabled = *decoded.Enabled
+	}
+	if decoded.NTPServer != nil {
+		c.NTPServer = strings.TrimSpace(*decoded.NTPServer)
+		c.ntpServerPresent = true
+	}
+	c.Status = decoded.Status
+	return nil
 }
 
 type SyncChannelsOnOnlineConfig struct {
@@ -145,6 +183,17 @@ func (v *VideoShareConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// currentDeviceTimeSyncConfig 组装响应里的设备校时配置。
+// Status 每次现算：页面上的「平台时间 / 校时时间 / 偏差」必须是最新值。
+func currentDeviceTimeSyncConfig() DeviceTimeSyncConfig {
+	status := timesync.Default().Status()
+	return DeviceTimeSyncConfig{
+		Enabled:   gbconfig.DeviceTimeSyncEnabled(),
+		NTPServer: gbconfig.DeviceTimeSyncNTPServerRaw(),
+		Status:    &status,
+	}
+}
+
 func currentVideoShareConfig() *VideoShareConfig {
 	return &VideoShareConfig{
 		DefaultEnabled: gbconfig.VideoShareDefaultEnabled(),
@@ -191,6 +240,9 @@ type ServiceConfig struct {
 	// pushAuthPresent 同理，且后果更重：漏判会让「默认开启」的推流鉴权被一次
 	// 不带该键的保存静默关成「任何人都能推」。
 	pushAuthPresent bool
+	// deviceTimeSyncPresent 记录请求里有没有整个 deviceTimeSync 键：缺了它时
+	// 「零值 = 关」会顺手把用户配好的 NTP 服务器地址一起抹掉。
+	deviceTimeSyncPresent bool
 }
 
 // UnmarshalJSON remembers whether the optional compatibility field was sent.
@@ -211,6 +263,7 @@ func (s *ServiceConfig) UnmarshalJSON(data []byte) error {
 	_, s.videoSharePresent = fields["videoShare"]
 	_, s.alarmPopupPresent = fields["alarmPopup"]
 	_, s.pushAuthPresent = fields["pushAuth"]
+	_, s.deviceTimeSyncPresent = fields["deviceTimeSync"]
 	return nil
 }
 
@@ -242,7 +295,7 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 	return ServiceConfig{
 		PositionHistory: position, CloudRecordingRetention: CloudRecordingRetentionConfig{RetentionDays: cloud},
 		SDPExtension:         SDPExtensionConfig{Enabled: gbconfig.SDPExtensionEnabled()},
-		DeviceTimeSync:       DeviceTimeSyncConfig{Enabled: gbconfig.DeviceTimeSyncEnabled()},
+		DeviceTimeSync:       currentDeviceTimeSyncConfig(),
 		SyncChannelsOnOnline: SyncChannelsOnOnlineConfig{Enabled: gbconfig.SyncChannelsOnOnline()}, OnlineOnHeartbeat: OnlineOnHeartbeatConfig{Enabled: gbconfig.OnlineOnHeartbeat()},
 		SaveAlarmMessages: SaveAlarmMessagesConfig{Enabled: gbconfig.SaveAlarmMessages()}, AlarmPopup: AlarmPopupConfig{Enabled: gbconfig.AlarmPopupEnabled()}, SIPCommandTimeout: SIPCommandTimeoutConfig{TimeoutSec: gbconfig.SIPCommandTimeoutSec()},
 		PreallocationMode: PreallocationModeConfig{Enabled: gbconfig.PreallocationMode()}, IgnoreChannelOfflineStatusNotify: IgnoreChannelOfflineStatusNotifyConfig{Enabled: gbconfig.IgnoreChannelOfflineStatusNotify()},
@@ -291,6 +344,14 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 	if !request.pushAuthPresent {
 		request.PushAuth = gbconfig.CurrentPushAuthSettings()
 	}
+	// 设备校时：整个键缺失时保留开关与服务器；带了键但没带 ntpServer
+	// （老前端只认开关）时至少保住用户配好的地址。
+	if !request.deviceTimeSyncPresent {
+		request.DeviceTimeSync.Enabled = gbconfig.DeviceTimeSyncEnabled()
+		request.DeviceTimeSync.NTPServer = gbconfig.DeviceTimeSyncNTPServerRaw()
+	} else if !request.DeviceTimeSync.ntpServerPresent {
+		request.DeviceTimeSync.NTPServer = gbconfig.DeviceTimeSyncNTPServerRaw()
+	}
 	if err := validateServiceConfig(request); err != nil {
 		sc.Fail(c, "保存国标服务配置失败："+err.Error(), err, http.StatusBadRequest)
 		return
@@ -328,10 +389,21 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 		}
 	}
 	request.FixedAddressPlayback = sc.fixedPlaybackSettings()
+	// 校时配置有变化（或调用方带了 ?sync=1）时立刻取一次时：用户改完服务器
+	// 点「保存」就能知道通不通，不必等后台 10 分钟那一轮。
+	forceSync := forceTimeSyncRequested(c)
+	if forceSync || previous.DeviceTimeSync.Enabled != request.DeviceTimeSync.Enabled ||
+		previous.DeviceTimeSync.NTPServer != request.DeviceTimeSync.NTPServer {
+		triggerDeviceTimeSync(c.Request.Context(), request.DeviceTimeSync.Enabled, request.DeviceTimeSync.NTPServer, forceSync)
+	}
+	request.DeviceTimeSync.Status = currentDeviceTimeSyncConfig().Status
 	sc.SuccessWithMessage(c, "国标服务配置已更新", request)
 }
 
 func validateServiceConfig(v ServiceConfig) error {
+	if err := gbconfig.ValidateDeviceTimeSyncNTPServers(v.DeviceTimeSync.NTPServer); err != nil {
+		return err
+	}
 	if v.Cascade != nil {
 		if err := gbconfig.ValidateCascadeSettings(*v.Cascade); err != nil {
 			return err
@@ -394,6 +466,7 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(cloudRecordingRetentionDaysConfigKey, v.CloudRecordingRetention.RetentionDays)
 	app.ConfigYml.Set(gbconfig.SDPExtensionConfigKey, v.SDPExtension.Enabled)
 	app.ConfigYml.Set(gbconfig.DeviceTimeSyncEnabledConfigKey, v.DeviceTimeSync.Enabled)
+	app.ConfigYml.Set(gbconfig.DeviceTimeSyncNTPServerConfigKey, v.DeviceTimeSync.NTPServer)
 	app.ConfigYml.Set(gbconfig.SyncChannelsOnOnlineConfigKey, v.SyncChannelsOnOnline.Enabled)
 	app.ConfigYml.Set(gbconfig.OnlineOnHeartbeatConfigKey, v.OnlineOnHeartbeat.Enabled)
 	app.ConfigYml.Set(gbconfig.SaveAlarmMessagesConfigKey, v.SaveAlarmMessages.Enabled)
@@ -423,6 +496,42 @@ func applyServiceConfig(v ServiceConfig) {
 
 func SetPlayAuthRuntimeReady(ready bool) {
 	playAuthRuntimeReady.Store(ready)
+}
+
+// forceTimeSyncRequested 判调用方是否要求「无论配置有没有变，都立刻取一次时」。
+//
+// 前端「立即校时」按钮就是这么用的：它走同一个 PUT（避免为一次动作再开一条
+// 路由和一套权限），但带上 ?sync=1 让后端跳过去重判断。关闭状态下也允许触发 ——
+// 用户往往想先测服务器通不通，再决定要不要开启。
+func forceTimeSyncRequested(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Query("sync"))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// triggerDeviceTimeSync 异步跑一次取时，不阻塞保存响应（UDP 超时可能有 2 秒）。
+//
+// baseCtx 必须来自 HTTP 请求：取时比这次请求活得久，用 WithoutCancel 保留
+// 请求上下文里的日志/追踪字段，又不让它随响应结束被取消。
+// （本包禁止直接使用 context.Background()，见 logging_http_test.go 的守卫。）
+func triggerDeviceTimeSync(baseCtx context.Context, enabled bool, rawServer string, force bool) {
+	if !enabled && !force {
+		return
+	}
+	servers := gbconfig.SplitDeviceTimeSyncNTPServers(rawServer)
+	if len(servers) == 0 {
+		servers = []string{gbconfig.DefaultDeviceTimeSyncNTPServer}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 3*time.Second)
+		defer cancel()
+		timesync.Default().EnsureSync(ctx, servers)
+	}()
 }
 
 // ServiceConfigController 提供国标服务配置页面使用的单项动态配置接口。

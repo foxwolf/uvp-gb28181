@@ -15,6 +15,8 @@ export interface StaticServiceConfigDraft {
   deviceTimeSync: boolean;
   ptzSpeed: number;
   syncChannelsOnOnline: boolean;
+  /** 校时服务器（NTP）。可填多个，逗号分隔，按序主备；空串 = 用后端默认值。 */
+  deviceTimeSyncServer: string;
   sipLogEnabled: boolean;
   cloudRecordingRetentionDays: number;
   ignoreChannelOfflineStatusNotify: boolean;
@@ -49,7 +51,6 @@ export const staticServiceConfigLabels = [
   "保存移动位置历史轨迹",
   "位置历史保留天数（天）",
   "扩展 SDP 兼容模式",
-  "设备校时",
   "云台默认速度",
   "设备上线时同步通道",
   "是否开启SIP日志",
@@ -77,6 +78,10 @@ export const playbackServiceConfigLabels = [
 ] as const;
 
 export const cascadeServiceConfigLabels = ["User-Agent", "平台名称", "厂商", "型号", "行政区划", "安装地址"] as const;
+
+// 设备校时独立成页签：它会影响现场设备的系统时间（进而影响录像时间轴与报警
+// 时间），和「国标相关」里那些纯平台侧开关的风险等级不同，放在一起容易被顺手打开。
+export const timeSyncServiceConfigLabels = ["启用设备校时", "校时服务器", "立即校时"] as const;
 
 export function createCascadeSettingsDraft(): CascadeSettingsConfig {
   return {
@@ -119,6 +124,7 @@ export function createStaticServiceConfigDraft(): StaticServiceConfigDraft {
     syncChannelsOnOnline: true,
     sipLogEnabled: false,
     cloudRecordingRetentionDays: 7,
+    deviceTimeSyncServer: "",
     ignoreChannelOfflineStatusNotify: false,
     onlineOnHeartbeat: true,
     saveAlarmMessages: false,
@@ -174,4 +180,82 @@ export function normalizePlayAuthConfig(config: PlayAuthDraft): Required<PlayAut
     authBindClientIP: config.authEnabled && config.authBindClientIP,
     authTTLSeconds: Number.isInteger(config.authTTLSeconds) ? config.authTTLSeconds! : 120
   };
+}
+
+// ===== 设备校时 =====
+
+/** 与后端 MaxDeviceTimeSyncNTPServers 保持一致。 */
+export const MAX_TIME_SYNC_SERVERS = 4;
+
+/**
+ * 把用户输入切成服务器列表。中英文逗号、分号、空白都当分隔符 ——
+ * 现场从文档里复制地址时常混着用。
+ */
+export function splitTimeSyncServers(raw: string): string[] {
+  return raw
+    .split(/[,，;；\s]+/)
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 校时服务器输入校验。
+ *
+ * ⛔ 真源在后端（gbconfig.ValidateDeviceTimeSyncNTPServers）：这里只是让用户
+ * 在点保存之前就看到错误，别在前端「发明」后端不认的规则。返回 undefined 表示通过。
+ */
+export function validateTimeSyncServers(raw: string): string | undefined {
+  const servers = splitTimeSyncServers(raw);
+  if (servers.length === 0) return undefined; // 留空 = 用默认的国家授时中心
+  if (servers.length > MAX_TIME_SYNC_SERVERS) return `最多填写 ${MAX_TIME_SYNC_SERVERS} 个服务器`;
+  const seen = new Set<string>();
+  for (const server of servers) {
+    if ([...server].length > 253) return "服务器地址最多 253 个字符";
+    if (!/^[A-Za-z0-9.\-_:%[\]]+$/.test(server)) return `服务器「${server}」包含非法字符`;
+    if (seen.has(server.toLowerCase())) return `服务器「${server}」重复`;
+    seen.add(server.toLowerCase());
+    // 先认 [IPv6] 与 [IPv6]:port —— 它们内部的冒号不是端口分隔符。
+    const bracketed = server.match(/^\[[^[\]]+\](?::(\d+))?$/);
+    if (bracketed) {
+      if (bracketed[1] !== undefined && !isValidPort(bracketed[1])) {
+        return `服务器「${server}」的端口必须是 1-65535`;
+      }
+      continue;
+    }
+    const colonCount = (server.match(/:/g) ?? []).length;
+    if (colonCount === 0) continue; // 纯主机名/IPv4，交给 DNS 与运行时补 123
+    if (colonCount > 1) return `服务器「${server}」格式无效（IPv6 请写成 [地址]:端口）`;
+    const port = server.slice(server.indexOf(":") + 1);
+    if (!isValidPort(port)) return `服务器「${server}」的端口必须是 1-65535`;
+  }
+  return undefined;
+}
+
+function isValidPort(raw: string): boolean {
+  if (!/^\d+$/.test(raw)) return false;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/** 把 ISO 时间格式化成「YYYY-MM-DD HH:mm:ss」（本地时区），空值返回空串。 */
+export function formatTimeSyncMoment(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (input: number) => String(input).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes()
+  )}:${pad(date.getSeconds())}`;
+}
+
+/**
+ * 偏差展示：小于 1 秒用毫秒，秒级以上带符号保留一位小数。
+ * 正数 = 平台慢了（下发时间往后拨），负数 = 平台快了。
+ */
+export function formatTimeSyncOffset(offsetMs: number): string {
+  if (!Number.isFinite(offsetMs)) return "--";
+  const sign = offsetMs > 0 ? "+" : offsetMs < 0 ? "-" : "";
+  const absolute = Math.abs(offsetMs);
+  if (absolute < 1000) return `${sign}${absolute} ms`;
+  return `${sign}${(absolute / 1000).toFixed(1)} s`;
 }

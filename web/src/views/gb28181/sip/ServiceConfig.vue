@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Message } from "@arco-design/web-vue";
 import { Check, RotateCcw } from "lucide-vue-next";
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
 import {
@@ -11,16 +11,19 @@ import {
   type FixedAddressPlaybackConfig,
   type PlayAuthConfig,
   type CascadeSettingsConfig,
+  type DeviceTimeSyncStatus,
   type PlaybackSettingsConfig
 } from "@/api/gb28181";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
 import SNumberField from "@/components/s-number-field/index.vue";
 import { PLAYBACK_PROTOCOL_DICT_CODE, playbackProtocolOptionsFromDictionary } from "../playbackProtocol";
+import DeviceTimeSyncPanel from "./DeviceTimeSyncPanel.vue";
 import {
   createCascadeSettingsDraft,
   createStaticServiceConfigDraft,
   normalizePlayAuthConfig,
   validateCascadeSettings,
+  validateTimeSyncServers,
   resolveVideoShareTTLSeconds,
   videoShareTTLChoiceFromSeconds
 } from "./serviceConfigState";
@@ -115,6 +118,9 @@ const savedPlayAuth = reactive<PlayAuthConfig>({
 });
 // 推流鉴权：管「谁能往平台推流」，与播放鉴权方向相反。默认开启。
 const savedPushAuthEnabled = ref(true);
+const savedDeviceTimeSyncServer = ref("");
+// 校时状态是只读的运行时快照，不参与「未保存」判断（里面全是现算的时间）。
+const deviceTimeSyncStatus = ref<DeviceTimeSyncStatus | undefined>();
 const playbackProtocolOptions = ref(playbackProtocolOptionsFromDictionary([]));
 const savedGlobalSubscriptionItems = ref<Array<"catalog" | "mobile_position" | "alarm" | "ptz_precise_position">>([]);
 const savedDefaultChannelAudioEnabled = ref(true);
@@ -164,7 +170,12 @@ const positionHistoryChanged = computed(
     draft.positionHistoryRetentionDays !== savedPositionHistoryRetentionDays.value
 );
 const sdpExtensionChanged = computed(() => draft.sdpExtension !== savedSDPExtensionEnabled.value);
-const deviceTimeSyncChanged = computed(() => draft.deviceTimeSync !== savedDeviceTimeSync.value);
+const deviceTimeSyncChanged = computed(
+  () =>
+    draft.deviceTimeSync !== savedDeviceTimeSync.value ||
+    draft.deviceTimeSyncServer.trim() !== savedDeviceTimeSyncServer.value.trim()
+);
+const deviceTimeSyncServerValid = computed(() => validateTimeSyncServers(draft.deviceTimeSyncServer) === undefined);
 const ptzDefaultSpeedChanged = computed(() => draft.ptzSpeed !== savedPTZDefaultSpeed.value);
 const defaultChannelStreamTransportChanged = computed(
   () => draft.defaultChannelStreamTransport !== savedDefaultChannelStreamTransport.value
@@ -358,6 +369,7 @@ function resetDraft() {
   draft.recordCacheTailToleranceSec = savedRecordCacheTailToleranceSec.value;
   draft.sdpExtension = savedSDPExtensionEnabled.value;
   draft.deviceTimeSync = savedDeviceTimeSync.value;
+  draft.deviceTimeSyncServer = savedDeviceTimeSyncServer.value;
   draft.ptzSpeed = savedPTZDefaultSpeed.value;
   draft.defaultChannelStreamTransport = savedDefaultChannelStreamTransport.value;
   draft.playback.defaultProtocol = savedDefaultPlaybackProtocol.value;
@@ -396,7 +408,40 @@ function handlePlayAuthEnabledChange(enabled: boolean) {
   draft.playback.authTTLSeconds = normalized.authTTLSeconds;
 }
 
-async function saveConfig() {
+let timeSyncStatusTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 保存或「立即校时」之后，服务端是异步取时的 —— 等一秒多再拉一次状态，
+ * 用户点完按钮就能看到结果，不用手动刷新页面。
+ */
+function scheduleTimeSyncStatusRefresh() {
+  if (timeSyncStatusTimer) clearTimeout(timeSyncStatusTimer);
+  timeSyncStatusTimer = setTimeout(() => {
+    timeSyncStatusTimer = null;
+    void refreshTimeSyncStatus();
+  }, 1200);
+}
+
+async function refreshTimeSyncStatus() {
+  try {
+    const response = await fetchServiceConfig();
+    if (response.code === 0) deviceTimeSyncStatus.value = response.data.deviceTimeSync?.status;
+  } catch {
+    // 状态刷新只是锦上添花，失败不打扰用户。
+  }
+}
+
+function handleTimeSyncNow() {
+  void saveConfig(true);
+}
+
+/**
+ * 保存配置。
+ *
+ * forceTimeSync = 「立即校时」：即使没有未保存的改动也提交一次，并让后端跳过
+ * 「配置没变就不取时」的去重，直接拿当前服务器地址取一次时。
+ */
+async function saveConfig(forceTimeSync = false) {
   if (!configReady.value) return;
   if (!cascadeValid.value) return;
   const numberFieldError = numberFields.value.map(field => field.value?.error || "").find(Boolean);
@@ -412,17 +457,21 @@ async function saveConfig() {
     !playAuthTTLValid.value
   )
     return;
-  if (!hasChanges.value) {
+  if (!hasChanges.value && !forceTimeSync) {
+    return;
+  }
+  if (!deviceTimeSyncServerValid.value) {
+    Message.warning(validateTimeSyncServers(draft.deviceTimeSyncServer) || "校时服务器地址无效");
     return;
   }
   aggregateSaving.value = true;
   try {
-    const response = await updateServiceConfig({
+    const payload = {
       positionHistory: { enabled: draft.saveMobilePositionHistory, retentionDays: draft.positionHistoryRetentionDays },
       cloudRecordingRetention: { retentionDays: draft.cloudRecordingRetentionDays },
       recordCacheTailToleranceSec: draft.recordCacheTailToleranceSec,
       sdpExtension: { enabled: draft.sdpExtension },
-      deviceTimeSync: { enabled: draft.deviceTimeSync },
+      deviceTimeSync: { enabled: draft.deviceTimeSync, ntpServer: draft.deviceTimeSyncServer.trim() },
       syncChannelsOnOnline: { enabled: draft.syncChannelsOnOnline },
       onlineOnHeartbeat: { enabled: draft.onlineOnHeartbeat },
       saveAlarmMessages: { enabled: draft.saveAlarmMessages },
@@ -459,7 +508,12 @@ async function saveConfig() {
         applied: sipLogApplied.value
       },
       cascade: { ...draft.cascade }
-    });
+    };
+    // 普通保存保持单参数调用：「立即校时」才额外带选项，
+    // 免得所有既有调用方与断言都要跟着改。
+    const response = forceTimeSync
+      ? await updateServiceConfig(payload, { forceTimeSync: true })
+      : await updateServiceConfig(payload);
     if (response.code !== 0) throw new Error(response.message || "保存配置失败");
     const v = response.data;
     applyCascadeSettings(v.cascade);
@@ -497,6 +551,9 @@ async function saveConfig() {
     savedRecordCacheTailToleranceSec.value = v.recordCacheTailToleranceSec ?? 2;
     savedSDPExtensionEnabled.value = v.sdpExtension.enabled;
     savedDeviceTimeSync.value = v.deviceTimeSync?.enabled ?? false;
+    savedDeviceTimeSyncServer.value = v.deviceTimeSync?.ntpServer ?? "";
+    draft.deviceTimeSyncServer = savedDeviceTimeSyncServer.value;
+    deviceTimeSyncStatus.value = v.deviceTimeSync?.status;
     savedPTZDefaultSpeed.value = v.ptzDefaultSpeed.level;
     savedDefaultChannelStreamTransport.value = v.defaultChannelStreamTransport.transport;
     savedDefaultPlaybackProtocol.value = v.defaultPlaybackProtocol.protocol;
@@ -539,6 +596,9 @@ async function saveConfig() {
     playAuthSaving.value = false;
     playbackSettingsSaving.value = false;
     globalSubscriptionSaving.value = false;
+    // 取时在服务端是异步的（UDP 超时可能有 2 秒）。只有「立即校时」才回读一次
+    // 结果 —— 普通保存不额外请求，免得每次保存都多拉一遍全量配置。
+    if (forceTimeSync) scheduleTimeSyncStatusRefresh();
     defaultChannelAudioSaving.value = false;
     syncChannelsOnOnlineSaving.value = false;
     onlineOnHeartbeatSaving.value = false;
@@ -603,6 +663,9 @@ async function loadServiceConfig() {
     savedSIPLogEnabled.value = v.sipLog.enabled;
     applyPlaybackSettings(v.playbackSettings);
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
+    draft.deviceTimeSyncServer = v.deviceTimeSync?.ntpServer ?? "";
+    savedDeviceTimeSyncServer.value = v.deviceTimeSync?.ntpServer ?? "";
+    deviceTimeSyncStatus.value = v.deviceTimeSync?.status;
     applyPlayAuthConfig(v.playAuth);
     applyPushAuthConfig(v.pushAuth);
     positionHistoryReady.value = true;
@@ -673,6 +736,13 @@ onMounted(async () => {
     document.querySelector('[data-field="sipLogEnabled"]')?.scrollIntoView({ block: "center" });
   }
 });
+
+// 「立即校时」的结果要异步回读（服务端取时是 go 出去的，返回时可能还没结果），
+// 组件卸载时必须把定时器清掉，否则单测里会串到后续用例。
+onUnmounted(() => {
+  if (timeSyncStatusTimer) clearTimeout(timeSyncStatusTimer);
+  timeSyncStatusTimer = null;
+});
 </script>
 
 <template>
@@ -706,9 +776,10 @@ onMounted(async () => {
               !numberFieldsValid ||
               !recordCacheTailToleranceValid ||
               !playTimeoutValid ||
-              !playAuthTTLValid
+              !playAuthTTLValid ||
+              !deviceTimeSyncServerValid
             "
-            @click="saveConfig"
+            @click="saveConfig()"
           >
             <template #icon><Check :size="15" /></template>
             保存配置
@@ -809,18 +880,6 @@ onMounted(async () => {
                     :loading="sdpExtensionLoading || sdpExtensionSaving"
                     :disabled="sdpExtensionLoading || sdpExtensionSaving || !sdpExtensionReady"
                   >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="deviceTimeSync"
-                  label="设备校时"
-                  tooltip="开启后平台在注册、心跳的成功应答里带上当前时间（Date 头），设备据此校准自己的时钟；默认关闭，因为开它会实际修改现场设备的系统时间，可能影响录像时间轴与报警时间。"
-                >
-                  <a-switch v-model="draft.deviceTimeSync" :loading="aggregateSaving" :disabled="!configReady || aggregateSaving">
                     <template #checked>开启</template>
                     <template #unchecked>关闭</template>
                   </a-switch>
@@ -1298,6 +1357,17 @@ onMounted(async () => {
             </a-row>
           </a-form>
         </a-card>
+      </a-tab-pane>
+
+      <a-tab-pane key="time-sync" title="设备校时">
+        <DeviceTimeSyncPanel
+          v-model:enabled="draft.deviceTimeSync"
+          v-model:ntp-server="draft.deviceTimeSyncServer"
+          :status="deviceTimeSyncStatus"
+          :disabled="!configReady || aggregateSaving"
+          :saving="aggregateSaving"
+          @syncNow="handleTimeSyncNow"
+        />
       </a-tab-pane>
     </a-tabs>
   </div>

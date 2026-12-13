@@ -69,6 +69,19 @@ const aggregateSections = [
 ] as const;
 
 let aggregateSnapshot: Record<string, any> = {};
+// 设备校时单独存一份：它不在 aggregateSections 里（那些是逐个接口的历史遗留），
+// 但保存后页面要能读回新值，否则「保存成功却仍显示旧服务器」会掩盖真实缺陷。
+let deviceTimeSyncSnapshot = { enabled: false, ntpServer: "" };
+const defaultTimeSyncStatus = {
+  server: "",
+  synced: false,
+  syncing: false,
+  lastOk: false,
+  offsetMs: 0,
+  rttMs: 0,
+  platformTime: "2026-12-13T03:20:00Z",
+  effectiveTime: "2026-12-13T03:20:00Z"
+};
 let cascadeSnapshot = {
   userAgent: "RegionalGateway/1.0",
   platformName: "Regional platform",
@@ -86,6 +99,7 @@ function installAggregateApiMocks() {
     aggregateSnapshot = Object.fromEntries(results.map(([section, value]) => [section, structuredClone(value)]));
     aggregateSnapshot.cascade = structuredClone(cascadeSnapshot);
     aggregateSnapshot.videoShare = { defaultEnabled: false, ttlSeconds: 300 };
+    aggregateSnapshot.deviceTimeSync = { ...structuredClone(deviceTimeSyncSnapshot), status: { ...defaultTimeSyncStatus } };
     return { code: 0, message: "", data: structuredClone(aggregateSnapshot) };
   });
   api.updateServiceConfig.mockImplementation(async (payload: Record<string, any>) => {
@@ -93,6 +107,13 @@ function installAggregateApiMocks() {
     next.videoShare = structuredClone(payload.videoShare);
     next.cascade = structuredClone(payload.cascade);
     cascadeSnapshot = structuredClone(payload.cascade);
+    if (payload.deviceTimeSync) {
+      deviceTimeSyncSnapshot = {
+        enabled: payload.deviceTimeSync.enabled === true,
+        ntpServer: payload.deviceTimeSync.ntpServer ?? ""
+      };
+      next.deviceTimeSync = { ...structuredClone(deviceTimeSyncSnapshot), status: { ...defaultTimeSyncStatus } };
+    }
     for (const [section, , updateName] of aggregateSections) {
       if (JSON.stringify(payload[section]) === JSON.stringify(aggregateSnapshot[section])) continue;
       const value = payload[section];
@@ -236,6 +257,7 @@ describe("ServiceConfig edit mode", () => {
     };
     api.fetchServiceConfig.mockReset();
     api.updateServiceConfig.mockReset();
+    deviceTimeSyncSnapshot = { enabled: false, ntpServer: "" };
     api.fetchPositionHistoryConfig.mockReset();
     api.updatePositionHistoryConfig.mockReset();
     api.fetchSDPExtensionConfig.mockReset();
@@ -372,8 +394,9 @@ describe("ServiceConfig edit mode", () => {
     expect(wrapper.find(".service-config-page").exists()).toBe(true);
     expect(wrapper.find(".uvp-system-tabs").exists()).toBe(true);
     expect(wrapper.find(".service-config-shell").exists()).toBe(false);
-    expect(wrapper.findAll(".uvp-system-panel")).toHaveLength(3);
-    expect(wrapper.findAll(".uvp-system-form")).toHaveLength(3);
+    // 设备校时独立成页签后多了「配置卡 + 状态卡」两张卡与一个表单。
+    expect(wrapper.findAll(".uvp-system-panel")).toHaveLength(5);
+    expect(wrapper.findAll(".uvp-system-form")).toHaveLength(4);
     expect(wrapper.findAll(".uvp-config-view")).toHaveLength(0);
     expect(wrapper.findAll(".uvp-config-badge")).toHaveLength(0);
     expect(wrapper.findAll("input[type='number']")).toHaveLength(6);
@@ -387,7 +410,9 @@ describe("ServiceConfig edit mode", () => {
     await flushPromises();
 
     // 设备接入入口由平台统一管理，不属于用户可配置项。
-    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(36);
+    // 设备校时搬进独立页签：原来「国标相关」里那个开关（带说明）走了，
+    // 页签里的「启用设备校时 / 校时服务器」各带一个说明 ⇒ 总数 -1 +2。
+    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(37);
     expect(wrapper.find("[data-field='deviceTimeSync']").attributes("data-tooltip")).toContain("默认关闭");
     expect(wrapper.find("[data-field='saveMobilePositionHistory']").attributes("data-tooltip")).toBe(
       "关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
@@ -907,7 +932,10 @@ describe("ServiceConfig edit mode", () => {
     const wrapper = mountPage();
     await flushPromises();
 
+    // 设备校时已从「国标相关」拆成独立页签：默认关闭，说明里要讲清后果。
     expect(wrapper.find("[data-field='deviceTimeSync']").attributes("data-tooltip")).toContain("默认关闭");
+    expect(wrapper.text()).toContain("校时状态");
+    expect(wrapper.text()).toContain("ntp.ntsc.ac.cn");
     const timeSyncSwitch = wrapper.find("[data-field='deviceTimeSync'] button");
     expect(timeSyncSwitch.text()).toBe("false");
 
@@ -916,7 +944,47 @@ describe("ServiceConfig edit mode", () => {
     await saveButton.trigger("click");
     await flushPromises();
 
-    expect(api.updateServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ deviceTimeSync: { enabled: true } }));
+    expect(api.updateServiceConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deviceTimeSync: { enabled: true, ntpServer: "" } })
+    );
+  });
+
+  it("saves a custom time sync server and can force a sync without pending changes", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await wrapper.get("[data-field='deviceTimeSyncServer'] input").setValue("10.0.0.5");
+    const saveButton = wrapper.findAll("button").find(button => button.text().includes("保存配置"))!;
+    await saveButton.trigger("click");
+    await flushPromises();
+    expect(api.updateServiceConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deviceTimeSync: { enabled: false, ntpServer: "10.0.0.5" } })
+    );
+
+    api.updateServiceConfig.mockClear();
+    // 「立即校时」要能在没有未保存改动时也提交，并带上 ?sync=1 让后端跳过去重。
+    const syncButton = wrapper.findAll("button").find(button => button.text().includes("立即校时"))!;
+    await syncButton.trigger("click");
+    await flushPromises();
+    expect(api.updateServiceConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deviceTimeSync: { enabled: false, ntpServer: "10.0.0.5" } }),
+      { forceTimeSync: true }
+    );
+    // 「立即校时」会挂一个延迟回读状态的定时器，卸载组件顺带清掉，
+    // 否则它会在后面的用例里再拉一次配置、污染「被调用一次」这类断言。
+    wrapper.unmount();
+  });
+
+  it("rejects an invalid time sync server before saving", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await wrapper.get("[data-field='deviceTimeSyncServer'] input").setValue("http://ntp.example.com");
+    const saveButton = wrapper.findAll("button").find(button => button.text().includes("保存配置"))!;
+    expect(saveButton.attributes("disabled")).toBeDefined();
+    await saveButton.trigger("click");
+    await flushPromises();
+    expect(api.updateServiceConfig).not.toHaveBeenCalled();
   });
 
   it("presents and saves the PTZ default speed as a 1-10 level slider", async () => {

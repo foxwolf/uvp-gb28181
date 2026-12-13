@@ -1107,3 +1107,133 @@ func (c *Config) ValidateRecordRuntime(handlerTimeoutSec int) error {
 	}
 	return validateRecordRuntimeConfig(c, handlerTimeoutSec)
 }
+
+// ===== 设备校时（NTP 时间源）=====
+//
+// 国标没有独立的「校时」命令：设备拿注册 / 心跳成功应答里的 Date 头与本地时钟
+// 比对，超过阈值就改自己的系统时间。因此「平台的时间准不准」直接决定设备被校成
+// 什么样。以下配置让平台不依赖操作系统的 NTP 客户端，自己向指定服务器取时。
+
+// DeviceTimeSyncNTPServerConfigKey 保存平台取时用的 NTP 服务器。
+// 允许填多个（逗号/分号分隔），按顺序尝试，第一个通的生效（主备语义）。
+// 留空 = 用 DefaultDeviceTimeSyncNTPServer。
+const DeviceTimeSyncNTPServerConfigKey = "gb28181.sip.device_time_sync.ntp_server"
+
+// DefaultDeviceTimeSyncNTPServer 是中国科学院国家授时中心（ntsc.ac.cn）的
+// 公开 NTP 服务。现场内网不通公网时，改成局域网里的时钟源 IP 即可。
+const DefaultDeviceTimeSyncNTPServer = "ntp.ntsc.ac.cn"
+
+// MaxDeviceTimeSyncNTPServers 限制主备服务器数量：再多也不会更快，
+// 只会让一次失败同步多等几个超时周期。
+const MaxDeviceTimeSyncNTPServers = 4
+
+// ntpServerSeparators 覆盖中英文逗号、分号与换行 —— 现场从文档里复制地址时
+// 经常混着用，不认中文标点会让人以为「填了没生效」。
+const ntpServerSeparators = ",，;；\n\r\t "
+
+// SplitDeviceTimeSyncNTPServers 把用户输入切成服务器列表。
+func SplitDeviceTimeSyncNTPServers(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return strings.ContainsRune(ntpServerSeparators, r)
+	})
+	servers := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if value := strings.TrimSpace(part); value != "" {
+			servers = append(servers, value)
+		}
+	}
+	return servers
+}
+
+// DeviceTimeSyncNTPServersFrom 返回当前生效的服务器列表；未配置时回退默认值。
+// 配置了但整串都是分隔符时同样回退默认值，避免出现「空列表 = 永不校时」的静默失效。
+func DeviceTimeSyncNTPServersFrom(c valueSource) []string {
+	fallback := []string{DefaultDeviceTimeSyncNTPServer}
+	if c == nil {
+		return fallback
+	}
+	raw := ""
+	if c.Get(DeviceTimeSyncNTPServerConfigKey) != nil {
+		raw = c.GetString(DeviceTimeSyncNTPServerConfigKey)
+	}
+	servers := SplitDeviceTimeSyncNTPServers(raw)
+	if len(servers) == 0 {
+		return fallback
+	}
+	if len(servers) > MaxDeviceTimeSyncNTPServers {
+		return servers[:MaxDeviceTimeSyncNTPServers]
+	}
+	return servers
+}
+
+// DeviceTimeSyncNTPServers 每次同步现读配置，保存后立刻生效。
+func DeviceTimeSyncNTPServers() []string {
+	return DeviceTimeSyncNTPServersFrom(app.ConfigYml)
+}
+
+// DeviceTimeSyncNTPServerRaw 返回配置里的原始字符串（空串表示用默认值）。
+// service-config 接口回显用它 —— 前端要能看出「用户填的」与「系统默认」的区别。
+func DeviceTimeSyncNTPServerRaw() string {
+	if app.ConfigYml == nil || app.ConfigYml.Get(DeviceTimeSyncNTPServerConfigKey) == nil {
+		return ""
+	}
+	return strings.TrimSpace(app.ConfigYml.GetString(DeviceTimeSyncNTPServerConfigKey))
+}
+
+// ValidateDeviceTimeSyncNTPServers 校验 service-config 提交的服务器地址。
+// 空串合法（表示回退默认值）。
+func ValidateDeviceTimeSyncNTPServers(raw string) error {
+	servers := SplitDeviceTimeSyncNTPServers(raw)
+	if len(servers) == 0 {
+		return nil
+	}
+	if len(servers) > MaxDeviceTimeSyncNTPServers {
+		return fmt.Errorf("校时服务器最多 %d 个", MaxDeviceTimeSyncNTPServers)
+	}
+	seen := make(map[string]struct{}, len(servers))
+	for _, server := range servers {
+		if err := validateDeviceTimeSyncNTPServer(server); err != nil {
+			return err
+		}
+		key := strings.ToLower(server)
+		if _, exists := seen[key]; exists {
+			return fmt.Errorf("校时服务器不能重复：%s", server)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+// validateDeviceTimeSyncNTPServer 校验单条地址：host、host:port、[IPv6]:port。
+//
+// ⛔ 只做「能不能解析、有没有明显非法字符」这一层，不校验域名是否真实存在 ——
+// 内网地址（如 ntp.local）本来就在公网 DNS 里查不到，拦住它反而挡住正常现场。
+func validateDeviceTimeSyncNTPServer(server string) error {
+	if len(server) > 253 {
+		return fmt.Errorf("校时服务器地址过长（最多 253 个字符）")
+	}
+	for _, r := range server {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		switch r {
+		case '.', '-', '_', ':', '[', ']', '%':
+			continue
+		}
+		return fmt.Errorf("校时服务器「%s」包含非法字符", server)
+	}
+	if host, port, err := net.SplitHostPort(server); err == nil {
+		if strings.TrimSpace(host) == "" {
+			return fmt.Errorf("校时服务器「%s」缺少主机名", server)
+		}
+		number, convErr := strconv.Atoi(port)
+		if convErr != nil || number < 1 || number > 65535 {
+			return fmt.Errorf("校时服务器「%s」的端口必须是 1-65535", server)
+		}
+		return nil
+	}
+	if strings.Count(server, ":") > 1 && !(strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]")) {
+		return fmt.Errorf("校时服务器「%s」格式无效（IPv6 请写成 [地址]:端口）", server)
+	}
+	return nil
+}
