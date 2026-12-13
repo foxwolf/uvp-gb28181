@@ -140,6 +140,48 @@ func TestExecuteIdempotencyAndDeviceConcurrency(t *testing.T) {
 	require.ErrorIs(t, err, ErrDeviceUpgradeBusy)
 }
 
+// 「结果未知」是平台侧没拿到设备结论的终局：设备不补发最终通知就永远是 unknown。
+// 它既不能默认放行（可能重复刷机），也不能默认永久阻塞（设备再也升不了级）——
+// 只能由调用方显式声明"人工核对过了"。
+func TestExecuteUnknownUpgradeNeedsExplicitAcknowledgement(t *testing.T) {
+	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
+	service, db := newUpgradeService(t, &fakeSender{}, &now)
+	require.NoError(t, db.Create(&gbmodels.GbDeviceFirmwareUpgrade{
+		OperationID: "unknown-1", IdempotencyKey: "unknown-key", DeviceID: 1, DeviceCode: "34020000001320000001",
+		Firmware: "v1.0.0", FileURL: "https://fixture.example/v1.0.0.bin", Manufacturer: "UVP",
+		SessionID: "session-unknown-1", SN: 7, ProfileVersion: "2022", ProfileCharset: "GB2312",
+		Status: gbmodels.FirmwareUpgradeUnknown, CreatedAt: now, UpdatedAt: now,
+	}).Error)
+
+	_, _, err := service.Execute(context.Background(), upgradeTarget(), upgradeRequest("after-unknown-1"))
+	require.ErrorIs(t, err, ErrDeviceUpgradeBusy)
+
+	acknowledged := upgradeRequest("after-unknown-2")
+	acknowledged.AcknowledgeUnknown = true
+	op, deduplicated, err := service.Execute(context.Background(), upgradeTarget(), acknowledged)
+	require.NoError(t, err)
+	require.False(t, deduplicated)
+	require.Equal(t, gbmodels.FirmwareUpgradeSent, op.Status)
+
+	// 旧记录必须原样留着：设备真补发最终通知时它还要能收敛。
+	var previous gbmodels.GbDeviceFirmwareUpgrade
+	require.NoError(t, db.First(&previous, "operation_id = ?", "unknown-1").Error)
+	require.Equal(t, gbmodels.FirmwareUpgradeUnknown, previous.Status)
+}
+
+// 确认过 unknown 不等于可以盖过真在跑的任务。
+func TestExecuteAcknowledgedUnknownStillRejectsRunningUpgrade(t *testing.T) {
+	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
+	service, _ := newUpgradeService(t, &fakeSender{}, &now)
+	_, _, err := service.Execute(context.Background(), upgradeTarget(), upgradeRequest("running-1"))
+	require.NoError(t, err)
+
+	acknowledged := upgradeRequest("running-2")
+	acknowledged.AcknowledgeUnknown = true
+	_, _, err = service.Execute(context.Background(), upgradeTarget(), acknowledged)
+	require.ErrorIs(t, err, ErrDeviceUpgradeBusy)
+}
+
 func TestUpgradeResponseOrderAndFinalResult(t *testing.T) {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	service, _ := newUpgradeService(t, &fakeSender{}, &now)

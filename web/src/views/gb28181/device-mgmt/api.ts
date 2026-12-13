@@ -234,6 +234,12 @@ export interface UpgradeOperation {
 export interface FirmwareUpgradeRequest {
   confirmed: true;
   idempotencyKey: string;
+  /**
+   * 用户已在「结果未知」的升级任务上点过确认（核对过记录、决定继续升级）。
+   * 后端把它当作"unknown 不算阻塞"，否则那条 unknown 记录会让这台设备永久升不了级。
+   * 真在跑（排队/已发/已受理）的任务仍然会被拒绝。
+   */
+  acknowledgeUnknown?: boolean;
   // 两条互斥的升级路径，两种模式各填一半：
   //   - 固件仓库模式：只填 firmwareId，版本/地址/厂商由后端按仓库记录补齐；
   //   - 手填模式：填 firmware + fileUrl + manufacturer，firmwareId 传空串。

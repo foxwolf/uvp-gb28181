@@ -252,6 +252,56 @@ describe("DeviceFirmwareUpgradePanel", () => {
     wrapper.unmount();
   });
 
+  it("treats a 409 answer as a definite rejection instead of locking the form", async () => {
+    api.upgradeDeviceFirmware.mockRejectedValueOnce({
+      response: { status: 409, data: { code: 409, message: "设备已有升级任务进行中" } }
+    });
+    const onSubmissionUncertain = vi.fn();
+    const wrapper = mountPanel({}, { onSubmissionUncertain });
+    await flushPromises();
+
+    await wrapper.get("[data-testid='firmware-mode-switch']").trigger("click");
+    await wrapper.vm.$nextTick();
+
+    const inputs = wrapper.findAll("input");
+    await inputs[0].setValue("V5.9.0");
+    await inputs[2].setValue("https://192.0.2.50/firmware/V5.9.0.bin");
+    await wrapper.get("[data-testid='firmware-upgrade-submit']").trigger("click");
+    await wrapper.get("[data-testid='firmware-upgrade-confirm']").trigger("click");
+    await flushPromises();
+
+    // 服务器给了明确答复 ⇒ 什么都没下发成功，可以重试；不能显示"暂不要重复提交"。
+    expect(wrapper.text()).toContain("设备已有升级任务进行中");
+    expect(wrapper.text()).not.toContain("暂不要重复提交");
+    expect(wrapper.find("[data-testid='firmware-upgrade-form']").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='firmware-upgrade-submit']").exists()).toBe(true);
+    expect(onSubmissionUncertain).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("tells the server that an unknown result was acknowledged", async () => {
+    api.upgradeDeviceFirmware.mockResolvedValueOnce({ code: 0, message: "", data: operation({ status: "sent" }) });
+    api.listFirmwareUpgrades.mockResolvedValue(response([operation({ status: "unknown" })]));
+    const wrapper = mountPanel({ acknowledgedOperationId: "upgrade-op-1" });
+    await flushPromises();
+
+    await wrapper.get("[data-testid='firmware-mode-switch']").trigger("click");
+    await wrapper.vm.$nextTick();
+
+    const inputs = wrapper.findAll("input");
+    await inputs[0].setValue("V6.0.0");
+    await inputs[2].setValue("https://192.0.2.50/firmware/V6.0.0.bin");
+    await wrapper.get("[data-testid='firmware-upgrade-submit']").trigger("click");
+    await wrapper.get("[data-testid='firmware-upgrade-confirm']").trigger("click");
+    await flushPromises();
+
+    expect(api.upgradeDeviceFirmware).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ acknowledgeUnknown: true, confirmed: true })
+    );
+    wrapper.unmount();
+  });
+
   it("shows SIP and operation identifiers only in technical details and opens records", async () => {
     const onViewRecords = vi.fn();
     const accepted = operation();

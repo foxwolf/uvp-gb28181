@@ -557,10 +557,18 @@ async function confirmUpgrade() {
     const result = await upgradeDeviceFirmware(device.id, {
       confirmed: true,
       idempotencyKey: createIdempotencyKey(),
+      // 带上这个标记后端才肯放过"库里还躺着一条 unknown"的情况；
+      // 它只在用户点过「已核对结果，继续升级」之后为真，不会凭空放开。
+      acknowledgeUnknown: acknowledgedUnknown.value || acknowledgedOperationStillUnknown.value,
       ...payload
     });
     if (!isActive(version, device.id)) return;
-    if (result.code !== 0 || !result.data) throw new Error(result.message || "升级请求发送失败");
+    if (result.code !== 0 || !result.data) {
+      // 业务层明确拒绝（拿到了答复）＝结果确定，不按「未知」处理，表单留着可改可重试。
+      submitPending.value = false;
+      submitError.value = result.message || "升级请求被拒绝，请检查设备当前维护任务后重试。";
+      return;
+    }
     publishOperation(result.data);
     uncertainSubmission.value = false;
     notifyResult(result.data);
@@ -572,13 +580,20 @@ async function confirmUpgrade() {
     submitPending.value = false;
     schedulePoll(result.data, version, device.id);
   } catch (error: any) {
-    if (isActive(version, device.id)) {
-      submitError.value = error?.message || "升级请求结果未知，请先从记录确认，暂不要重复提交。";
-      uncertainSubmission.value = true;
-      submitPending.value = false;
-      emit("submissionUncertain");
-      Message.warning(submitError.value);
+    if (!isActive(version, device.id)) return;
+    submitPending.value = false;
+    // 关键分叉：**服务器给了答复**（4xx/5xx 带响应体）＝结果确定，不是「结果未知」。
+    // 比如 409「设备已有升级任务进行中」。把它当 unknown 会把人锁进
+    // "暂不要重复提交"，而实际上什么都没下发成功，重试是安全的。
+    if (error?.response) {
+      submitError.value = error.response.data?.message || "升级请求被拒绝，请检查设备当前维护任务后重试。";
+      return;
     }
+    // 只有连答复都没拿到（网络中断/超时）才真的可能已经下发，必须按未知处理。
+    submitError.value = error?.message || "升级请求结果未知，请先从记录确认，暂不要重复提交。";
+    uncertainSubmission.value = true;
+    emit("submissionUncertain");
+    Message.warning(submitError.value);
   }
 }
 
@@ -731,6 +746,9 @@ onBeforeUnmount(() => {
           下一步：核对信息
         </a-button>
       </div>
+      <p v-if="submitError" class="upgrade-error upgrade-form-error" role="alert" data-testid="firmware-upgrade-submit-error">
+        <CircleX :size="14" />{{ submitError }}
+      </p>
     </div>
 
     <div
@@ -1044,6 +1062,9 @@ onBeforeUnmount(() => {
   background: var(--uvp-danger-soft);
   border: 1px solid var(--uvp-danger-border);
   border-radius: 8px;
+}
+.upgrade-form > .upgrade-form-error {
+  grid-column: 1 / -1;
 }
 .upgrade-confirm,
 .upgrade-tracking {

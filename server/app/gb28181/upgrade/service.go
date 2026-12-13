@@ -93,7 +93,15 @@ type Request struct {
 	Manufacturer   string
 	ActorID        uint
 	ActorDeptID    uint
-	Cascade        *CascadeBinding
+	// AcknowledgeUnknown 表示调用方已人工核对过该设备「结果未知」的升级记录，
+	// 要求本次请求不再被那些 unknown 记录挡住。
+	//
+	// 为什么需要它：unknown 是平台侧"没拿到设备结论"的终局，设备若不补发最终通知
+	// 就永远是 unknown。把它算作"任务进行中"会让这台设备永久无法再升级
+	// （用户唯一能做的只剩翻记录）。放开又必须先有人确认过 —— 所以由调用方显式声明，
+	// 而不是平台自己猜。真在跑（queued/sent/accepted）的任务仍然照常拒绝。
+	AcknowledgeUnknown bool
+	Cascade            *CascadeBinding
 }
 
 type Service struct {
@@ -280,6 +288,26 @@ func activeUpgradeStatuses() []gbmodels.FirmwareUpgradeStatus {
 	}
 }
 
+// runningUpgradeStatuses 是"设备侧确实还可能在执行"的状态：命令已发出、设备已受理。
+// unknown 不在其中 —— 它表示平台没拿到结论，不代表设备正在跑。
+func runningUpgradeStatuses() []gbmodels.FirmwareUpgradeStatus {
+	return []gbmodels.FirmwareUpgradeStatus{
+		gbmodels.FirmwareUpgradeQueued,
+		gbmodels.FirmwareUpgradeSent,
+		gbmodels.FirmwareUpgradeAccepted,
+	}
+}
+
+// upgradeBlockingStatuses 决定"能不能给这台设备再发一次升级"。
+// 默认把 unknown 也算阻塞（多发一条升级可能造成重复刷机）；只有调用方
+// 显式声明已核对过未知结果时，才只拦真在跑的任务。
+func upgradeBlockingStatuses(acknowledgeUnknown bool) []gbmodels.FirmwareUpgradeStatus {
+	if acknowledgeUnknown {
+		return runningUpgradeStatuses()
+	}
+	return activeUpgradeStatuses()
+}
+
 func hasRecentDeviceReboot(tx *gorm.DB, deviceID uint, now time.Time) (bool, error) {
 	var count int64
 	err := tx.Model(&gbmodels.GbPTZOperation{}).
@@ -458,7 +486,7 @@ func (s *Service) execute(ctx context.Context, target Target, request Request, a
 		}
 		var active int64
 		if err := tx.Model(&gbmodels.GbDeviceFirmwareUpgrade{}).
-			Where("device_id = ? AND status IN ?", device.ID, activeUpgradeStatuses()).Count(&active).Error; err != nil {
+			Where("device_id = ? AND status IN ?", device.ID, upgradeBlockingStatuses(request.AcknowledgeUnknown)).Count(&active).Error; err != nil {
 			return err
 		}
 		if active > 0 {
