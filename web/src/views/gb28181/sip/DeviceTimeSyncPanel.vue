@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { Activity, Globe, Info, RefreshCw, Settings2, ShieldCheck } from "lucide-vue-next";
+import { Activity, Globe, Info, RefreshCw, Settings2, ShieldCheck, TriangleAlert } from "lucide-vue-next";
 import { computed } from "vue";
 import type { DeviceTimeSyncStatus } from "@/api/gb28181";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
-import { formatTimeSyncMoment, formatTimeSyncOffset, validateTimeSyncServers } from "./serviceConfigState";
+import {
+  formatTimeSyncMoment,
+  formatTimeSyncOffset,
+  summarizeTimeSyncError,
+  validateTimeSyncServers
+} from "./serviceConfigState";
 
 /**
  * 「设备校时」页签。
@@ -59,6 +64,23 @@ const stateText = computed(() => {
 const stateTone = computed(() => {
   if (syncing.value || !status.value || !status.value.lastSyncAt) return "muted";
   return status.value.lastOk ? "success" : "danger";
+});
+
+/**
+ * 失败提示的调性。
+ *
+ * 曾经成功过（synced=true）时只是「这一轮没取到」，下发时间还在用上次校准的偏差，
+ * 属于正常磨损，用琥珀色；从来没成功过才是真的没校时，用红色。
+ * ⛔ 一律用红色会让现场一直盯着一条红条，久了就没人看了。
+ */
+const alertTone = computed(() => (synced.value ? "warning" : "danger"));
+const alertTitle = computed(() => summarizeTimeSyncError(status.value?.lastError));
+const alertMeta = computed(() => {
+  const parts: string[] = [];
+  const at = formatTimeSyncMoment(status.value?.lastSyncAt);
+  if (at) parts.push(`最近一次尝试 ${at}`);
+  parts.push(synced.value ? "仍在用上次校准的偏差" : "设备目前拿到的还是平台本机时间");
+  return parts.join("，");
 });
 
 /**
@@ -133,7 +155,10 @@ const metrics = computed(() => [
         </li>
         <li>
           <ShieldCheck :size="14" />
-          <span>校时只改变下发给设备的时间，不会修改平台服务器自己的系统时钟；关闭开关后应答里不再带 Date 头。</span>
+          <span
+            >校时只改变下发给设备的时间，不会修改平台服务器自己的系统时钟；取不到时间会自动重试，关闭开关后应答里不再带 Date
+            头。</span
+          >
         </li>
       </ul>
     </a-card>
@@ -163,7 +188,17 @@ const metrics = computed(() => [
         </div>
       </div>
 
-      <p v-if="status?.lastError" class="time-sync-status__error">{{ status.lastError }}</p>
+      <div v-if="status?.lastError" class="time-sync-alert" :data-tone="alertTone">
+        <div class="time-sync-alert__head">
+          <TriangleAlert :size="15" />
+          <span class="time-sync-alert__title">{{ alertTitle }}</span>
+          <span class="time-sync-alert__meta">{{ alertMeta }}</span>
+        </div>
+        <details class="time-sync-alert__details">
+          <summary>查看原始错误</summary>
+          <pre class="time-sync-alert__raw">{{ status.lastError }}</pre>
+        </details>
+      </div>
     </a-card>
   </div>
 </template>
@@ -324,15 +359,83 @@ const metrics = computed(() => [
   word-break: break-all;
 }
 
-.time-sync-status__error {
+/* 失败提示：一句人话 + 时间，原始错误折进「查看原始错误」。
+   ⛔ 别把整条 Go 报错直接怼在页面上 —— 现场看久了只会当成背景噪音。 */
+.time-sync-alert {
+  --alert-fg: var(--uvp-danger);
+  --alert-bg: var(--uvp-danger-soft);
+  --alert-border: var(--uvp-danger-border);
+
   padding: 10px 12px;
-  margin: 12px 0 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--uvp-danger);
-  word-break: break-all;
-  background: var(--uvp-danger-soft);
-  border: 1px solid var(--uvp-danger-border);
+  margin-top: 12px;
+  background: var(--alert-bg);
+  border: 1px solid var(--alert-border);
   border-radius: 10px;
+
+  &[data-tone="warning"] {
+    --alert-fg: var(--uvp-warning);
+    --alert-bg: var(--uvp-warning-soft);
+    --alert-border: var(--uvp-warning-border);
+  }
+}
+
+.time-sync-alert__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--alert-fg);
+
+  svg {
+    flex: none;
+  }
+}
+
+.time-sync-alert__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.time-sync-alert__meta {
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
+}
+
+.time-sync-alert__details {
+  margin-top: 6px;
+  font-size: 12px;
+
+  summary {
+    width: fit-content;
+    color: var(--uvp-text-tertiary);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: " ›";
+  }
+
+  &[open] summary::after {
+    content: " ⌄";
+  }
+}
+
+.time-sync-alert__raw {
+  padding: 8px 10px;
+  margin: 8px 0 0;
+  overflow-x: auto;
+  font-family: var(--uvp-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--uvp-text-secondary);
+  word-break: break-all;
+  white-space: pre-wrap;
+  background: var(--uvp-panel-bg);
+  border-radius: 8px;
 }
 </style>

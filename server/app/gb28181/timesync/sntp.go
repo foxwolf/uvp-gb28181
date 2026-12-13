@@ -33,6 +33,19 @@ const (
 	sntpMaxStratum = 15
 )
 
+const (
+	// 同一台服务器的最多尝试次数。
+	//
+	// UDP 123 单发丢包很常见：实测国内授时源（ntp.ntsc.ac.cn）在普通宽带出口上
+	// 一轮里能丢一半，而 ntp.aliyun.com 几乎不丢。只发一次的客户端会把它表现成
+	// 「校时一直失败」的红色提示，其实隔 150ms 再发一次多半就回来了。
+	// 另一方面不能无限重试：现场配错地址时必须尽快给出失败反馈。
+	sntpAttempts = 3
+	// 两次尝试之间的间隔。NTP 应答要么几百毫秒内就回，要么就是真丢了，
+	// 多等没有意义，反而拖慢失败反馈。
+	sntpRetryDelay = 150 * time.Millisecond
+)
+
 var (
 	// ErrNoServer 表示没有配置任何可用校时服务器。
 	ErrNoServer = errors.New("未配置校时服务器")
@@ -133,13 +146,56 @@ func Query(ctx context.Context, servers []string, timeout time.Duration) (Sample
 	}
 	failures := make([]string, 0, len(cleaned))
 	for _, server := range cleaned {
-		sample, err := QueryOnce(ctx, server, timeout)
+		sample, err := queryWithRetry(ctx, server, timeout)
 		if err == nil {
 			return sample, nil
 		}
 		failures = append(failures, err.Error())
 	}
 	return Sample{}, errors.New(strings.Join(failures, "；"))
+}
+
+// queryWithRetry 在单台服务器上最多尝试 sntpAttempts 次。
+//
+// 只对「超时」重试：地址格式错、拒绝服务（stratum=0）、应答模式不对都是
+// 确定性结果，再问几次也一样，只会拖慢反馈。
+func queryWithRetry(ctx context.Context, addr string, timeout time.Duration) (Sample, error) {
+	var lastErr error
+	for attempt := 1; attempt <= sntpAttempts; attempt++ {
+		sample, err := QueryOnce(ctx, addr, timeout)
+		if err == nil {
+			return sample, nil
+		}
+		lastErr = err
+		if attempt == sntpAttempts || !isTimeoutError(err) || ctx.Err() != nil {
+			break
+		}
+		timer := time.NewTimer(sntpRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Sample{}, lastErr
+		case <-timer.C:
+		}
+	}
+	if lastErr != nil && isTimeoutError(lastErr) {
+		// 重试过还超时就把次数写进错误里：现场看到「已重试 3 次」才知道不是偶发。
+		return Sample{}, fmt.Errorf("%w（已重试 %d 次）", lastErr, sntpAttempts)
+	}
+	return Sample{}, lastErr
+}
+
+// isTimeoutError 判断这次失败是不是「没等到应答」。
+// UDP 里这类失败（读超时、对端静默丢弃）才值得重发，别的都是确定性错误。
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
 }
 
 // normalizeNTPServer 校验并补全端口。

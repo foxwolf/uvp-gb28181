@@ -259,3 +259,27 @@ export function formatTimeSyncOffset(offsetMs: number): string {
   if (absolute < 1000) return `${sign}${absolute} ms`;
   return `${sign}${(absolute / 1000).toFixed(1)} s`;
 }
+
+/**
+ * 把后端那条冗长的原始报错压成一句人话，放在提示条标题上。
+ *
+ * ⛔ 原始错误必须照样保留（里面有「read udp 192.168.10.106:59113->1.82.219.234:123」
+ * 这种判断「是 DNS 还是 UDP 被拦」的关键信息），只是不该让它当标题 ——
+ * 一整条 Go 错误文本挂在页面上，用户只会觉得「这玩意儿一直在报错」。
+ */
+export function summarizeTimeSyncError(raw?: string): string {
+  const detail = (raw || "").trim();
+  if (!detail) return "";
+  const rules: Array<[RegExp, string]> = [
+    [/拒绝服务|stratum=0/i, "服务器拒绝提供时间（被限流或策略拒绝）"],
+    [/尚未同步|stratum=[1-9]/i, "服务器自己的时间还没校准"],
+    [/格式无效|未配置校时服务器/i, "校时服务器地址无效"],
+    [/应答超时|i\/o timeout|deadline exceeded|timeout/i, "连接超时，没等到服务器应答"],
+    [/no such host|lookup |server misbehaving/i, "域名解析失败"],
+    [/connection refused|network is unreachable|connect: /i, "连不上服务器"]
+  ];
+  for (const [pattern, text] of rules) {
+    if (pattern.test(detail)) return text;
+  }
+  return "校时失败";
+}

@@ -89,7 +89,7 @@ describe("DeviceTimeSyncPanel", () => {
     expect(statusValue(wrapper, "最近校时")).not.toBe("尚无记录");
   });
 
-  it("同步失败时保留已校准的偏差并显示后端原始错误，方便现场判断是否网络不通", () => {
+  it("同步失败时保留已校准的偏差，提示条讲人话、原始报错折进详情", () => {
     const wrapper = mountPanel({
       status: {
         server: "192.168.1.10",
@@ -99,14 +99,40 @@ describe("DeviceTimeSyncPanel", () => {
         lastSyncAt: "2026-12-13T03:20:00Z",
         offsetMs: 800,
         rttMs: 12,
-        lastError: "timeout: no response from 192.168.1.10:123"
+        lastError: "等待校时服务器 192.168.1.10:123 应答超时: read udp 10.0.0.2:5353->192.168.1.10:123: i/o timeout"
       }
     });
 
     expect(wrapper.find(".time-sync-status__badge").text()).toBe("同步失败");
     expect(wrapper.find(".time-sync-status__badge").attributes("data-tone")).toBe("danger");
     expect(statusValue(wrapper, "与服务器偏差")).toBe("+800 ms");
-    expect(wrapper.find(".time-sync-status__error").text()).toBe("timeout: no response from 192.168.1.10:123");
+
+    const alert = wrapper.find(".time-sync-alert");
+    // 标题是一句人话，不是一整段 Go 错误。
+    expect(alert.find(".time-sync-alert__title").text()).toBe("连接超时，没等到服务器应答");
+    expect(alert.find(".time-sync-alert__meta").text()).toContain("仍在用上次校准的偏差");
+    // 原始错误仍然保留（现场靠它判断是 DNS 还是 UDP 被拦），只是放在折叠区里。
+    expect(alert.find(".time-sync-alert__raw").text()).toContain("192.168.1.10:123");
+  });
+
+  it("从没成功过时提示条用红色，并说明设备拿到的还是平台本机时间", () => {
+    const wrapper = mountPanel({
+      status: {
+        server: "",
+        synced: false,
+        syncing: false,
+        lastOk: false,
+        lastSyncAt: "2026-12-13T03:20:00Z",
+        offsetMs: 0,
+        rttMs: 0,
+        lastError: "校时服务器 ntfs.example.com 拒绝服务（stratum=0）"
+      }
+    });
+
+    const alert = wrapper.find(".time-sync-alert");
+    expect(alert.attributes("data-tone")).toBe("danger");
+    expect(alert.find(".time-sync-alert__title").text()).toBe("服务器拒绝提供时间（被限流或策略拒绝）");
+    expect(alert.find(".time-sync-alert__meta").text()).toContain("平台本机时间");
   });
 
   it("校时中时按钮转圈，状态显示校时中", () => {

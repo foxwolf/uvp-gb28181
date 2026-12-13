@@ -518,7 +518,8 @@ func forceTimeSyncRequested(c *gin.Context) bool {
 	return false
 }
 
-// triggerDeviceTimeSync 异步跑一次取时，不阻塞保存响应（UDP 超时可能有 2 秒）。
+// triggerDeviceTimeSync 异步跑一次取时，不阻塞保存响应
+// （服务器不通时单台重试下来可能要好几秒）。
 //
 // baseCtx 必须来自 HTTP 请求：取时比这次请求活得久，用 WithoutCancel 保留
 // 请求上下文里的日志/追踪字段，又不让它随响应结束被取消。
@@ -532,7 +533,10 @@ func triggerDeviceTimeSync(baseCtx context.Context, enabled bool, rawServer stri
 		servers = []string{gbconfig.DefaultDeviceTimeSyncNTPServer}
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 3*time.Second)
+		// 15 秒 = 单台服务器 3 次尝试 × 2 秒 + 重试间隔，够把两台主备都试一遍。
+		// ⛔ 别改回 3 秒：那会在第一台服务器超时时就把 ctx 掐掉，用户点「立即校时」
+		// 只会看到一个 "context deadline exceeded"，看不出是服务器不通。
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 15*time.Second)
 		defer cancel()
 		timesync.Default().EnsureSync(ctx, servers)
 	}()

@@ -87,6 +87,91 @@ func TestQueryOnceTimesOut(t *testing.T) {
 	require.Error(t, err)
 }
 
+// fakeFlakyNTPServer 与 fakeNTPServer 相同，但前 dropFirst 个请求故意不回包，
+// 用来钉住「UDP 丢包不能直接判失败」—— 实测国内授时源单发丢包接近一半。
+func fakeFlakyNTPServer(t *testing.T, shift time.Duration, dropFirst int) (addr string, stop func()) {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buffer := make([]byte, 256)
+		received := 0
+		for {
+			n, peer, readErr := conn.ReadFrom(buffer)
+			if readErr != nil {
+				return
+			}
+			if n < sntpPacketSize {
+				continue
+			}
+			received++
+			if received <= dropFirst {
+				continue
+			}
+			response := make([]byte, sntpPacketSize)
+			response[0] = 0x24
+			response[1] = 2
+			serverTime := time.Now().Add(shift)
+			binary.BigEndian.PutUint32(response[24:], binary.BigEndian.Uint32(buffer[40:44]))
+			binary.BigEndian.PutUint64(response[32:], encodeNTPTime(serverTime))
+			binary.BigEndian.PutUint64(response[40:], encodeNTPTime(serverTime))
+			_, _ = conn.WriteTo(response, peer)
+		}
+	}()
+	return conn.LocalAddr().String(), func() {
+		_ = conn.Close()
+		<-done
+	}
+}
+
+func TestQueryRetriesDroppedPackets(t *testing.T) {
+	addr, stop := fakeFlakyNTPServer(t, 0, 2)
+	defer stop()
+
+	sample, err := Query(context.Background(), []string{addr}, 300*time.Millisecond)
+	require.NoError(t, err, "前两个包丢掉后应当靠重试拿到时间")
+	require.Equal(t, addr, sample.Server)
+}
+
+// 拒绝服务是确定性结果，重试只会拖慢失败反馈 —— 只该问一次。
+func TestQueryDoesNotRetryRefusal(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer conn.Close()
+
+	requests := make(chan int, 8)
+	go func() {
+		buffer := make([]byte, 256)
+		count := 0
+		for {
+			_, peer, readErr := conn.ReadFrom(buffer)
+			if readErr != nil {
+				return
+			}
+			count++
+			requests <- count
+			response := make([]byte, sntpPacketSize)
+			response[0] = 0x24
+			response[1] = 0 // stratum=0，拒绝服务
+			_, _ = conn.WriteTo(response, peer)
+		}
+	}()
+
+	_, err = Query(context.Background(), []string{conn.LocalAddr().String()}, 300*time.Millisecond)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "拒绝服务")
+
+	// 读掉第一次请求计数，再等一小会儿确认没有第二次。
+	require.Equal(t, 1, <-requests)
+	select {
+	case count := <-requests:
+		t.Fatalf("拒绝服务不该重试，但收到了第 %d 次请求", count)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 func TestQueryFallsBackToNextServer(t *testing.T) {
 	addr, stop := fakeNTPServer(t, 0)
 	defer stop()

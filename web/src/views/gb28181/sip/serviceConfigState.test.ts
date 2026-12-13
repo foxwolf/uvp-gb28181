@@ -6,6 +6,7 @@ import {
   formatTimeSyncOffset,
   normalizePlayAuthConfig,
   splitTimeSyncServers,
+  summarizeTimeSyncError,
   timeSyncServiceConfigLabels,
   validateCascadeSettings,
   validateTimeSyncServers,
@@ -160,6 +161,23 @@ describe("static service config draft", () => {
     expect(formatTimeSyncOffset(-412)).toBe("-412 ms");
     expect(formatTimeSyncOffset(1500)).toBe("+1.5 s");
     expect(formatTimeSyncOffset(-1250)).toBe("-1.3 s");
+  });
+
+  it("summarizes the raw SNTP error into one readable line", () => {
+    // 这些原文都来自后端 timesync 的真实报错，压缩后的标题要能对上。
+    expect(
+      summarizeTimeSyncError(
+        "等待校时服务器 ntp.ntsc.ac.cn:123 应答超时: read udp 192.168.10.106:59113->1.82.219.234:123: i/o timeout（已重试 3 次）"
+      )
+    ).toBe("连接超时，没等到服务器应答");
+    expect(summarizeTimeSyncError("校时服务器 10.0.0.5 拒绝服务（stratum=0）")).toContain("拒绝");
+    expect(summarizeTimeSyncError("校时服务器 10.0.0.5 自身尚未同步（stratum=16）")).toContain("没校准");
+    expect(summarizeTimeSyncError("校对服务器地址格式无效")).toContain("无效");
+    expect(summarizeTimeSyncError("dial udp: lookup ntp.example.com: no such host")).toContain("解析");
+    // 认不出来的原样兜底成「校时失败」，绝不能返回空串让提示条只剩一个图标。
+    expect(summarizeTimeSyncError("something odd happened")).toBe("校时失败");
+    expect(summarizeTimeSyncError("")).toBe("");
+    expect(summarizeTimeSyncError(undefined)).toBe("");
   });
 
   it("disables IP binding whenever playback auth is disabled", () => {
