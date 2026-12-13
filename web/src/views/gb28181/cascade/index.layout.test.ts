@@ -111,10 +111,17 @@ describe("cascade platform editor layout", () => {
     }
   });
 
+  it("uses the stepper as the only heading for each form step and avoids a second footer divider", () => {
+    const steps = source.match(/<section[^>]*class="form-section"[^>]*>[\s\S]*?<\/section>/g) ?? [];
+    expect(steps).toHaveLength(4);
+    for (const step of steps) expect(step).not.toMatch(/<header|<h3/);
+    expect(source).not.toMatch(/\.form-section\s*\{[^}]*border-bottom/);
+  });
+
   it("groups upstream credentials with the upstream connection instead of the local identity", () => {
     const sections = source.match(/<section[^>]*class="form-section"[^>]*>[\s\S]*?<\/section>/g) ?? [];
-    const upstream = sections.find(section => section.includes("<h3>上级平台</h3>"))!;
-    const local = sections.find(section => section.includes("<h3>本平台身份</h3>"))!;
+    const upstream = sections.find(section => section.includes("editorStep === 1"))!;
+    const local = sections.find(section => section.includes("editorStep === 2"))!;
     for (const field of ["authUsername", "password"]) {
       expect(upstream).toContain(`v-model="form.${field}"`);
       expect(local).not.toContain(`v-model="form.${field}"`);

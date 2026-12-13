@@ -226,10 +226,6 @@
           /><a-step title="完成确认" />
         </a-steps>
         <section v-show="editorStep === 1 && (!quickMode || quickResolved)" class="form-section">
-          <header>
-            <Building2 :size="17" />
-            <h3>上级平台</h3>
-          </header>
           <div class="form-grid">
             <a-form-item label="平台名称" required :validate-status="fieldErrors.name ? 'error' : ''" :help="fieldErrors.name">
               <a-input v-model="form.name" maxlength="128" allow-clear @blur="touched.name = true" />
@@ -292,10 +288,6 @@
         </section>
 
         <section v-show="editorStep === 2" class="form-section">
-          <header>
-            <Fingerprint :size="17" />
-            <h3>本平台身份</h3>
-          </header>
           <div class="form-grid">
             <a-form-item
               label="本平台设备 ID"
@@ -374,10 +366,6 @@
         </section>
 
         <section v-show="editorStep === 3" class="form-section">
-          <header>
-            <SlidersHorizontal :size="17" />
-            <h3>注册与协议</h3>
-          </header>
           <div class="form-grid">
             <a-form-item label="协议版本"
               ><a-select v-model="form.profileOverride"
@@ -403,10 +391,6 @@
         </section>
 
         <section v-show="editorStep === 4" class="form-section">
-          <header>
-            <SlidersHorizontal :size="17" />
-            <h3>目录与发布</h3>
-          </header>
           <div class="form-grid">
             <a-form-item label="每批目录条数" required>
               <a-select v-model="form.catalogBatchSize">
@@ -1376,23 +1360,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-.form-section {
-  padding: 0 0 14px;
-  border-bottom: 1px solid var(--color-border-2);
-}
-.form-section > header {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-  color: var(--color-text-2);
-}
-.form-section h3 {
-  margin: 0;
-  font-size: 15px;
-  color: var(--color-text-1);
-  letter-spacing: 0;
 }
 .form-grid {
   display: grid;
