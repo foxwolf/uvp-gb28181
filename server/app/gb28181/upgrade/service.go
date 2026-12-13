@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/plugin/dbresolver"
 
+	"uvplatform.com/uvp-gb28181/app/deviceaccess"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
@@ -248,6 +249,28 @@ func validateRequest(target Target, request Request) error {
 	return nil
 }
 
+// firmwareDownloadBase 解析「设备可达」的固件下载基址。
+// 固件文件由本平台自己的下载路由对外提供，因此下发给设备的 FileURL 必须是
+// 设备自己能访问的绝对地址：相对路径（形如 /api/... ）设备无从解析，MANSCDP
+// 的 FileURL 校验也会直接拒绝（表现为 502，看不出真正原因）。
+// 优先用显式配置的基址，否则复用设备接入中间件按「浏览器实际访问地址」下发的
+// 基址（开发代理与生产 Nginx 都会带 X-UVP-Device-Base-URL）；两者都拿不到就
+// 明确报错，绝不把坏 URL 发给设备。
+func (s *Service) firmwareDownloadBase(ctx context.Context) (string, error) {
+	if configured := strings.TrimSpace(s.downloadBaseURL); configured != "" {
+		base, err := deviceaccess.Validate(configured)
+		if err != nil {
+			return "", fmt.Errorf("%w: 固件下载基址 %q 不可用: %v", ErrServiceUnavailable, configured, err)
+		}
+		return base, nil
+	}
+	base, err := deviceaccess.FromContext(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: 无法确定设备可达的固件下载地址,请通过设备可访问的局域网 IP 或域名打开平台", ErrServiceUnavailable)
+	}
+	return base, nil
+}
+
 func activeUpgradeStatuses() []gbmodels.FirmwareUpgradeStatus {
 	return []gbmodels.FirmwareUpgradeStatus{
 		gbmodels.FirmwareUpgradeQueued,
@@ -346,13 +369,18 @@ func (s *Service) execute(ctx context.Context, target Target, request Request, a
 			}
 			return Operation{}, false, fmt.Errorf("查询固件失败: %w", err)
 		}
-		// 生成临时下载 token
-		_, downloadURL, _, err := s.tokenService.Generate(ctx, firmwareID, uint64(target.DeviceID), uint64(request.ActorDeptID))
+		// 生成临时下载 token；token 服务返回的是站内相对路径，
+		// 必须补成设备可达的绝对地址后才能下发给设备。
+		_, downloadPath, _, err := s.tokenService.Generate(ctx, firmwareID, uint64(target.DeviceID), uint64(request.ActorDeptID))
 		if err != nil {
 			return Operation{}, false, fmt.Errorf("生成下载地址失败: %w", err)
 		}
+		base, err := s.firmwareDownloadBase(ctx)
+		if err != nil {
+			return Operation{}, false, err
+		}
 		// 覆盖请求参数
-		request.FileURL = downloadURL
+		request.FileURL = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(downloadPath, "/")
 		request.Firmware = firmware.Version
 		request.Manufacturer = firmware.Manufacturer
 	}
@@ -445,7 +473,12 @@ func (s *Service) execute(ctx context.Context, target Target, request Request, a
 			Firmware: request.Firmware, FileURL: request.FileURL, Manufacturer: request.Manufacturer, SessionID: sessionID,
 		})
 		if buildErr != nil {
-			return buildErr
+			// 手填模式的 URL 由用户提供，校验不过就是参数问题（400）；
+			// 固件仓库模式的 URL 是平台自己拼的，拼出非法地址属于服务端故障。
+			if firmwareID != "" {
+				return fmt.Errorf("%w: 生成的固件下载地址不可用: %v", ErrServiceUnavailable, buildErr)
+			}
+			return fmt.Errorf("%w: %v", ErrInvalidArgument, buildErr)
 		}
 		createdAt := s.now()
 		createdRow = gbmodels.GbDeviceFirmwareUpgrade{
