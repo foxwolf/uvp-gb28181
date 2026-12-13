@@ -168,8 +168,9 @@ var configCatalog = []ConfigGroup{
 			{Key: "general.streamNoneReaderDelayMS", Default: "20000", HotReloadable: true, Comment: "无人观看自动断流延迟(毫秒)"},
 			{Key: "general.mediaServerId", Default: "", HotReloadable: true, Comment: "节点 UUID,业务侧生成"},
 			{Key: "general.maxStreamWaitMS", Default: "15000", HotReloadable: true, Comment: "流就绪最大等待(毫秒)"},
-			{Key: "general.publishToHls", Default: "1", HotReloadable: true, Comment: "推流时同步生成 HLS", DictCode: "status"},
-			{Key: "general.publishToMP4", Default: "0", HotReloadable: true, Comment: "推流时自动录制 MP4", DictCode: "status"},
+			// ⛔ general.publishToHls / general.publishToMP4 已从内置 ZLM 移除（源码里
+			// 连这两个名字都没有）。它们要表达的「推流时是否顺带生成 HLS/MP4」现在由
+			// 「协议开关」组的 protocol.enable_hls / protocol.enable_mp4 承担，别再补回来。
 			{Key: "general.mergeWriteMS", Default: "300", HotReloadable: true, Comment: "合并写延迟(毫秒,降 CPU)"},
 			{Key: "general.resetWhenRePlay", Default: "1", HotReloadable: true, Comment: "重新播放时重置 GOP 缓存", DictCode: "status"},
 		},
@@ -177,7 +178,8 @@ var configCatalog = []ConfigGroup{
 	{
 		Name: "GB28181 国标",
 		Items: []ConfigItem{
-			{Key: "rtp_proxy.checkSource", Default: "1", HotReloadable: true, Comment: "是否校验 SSRC", DictCode: "status"},
+			// ⛔ rtp_proxy.checkSource 在 ZLM 源码与 config.ini 里都不存在（幽灵键，
+			// 改了 ZLM 会静默跳过、平台回读判失败）。要校验 SSRC 请从 ZLM 侧配置，别在页面暴露假开关。
 			{Key: "rtp_proxy.timeoutSec", Default: "15", HotReloadable: true, Comment: "RTP 收流超时(秒)"},
 			{Key: "rtp_proxy.h264_pt", Default: "98", HotReloadable: true, Comment: "H264 PayloadType"},
 			{Key: "rtp_proxy.h265_pt", Default: "99", HotReloadable: true, Comment: "H265 PayloadType"},
@@ -186,13 +188,25 @@ var configCatalog = []ConfigGroup{
 		},
 	},
 	{
+		// ⛔⛔ 这一组曾经整组失效（Gitee issue IL27XR）：catalog 用的是 ZLM **老版本**的键名，
+		// 而内置 ZLM 早把录制路径/切片挪进了 [protocol] 段 —— ZLM 的 setServerConfig 对
+		// ini 里找不到的键是**静默跳过**（server/WebApi.cpp，`ini.find()==end` 直接 continue，
+		// changed 不增），平台回读比对必然不一致 ⇒ 页面点保存只得到 400「下发配置失败」。
+		// 键名现在必须与 deploy/standalone{,-windows}/bin/zlm/config.ini 逐字一致，
+		// 由 config_catalog_keys_test.go 做护栏。
+		//
+		// 两个「路径」项只读而不是可热改：uvp-setup zlm-record-path 每次启动都会把
+		// mp4_save_path/snapRoot 钉回 <安装根>/data/{zlm-recordings,zlm-snapshots}
+		// （值落在版本目录内时），而 api.downloadRoot 又必须覆盖录像目录 —— 页面改了
+		// 只对当前进程有效，重启即还原，还会让云端录像下载 502（2026-12-06 事故同款）。
+		// 按本文件既有原则「没有持久化出口时下发等于假改」，这里 fail-closed 成只读。
 		Name: "录制与截图",
 		Items: []ConfigItem{
 			{Key: "record.appName", Default: "record", HotReloadable: true, Comment: "录像 app 名"},
-			{Key: "record.filePath", Default: "./www/record", HotReloadable: true, Comment: "录像文件路径"},
-			{Key: "record.fileSecond", Default: "3600", HotReloadable: true, Comment: "单录像文件秒数(切片)"},
+			{Key: "protocol.mp4_save_path", Default: "./www", Mode: ConfigModeReadOnly, Comment: "录像保存目录；由部署脚本固定在安装根 data/zlm-recordings 下（升级不丢文件、下载根据此生效），页面只读；要换盘请改部署配置"},
+			{Key: "protocol.mp4_max_second", Default: "3600", HotReloadable: true, Comment: "单个录像文件的切片秒数；保存后对新建录像立即生效，已录制的文件不受影响"},
 			{Key: "record.sampleMS", Default: "500", HotReloadable: true, Comment: "录像采样间隔(毫秒)"},
-			{Key: "api.snap_root", Default: "./www/snap/", HotReloadable: true, Comment: "截图保存路径"},
+			{Key: "api.snapRoot", Default: "./www/snap/", Mode: ConfigModeReadOnly, Comment: "ZLM 抓图中转目录；由部署脚本固定在安装根 data/zlm-snapshots 下，页面只读（图像库的图另存 data/gb-device-snapshots）"},
 		},
 	},
 	{
@@ -209,10 +223,11 @@ var configCatalog = []ConfigGroup{
 	{
 		Name: "安全",
 		Items: []ConfigItem{
-			{Key: "api.version", Default: "", HotReloadable: false, RestartRequired: false, Comment: "ZLM 版本信息,只读"},
+			// ⛔ api.version / general.check_nvr_status 不是 ZLM 的配置键（getServerConfig
+			// 不返回、setServerConfig 会静默跳过），删掉避免「只读项其实什么也不显示」和
+			// 「开关改了没反应」。ZLM 版本请看节点详情，NVR 心跳检查本版本 ZLM 没有。
 			{Key: "api.secret", Default: "", HotReloadable: true, Comment: "API 鉴权 secret"},
 			{Key: "api.apiDebug", Default: "1", HotReloadable: true, Comment: "API 调试模式(生产应关)", DictCode: "status"},
-			{Key: "general.check_nvr_status", Default: "0", HotReloadable: true, Comment: "NVR 心跳检查", DictCode: "status"},
 		},
 	},
 }

@@ -451,13 +451,14 @@ func TestConfigService_GetGroupedMarksEveryBooleanWithSharedStatusDictionary(t *
 		"hook.enable",
 		"protocol.enable_rtsp", "protocol.enable_rtmp", "protocol.enable_hls", "protocol.enable_ts",
 		"protocol.enable_fmp4", "protocol.enable_mp4", "protocol.enable_audio", "protocol.add_mute_audio",
-		"general.publishToHls", "general.publishToMP4", "general.resetWhenRePlay",
-		"rtp_proxy.checkSource", "api.apiDebug", "general.check_nvr_status",
+		"general.resetWhenRePlay", "api.apiDebug",
 	}
 	for _, key := range booleanKeys {
-		require.Equal(t, "status", byKey[key].DictCode, key)
+		item, exists := byKey[key]
+		require.True(t, exists, "catalog 缺少布尔项 %s", key)
+		require.Equal(t, "status", item.DictCode, key)
 	}
-	for _, key := range []string{"http.port", "hook.timeoutSec", "general.mergeWriteMS", "rtp_proxy.h264_pt", "record.fileSecond"} {
+	for _, key := range []string{"http.port", "hook.timeoutSec", "general.mergeWriteMS", "rtp_proxy.h264_pt", "protocol.mp4_max_second"} {
 		require.Empty(t, byKey[key].DictCode, key)
 	}
 	require.Equal(t, "是否开启 MP4 录制", byKey["protocol.enable_mp4"].Comment)

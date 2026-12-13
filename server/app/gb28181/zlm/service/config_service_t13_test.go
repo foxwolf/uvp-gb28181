@@ -132,7 +132,7 @@ func TestConfigServiceT13_ExposesAuthoritativeModes(t *testing.T) {
 	require.Equal(t, service.ConfigModeHotReload, modes["hook.enable"])
 	require.Equal(t, service.ConfigModeHotReload, modes["hook.timeoutSec"])
 	require.Equal(t, service.ConfigModeRestartRequired, modes["http.port"])
-	require.Equal(t, service.ConfigModeReadOnly, modes["api.version"])
+	require.Equal(t, service.ConfigModeReadOnly, modes["protocol.mp4_save_path"])
 }
 
 func TestConfigServiceT13_ValidationOrderAndNoPartialSet(t *testing.T) {
@@ -147,7 +147,7 @@ func TestConfigServiceT13_ValidationOrderAndNoPartialSet(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalidConfigValue)
 	require.Empty(t, client.sets, "invalid port batch must not partially Set")
 
-	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"api.version": "tamper"}})
+	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"protocol.mp4_save_path": "/tmp/tamper"}})
 	require.ErrorIs(t, err, service.ErrReadOnlyConfig)
 
 	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"api.secret": "tamper"}})

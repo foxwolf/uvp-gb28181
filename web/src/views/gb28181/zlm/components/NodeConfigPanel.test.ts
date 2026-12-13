@@ -131,10 +131,10 @@ describe("NodeConfigPanel", () => {
     expect(source).toContain("修改 Hook 回调配置");
   });
   it("uses dictionary metadata for enum controls", () => {
-    const checkSource = item("rtp_proxy.checkSource", "hot_reload", "1");
-    checkSource.dictCode = "status";
+    const booleanItem = item("api.apiDebug", "hot_reload", "1");
+    booleanItem.dictCode = "status";
     expect(
-      configDictionaryOptions(checkSource, [
+      configDictionaryOptions(booleanItem, [
         { name: "禁用", value: "0", status: 1 },
         { name: "启用", value: "1", status: 1 },
         { name: "隐藏", value: "2", status: 0 }
@@ -145,7 +145,7 @@ describe("NodeConfigPanel", () => {
     ]);
     expect(source).toContain("dictCode");
     expect(source.replace(/\s+/g, " ")).toContain('<a-select :model-value="dirty[record.key] ?? record.value"');
-    expect(configDictionaryOptions({ ...checkSource, dictCode: "status" }, [])).toEqual([
+    expect(configDictionaryOptions({ ...booleanItem, dictCode: "status" }, [])).toEqual([
       { label: "禁用", value: "0" },
       { label: "启用", value: "1" }
     ]);
