@@ -182,12 +182,6 @@ function mountManager(props: Record<string, unknown> = {}) {
           //    留在这里只给"没被显式 import 的 `<a-modal>`"兜底，弹窗断言一律用 `dialogEl()`。
           template: "<div><slot /><slot name='footer' /></div>"
         },
-        // ⛔ 测试环境里 Arco 组件不一定能按需解析（未解析时 `<a-badge>` 不渲染文案），
-        //    所以自己 stub 一个把 status/text 暴露出来，在线状态列的断言才可靠。
-        "a-badge": {
-          props: ["status", "text"],
-          template: `<span class="badge-stub" :data-status="status">{{ text }}</span>`
-        },
         "a-spin": { template: "<div><slot /></div>" },
         // ⛔ 2026-11-04 起树行内那颗删除按钮走 a-popconfirm 气泡（右键菜单那颗仍是 Modal）。
         //    把 ok 暴露成 `.popconfirm-ok`，用例据此验证"点按钮只开气泡、确认后才真删"。
@@ -198,7 +192,6 @@ function mountManager(props: Record<string, unknown> = {}) {
             "<span v-bind='$attrs'><span class='popconfirm-content'><slot name='content' /></span><slot /><button class='popconfirm-ok' :disabled='disabled' @click='$emit(`ok`)'>{{ okText }}</button></span>"
         },
         "a-alert": { template: "<div><slot /></div>" },
-        "a-empty": { template: "<div><slot /></div>" },
         "a-dropdown": {
           props: ["popupVisible"],
           emits: ["popupVisibleChange"],
@@ -274,6 +267,29 @@ afterEach(() => {
 
 describe("cascade business-group manager", () => {
   beforeEach(stubApis);
+
+  it("uses system controls for shared rows, preview, batch actions and change details", async () => {
+    const wrapper = mountManager();
+    await flushPromises();
+    expect(wrapper.get('[data-action="request-unshare"]').classes()).toContain("arco-link");
+    await wrapper.get(".channel-row-31 .row-info").trigger("click");
+    expect(dialogEl(".channel-detail").text()).toContain("已共享通道");
+    await dialogEl(".arco-modal-close-btn").trigger("click");
+    const preview = wrapper.get('[data-action="preview-all"]');
+    expect(preview.classes()).toContain("arco-link");
+    await preview.trigger("click");
+    expect(wrapper.get(".shared-row .arco-badge").text()).toContain("未知");
+    await wrapper.get(".shared-row input").setValue(true);
+    const cancel = wrapper.get('[data-action="request-unshare-selected"]');
+    expect(cancel.classes()).toContain("arco-link-status-danger");
+    await cancel.trigger("click");
+    await acceptConfirm();
+    expect(wrapper.get(".arco-empty").text()).toContain("选择要共享的通道");
+    expect(wrapper.get('[data-testid="change-summary"] .arco-tag').text()).toBe("未保存");
+    await wrapper.get('[data-testid="change-summary"]').trigger("click");
+    expect(dialogEl(".change-list").text()).toContain("取消共享：已共享通道");
+    wrapper.unmount();
+  });
 
   it("keeps the local list mounted while switching modes and editing the same draft", async () => {
     const wrapper = mountManager();

@@ -1,21 +1,25 @@
 <template>
   <section v-if="visible" class="business-group-manager" aria-label="共享与目录工作区">
     <header class="business-group-toolbar">
-      <a-button
-        data-action="close-manager"
-        class="uvp-btn-neutral"
-        aria-label="返回平台列表"
-        title="返回平台列表"
-        :disabled="saving"
-        @click="beginExit('close')"
-        ><ArrowLeft :size="16"
-      /></a-button>
+      <a-tooltip content="返回平台列表">
+        <a-button
+          size="small"
+          data-action="close-manager"
+          aria-label="返回平台列表"
+          :disabled="saving"
+          @click="beginExit('close')"
+        >
+          <template #icon><ArrowLeft :size="16" /></template>
+        </a-button>
+      </a-tooltip>
       <div class="identity">
         <div>
-          <h2 :title="platformName">{{ platformName }}</h2>
-          <a-tag v-if="presentation" :color="presentation.color" size="small" :title="presentation.detail">{{
-            presentation.label
-          }}</a-tag>
+          <a-tooltip :content="platformName"
+            ><h2>{{ platformName }}</h2></a-tooltip
+          >
+          <a-tooltip v-if="presentation" :content="presentation.detail">
+            <a-tag :color="presentation.color" size="small">{{ presentation.label }}</a-tag>
+          </a-tooltip>
         </div>
         <code>上级 ID　{{ platformState?.upstreamServerId || "—" }}</code>
       </div>
@@ -86,34 +90,39 @@
               <div class="pane-title">
                 <FolderTree :size="18" /><strong>共享目录</strong>
                 <template v-if="rootNode">
-                  <button
-                    class="link"
-                    aria-label="搜索目录"
-                    title="搜索目录"
-                    @click="
-                      treeSearch = !treeSearch;
-                      treeKeyword = '';
-                    "
-                  >
-                    <icon-search />
-                  </button>
-                  <button
-                    class="link"
+                  <a-tooltip content="搜索目录">
+                    <a-button
+                      type="text"
+                      size="small"
+                      class="pane-action"
+                      aria-label="搜索目录"
+                      :aria-expanded="treeSearch"
+                      @click="
+                        treeSearch = !treeSearch;
+                        treeKeyword = '';
+                      "
+                    >
+                      <template #icon><icon-search /></template>
+                    </a-button>
+                  </a-tooltip>
+                  <a-button
+                    type="text"
+                    size="small"
                     data-action="add-first-level"
                     :disabled="!canWrite || saving"
                     @click="openCreateChildDialog(rootNode)"
                   >
-                    <icon-plus /> 新建一级目录
-                  </button>
+                    <template #icon><icon-plus /></template>新建一级目录
+                  </a-button>
                 </template>
               </div>
-              <div v-if="!rootNode" class="empty">
-                <FolderTree :size="40" /><strong>建立共享目录</strong>
+              <a-empty v-if="!rootNode" class="empty">
+                <template #image><FolderTree :size="40" /></template><strong>建立共享目录</strong>
                 <p>先创建根目录和首个子目录，再勾选要共享的通道。</p>
                 <a-button type="primary" data-action="create-root" :disabled="!canWrite || saving" @click="openCreateRootDialog"
                   >建立共享目录</a-button
                 >
-              </div>
+              </a-empty>
               <a-input v-if="treeSearch" v-model="treeKeyword" aria-label="搜索组织" placeholder="目录名称 / 国标编号" allow-clear
                 ><template #prefix><icon-search /></template
               ></a-input>
@@ -139,7 +148,6 @@
                     <span
                       class="business-group-tree-title"
                       :data-code="node.code"
-                      :title="nodePath(node.code)"
                       @keydown.enter.self="selectScope(node.code)"
                       tabindex="0"
                       @keydown.shift.f10.prevent="setNodeMenu(node.code, true)"
@@ -154,56 +162,63 @@
                         aria-hidden="true"
                         data-testid="tree-node-icon"
                         :data-icon="nodeIconName(node)"
-                      /><span class="business-group-tree-name">{{ nodeLabel(node) || "未命名节点" }}</span
-                      ><span class="node-count">{{ descendantBindingCount(node.code) }}</span>
+                      />
+                      <a-tooltip :content="nodePath(node.code)"
+                        ><span class="business-group-tree-name">{{ nodeLabel(node) || "未命名节点" }}</span></a-tooltip
+                      >
+                      <span class="node-count">{{ descendantBindingCount(node.code) }}</span>
 
                       <span class="business-group-tree-buttons">
-                        <a-button
-                          class="business-group-tree-button"
-                          size="small"
-                          type="text"
-                          data-action="add-organization"
-                          :title="`新建${node.kind === 'group' ? '一级目录' : '子目录'}`"
-                          :aria-label="`在 ${nodeLabel(node)} 下新建子目录`"
-                          :disabled="!canWrite || saving"
-                          @click.stop="openCreateChildDialog(node)"
-                          ><icon-plus
-                        /></a-button>
-                        <a-button
-                          class="business-group-tree-button"
-                          size="small"
-                          type="text"
-                          data-action="edit-organization"
-                          title="编辑节点信息"
-                          :aria-label="`编辑 ${nodeLabel(node)}`"
-                          :disabled="!canWrite || saving"
-                          @click.stop="openEditNodeDialog(node)"
-                          ><icon-edit
-                        /></a-button>
-                        <a-popconfirm
-                          type="warning"
-                          ok-text="删除"
-                          cancel-text="取消"
-                          :ok-button-props="{ status: 'danger' }"
-                          :disabled="!canWrite || saving || Boolean(nodeDeleteReason(node))"
-                          @ok="deleteNode(node.code)"
-                        >
-                          <template #content>
-                            <div class="uvp-confirm-title">删除组织？</div>
-                            <div class="uvp-confirm-desc">确认删除空组织“{{ nodePath(node.code) }}”吗？</div>
-                          </template>
+                        <a-tooltip :content="node.kind === 'group' ? '新建一级目录' : '新建子目录'">
                           <a-button
+                            class="business-group-tree-button"
                             size="small"
                             type="text"
-                            class="business-group-tree-button delete-directory"
-                            :data-action="node.kind === 'group' ? 'delete-root' : 'delete-node'"
-                            :title="nodeDeleteReason(node) || '删除空节点'"
-                            :aria-label="`删除 ${nodeLabel(node)}`"
+                            data-action="add-organization"
+                            :aria-label="`在 ${nodeLabel(node)} 下新建子目录`"
+                            :disabled="!canWrite || saving"
+                            @click.stop="openCreateChildDialog(node)"
+                            ><template #icon><icon-plus /></template
+                          ></a-button>
+                        </a-tooltip>
+                        <a-tooltip content="编辑目录">
+                          <a-button
+                            class="business-group-tree-button"
+                            size="small"
+                            type="text"
+                            data-action="edit-organization"
+                            :aria-label="`编辑 ${nodeLabel(node)}`"
+                            :disabled="!canWrite || saving"
+                            @click.stop="openEditNodeDialog(node)"
+                            ><template #icon><icon-edit /></template
+                          ></a-button>
+                        </a-tooltip>
+                        <a-tooltip :content="nodeDeleteReason(node) || '删除空目录'">
+                          <a-popconfirm
+                            type="warning"
+                            ok-text="删除"
+                            cancel-text="取消"
+                            :ok-button-props="{ status: 'danger' }"
                             :disabled="!canWrite || saving || Boolean(nodeDeleteReason(node))"
-                            @click.stop
-                            ><icon-delete
-                          /></a-button>
-                        </a-popconfirm>
+                            @ok="deleteNode(node.code)"
+                          >
+                            <template #content>
+                              <div class="uvp-confirm-title">删除组织？</div>
+                              <div class="uvp-confirm-desc">确认删除空组织“{{ nodePath(node.code) }}”吗？</div>
+                            </template>
+                            <a-button
+                              size="small"
+                              type="text"
+                              status="danger"
+                              class="business-group-tree-button"
+                              :data-action="node.kind === 'group' ? 'delete-root' : 'delete-node'"
+                              :aria-label="`删除 ${nodeLabel(node)}`"
+                              :disabled="!canWrite || saving || Boolean(nodeDeleteReason(node))"
+                              @click.stop
+                              ><template #icon><icon-delete /></template
+                            ></a-button>
+                          </a-popconfirm>
+                        </a-tooltip>
                       </span>
                     </span>
                     <template #content>
@@ -228,12 +243,13 @@
                       <a-doption
                         data-action="context-delete-node"
                         :disabled="!canWrite || saving || Boolean(nodeDeleteReason(node))"
-                        :title="nodeDeleteReason(node) || '删除空节点'"
                         @click.stop="
                           contextMenuCode = '';
                           requestDeleteNode(node);
                         "
-                        >删除空{{ node.kind === "group" ? "根" : "组织" }}</a-doption
+                        ><a-tooltip :content="nodeDeleteReason(node) || '删除空目录'"
+                          ><span>删除空{{ node.kind === "group" ? "根" : "组织" }}</span></a-tooltip
+                        ></a-doption
                       >
                     </template>
                   </a-dropdown>
@@ -244,23 +260,32 @@
                 </template>
               </a-tree>
 
-              <p v-if="treeKeyword && !treeData.length" class="hint">未找到匹配的目录</p>
-              <button
+              <a-empty v-if="treeKeyword && !treeData.length" description="未找到匹配的目录" />
+              <a-button
                 v-if="counts.ungroupedChannels"
-                class="unassigned link"
+                type="text"
+                class="unassigned"
                 :class="{ active: selectedNodeCode === UNASSIGNED_NODE }"
                 data-action="unassigned"
                 @click="selectScope(UNASSIGNED_NODE)"
               >
-                <Folder :size="15" />待归类 <span>{{ counts.ungroupedChannels }} 路</span>
-              </button>
+                <template #icon><Folder :size="15" /></template>待归类
+                <span class="node-count">{{ counts.ungroupedChannels }} 路</span>
+              </a-button>
             </aside>
             <template v-if="!directory || rootNode || allSharedRows.length">
               <div v-if="!directory" class="pane-title">
-                <ListChecks :size="18" /><strong>共享清单</strong><span class="count">{{ counts.sharedChannels }} 路</span>
-                <button v-if="allSharedRows.length" class="link" data-action="preview-all" @click="togglePreview">
+                <ListChecks :size="18" /><strong>共享清单</strong
+                ><a-tag color="arcoblue" size="small">{{ counts.sharedChannels }} 路</a-tag>
+                <a-link
+                  v-if="allSharedRows.length"
+                  class="pane-action"
+                  href="#"
+                  data-action="preview-all"
+                  @click.prevent="togglePreview"
+                >
                   {{ preview ? "收起筛选" : "查看全部" }}
-                </button>
+                </a-link>
               </div>
               <div v-if="directory || preview" class="scope-bar">
                 <a-checkbox
@@ -272,11 +297,13 @@
                   :disabled="saving || !currentPageRows.length"
                   @change="toggleVisibleSelection(currentPageRows)"
                 />
-                <strong :title="selectedNode ? nodePath(selectedNode.code) : currentScopeTitle">{{ currentScopeTitle }}</strong
-                ><span>{{ currentScopeChannels.length }} 路</span>
-                <button v-if="directory" class="link" data-action="preview-all" @click="togglePreview">
+                <a-tooltip :content="selectedNode ? nodePath(selectedNode.code) : currentScopeTitle"
+                  ><strong>{{ currentScopeTitle }}</strong></a-tooltip
+                >
+                <span>{{ currentScopeChannels.length }} 路</span>
+                <a-link v-if="directory" class="pane-action" href="#" data-action="preview-all" @click.prevent="togglePreview">
                   {{ preview ? "返回目录" : "预览全部" }}
-                </button>
+                </a-link>
               </div>
               <div v-if="preview" class="filters">
                 <a-input v-model="channelKeyword" aria-label="搜索共享通道" placeholder="通道名称 / 编号" allow-clear
@@ -290,47 +317,50 @@
               <div v-if="selectedChannelIds.length" class="batch">
                 <span>已选 {{ selectedChannelIds.length }} 路</span>
                 <template v-if="directory">
-                  <button
-                    class="link"
+                  <a-link
+                    href="#"
                     data-action="move-selected"
                     :disabled="saving || !organizationNodes.length"
-                    @click="prepareMove(selectedChannelIds)"
+                    @click.prevent="prepareMove(selectedChannelIds)"
                   >
                     移动到
-                  </button>
-                  <button
-                    class="link"
+                  </a-link>
+                  <a-link
+                    href="#"
                     data-action="move-out-selected"
                     :disabled="saving || !selectedBoundCount"
-                    @click="moveOut(selectedChannelIds)"
+                    @click.prevent="moveOut(selectedChannelIds)"
                   >
                     移出目录
-                  </button>
+                  </a-link>
                 </template>
-                <button
-                  class="link danger"
+                <a-link
+                  href="#"
+                  status="danger"
                   data-action="request-unshare-selected"
                   :disabled="saving"
-                  @click="requestUnshare(selectedChannelIds)"
+                  @click.prevent="requestUnshare(selectedChannelIds)"
                 >
                   取消共享
-                </button>
-                <button class="link" aria-label="清除选择" @click="selectedChannelIds = []"><X :size="15" /></button>
+                </a-link>
+                <a-tooltip content="清除选择"
+                  ><a-button type="text" size="small" aria-label="清除选择" @click="selectedChannelIds = []"
+                    ><template #icon><X :size="15" /></template></a-button
+                ></a-tooltip>
               </div>
               <div class="business-group-channel-table" data-testid="resource-table" ref="listPanel">
-                <div v-if="!currentPageRows.length" class="empty">
+                <a-empty v-if="!currentPageRows.length" class="empty">
+                  <template v-if="!directory && !preview" #image><img src="./sharing-empty.svg" alt="" /></template>
                   <template v-if="preview"><strong>没有匹配的通道</strong></template>
                   <template v-else-if="directory && !targetCode"
                     ><strong>{{ selectedNodeCode === UNASSIGNED_NODE ? "没有待归类通道" : "请先选择子目录" }}</strong>
-                    <p>根目录不能直接添加通道。</p></template
+                    <p v-if="selectedNodeCode !== UNASSIGNED_NODE">根目录不能直接添加通道。</p></template
                   >
                   <template v-else
-                    ><img v-if="!directory" src="./sharing-empty.svg" alt="" /><strong>{{
-                      directory ? "此目录还没有直属通道" : "选择要共享的通道"
-                    }}</strong>
+                    ><strong>{{ directory ? "此目录还没有直属通道" : "选择要共享的通道" }}</strong>
                     <p>在本地通道列表中勾选，即可加入{{ directory ? "目录" : "清单" }}<br />保存前不会对上级生效</p></template
                   >
-                </div>
+                </a-empty>
                 <div v-for="row in currentPageRows" :key="row.sourceChannelId" class="shared-row" :class="channelRowClass(row)">
                   <a-checkbox
                     v-if="(directory || preview) && canWrite"
@@ -340,35 +370,40 @@
                     @change="toggleChannelSelection(row.sourceChannelId)"
                   />
                   <Video v-else :size="15" />
-                  <button class="row-info" :title="`查看 ${row.name} 详情`" @click="detail = row">
-                    <strong>{{ row.name || sourceChannelId(row.sourceChannelId) }}</strong
-                    ><small>{{ directory && !targetCode ? channelBindingPath(row.sourceChannelId) : publication(row) }}</small>
-                  </button>
-                  <span v-if="preview" :class="{ online: channelOnlineStatus(row) === 'success' }">{{
-                    channelOnlineLabel(row)
-                  }}</span>
-                  <span v-if="pendingIds.has(row.sourceChannelId)" class="count">新增</span
-                  ><span v-else-if="!preview">已共享</span>
-                  <button
-                    v-if="directory && canWrite"
-                    class="row-action"
-                    title="移动到其他目录"
-                    data-action="move-channel"
-                    :disabled="saving || !organizationNodes.length"
-                    @click="prepareMove([row.sourceChannelId])"
-                  >
-                    <ArrowRightLeft :size="15" />
-                  </button>
-                  <button
-                    v-else-if="canWrite"
-                    class="row-action"
-                    title="从共享清单移除"
-                    data-action="request-unshare"
-                    :disabled="saving"
-                    @click="requestUnshare([row.sourceChannelId])"
-                  >
-                    <X :size="16" />
-                  </button>
+                  <a-tooltip :content="`查看 ${row.name} 详情`">
+                    <a-link class="row-info" href="#" @click.prevent="detail = row">
+                      <strong>{{ row.name || sourceChannelId(row.sourceChannelId) }}</strong
+                      ><small>{{ directory && !targetCode ? channelBindingPath(row.sourceChannelId) : publication(row) }}</small>
+                    </a-link>
+                  </a-tooltip>
+                  <a-badge v-if="preview" :status="channelOnlineStatus(row)" :text="channelOnlineLabel(row)" />
+                  <a-tag v-if="pendingIds.has(row.sourceChannelId)" color="arcoblue" size="small">新增</a-tag>
+                  <a-tag v-else-if="!preview" size="small">已共享</a-tag>
+                  <a-tooltip v-if="directory && canWrite" content="移动到其他目录">
+                    <a-link
+                      href="#"
+                      class="uvp-table-action uvp-table-action--assign"
+                      aria-label="移动到其他目录"
+                      data-action="move-channel"
+                      :disabled="saving || !organizationNodes.length"
+                      @click.prevent="prepareMove([row.sourceChannelId])"
+                    >
+                      <ArrowRightLeft :size="15" />
+                    </a-link>
+                  </a-tooltip>
+                  <a-tooltip v-else-if="canWrite" content="从共享清单移除">
+                    <a-link
+                      href="#"
+                      status="danger"
+                      class="uvp-table-action uvp-table-action--delete"
+                      aria-label="从共享清单移除"
+                      data-action="request-unshare"
+                      :disabled="saving"
+                      @click.prevent="requestUnshare([row.sourceChannelId])"
+                    >
+                      <X :size="16" />
+                    </a-link>
+                  </a-tooltip>
                 </div>
               </div>
               <a-pagination
@@ -384,26 +419,35 @@
           </section>
         </div>
         <footer class="business-group-footer">
-          <button v-if="dirty" class="changes link" data-testid="change-summary" @click="showChanges = true">
-            <span>未保存</span>{{ changeSummary }} <ChevronDown :size="14" />
-          </button>
+          <a-link v-if="dirty" href="#" class="changes" data-testid="change-summary" @click.prevent="showChanges = true">
+            <a-tag color="orange" size="small">未保存</a-tag>{{ changeSummary }} <ChevronDown :size="14" />
+          </a-link>
           <span v-else-if="counts.sharedChannels" class="online"
             ><CheckCircle2 :size="16" />已共享 {{ counts.sharedChannels }} 路</span
           >
           <span v-else><Info :size="15" />仅共享勾选的通道，不影响其他平台</span>
           <div class="footer-actions">
             <a-button v-if="dirty" type="text" data-action="discard-changes" :disabled="saving" @click="requestDiscard"
-              ><Undo2 :size="15" />撤销修改</a-button
+              ><template #icon><Undo2 :size="15" /></template>撤销修改</a-button
             >
-            <a-button
+            <a-tooltip
               v-if="!dirty && canWrite && (counts.sharedChannels || revisionSaved || rootNode)"
-              class="uvp-btn-neutral"
-              data-action="push-catalog"
-              :disabled="!platformEnabled || resourceSyncPending || saving"
-              :title="!platformEnabled ? '启用平台后才能推送目录' : ''"
-              @click="confirmPushCatalog"
-              ><Send :size="15" />推送目录</a-button
+              :content="
+                !platformEnabled
+                  ? '启用平台后才能推送目录'
+                  : resourceSyncPending
+                    ? '资源同步完成后才能推送目录'
+                    : '向上级推送已保存的目录'
+              "
             >
+              <a-button
+                class="uvp-btn-neutral"
+                data-action="push-catalog"
+                :disabled="!platformEnabled || resourceSyncPending || saving"
+                @click="confirmPushCatalog"
+                ><template #icon><Send :size="15" /></template>推送目录</a-button
+              >
+            </a-tooltip>
             <a-button
               v-if="canWrite && (dirty || (!counts.sharedChannels && !revisionSaved && !rootNode))"
               type="primary"
@@ -411,7 +455,9 @@
               :loading="saving"
               :disabled="!dirty || saving || revisionConflict || (modeChanged && !canManage)"
               @click="save"
-              ><SaveIcon :size="16" />保存共享{{ dirty ? `（${counts.sharedChannels} 路）` : "" }}</a-button
+              ><template #icon><SaveIcon :size="16" /></template>保存共享{{
+                dirty ? `（${counts.sharedChannels} 路）` : ""
+              }}</a-button
             >
             <a-button v-else class="uvp-btn-neutral" :disabled="saving" @click="beginExit('close')">返回平台列表</a-button>
           </div>
@@ -444,7 +490,7 @@
         <dt>发布编号</dt>
         <dd>{{ publication(detail) }}</dd>
         <dt>在线状态</dt>
-        <dd>{{ channelOnlineLabel(detail) }}</dd>
+        <dd><a-badge :status="channelOnlineStatus(detail)" :text="channelOnlineLabel(detail)" /></dd>
         <dt>所在目录</dt>
         <dd>{{ channelBindingPath(detail.sourceChannelId) }}</dd>
       </dl>
@@ -595,6 +641,11 @@ import {
   Video
 } from "lucide-vue-next";
 import {
+  Badge as ABadge,
+  Empty as AEmpty,
+  Link as ALink,
+  Tag as ATag,
+  Tooltip as ATooltip,
   Modal as AModal,
   Tree as ATree,
   Pagination as APagination,
@@ -1406,7 +1457,7 @@ function locateChannel(id: number) {
   const index = currentScopeChannels.value.findIndex(row => row.sourceChannelId === id);
   if (index < 0) return;
   channelPage.value = Math.floor(index / 20) + 1;
-  nextTick(() => listPanel.value?.querySelector<HTMLButtonElement>(`.channel-row-${id} .row-info`)?.focus());
+  nextTick(() => listPanel.value?.querySelector<HTMLElement>(`.channel-row-${id} .row-info`)?.focus());
 }
 function publication(row: CascadeChannelProjection) {
   return pendingIds.value.has(row.sourceChannelId) ? "保存后生成发布编号" : row.publishedChannelId;
@@ -1879,10 +1930,7 @@ defineExpose({ requestExit });
 .scope-bar,
 .shared-row,
 .batch,
-.filters,
-.link,
-.row-action,
-.footer-actions .arco-btn {
+.filters {
   display: flex;
   gap: 9px;
   align-items: center;
@@ -1890,11 +1938,6 @@ defineExpose({ requestExit });
 .business-group-toolbar {
   flex: none;
   gap: 12px;
-}
-.business-group-toolbar > .arco-btn {
-  width: 32px;
-  min-width: 32px;
-  padding: 0;
 }
 .identity {
   flex: 1 0 215px;
@@ -1982,50 +2025,10 @@ defineExpose({ requestExit });
   color: var(--color-text-1);
   white-space: nowrap;
 }
-.pane-title .link:first-of-type,
-.scope-bar .link,
+.pane-action,
 .footer-actions,
-.node-count,
-.unassigned span {
+.node-count {
   margin-left: auto;
-}
-.link,
-.row-action,
-.row-info {
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-.link {
-  gap: 4px;
-  font-size: 13px;
-  color: var(--brand);
-  white-space: nowrap;
-}
-.link:disabled,
-.row-action:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-.link:hover:not(:disabled),
-.row-action:hover:not(:disabled),
-.row-info:hover {
-  color: rgb(var(--primary-5));
-}
-.danger {
-  color: rgb(var(--danger-6));
-}
-.count,
-.changes span {
-  padding: 3px 7px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--brand);
-  background: var(--color-primary-light-1);
-  border-radius: 5px;
 }
 .business-group-tree-panel {
   display: flex;
@@ -2050,23 +2053,17 @@ defineExpose({ requestExit });
   color: var(--brand);
   background: var(--color-primary-light-1);
 }
-.business-group-tree-button.delete-directory {
-  color: var(--muted);
-}
-.business-group-tree-button.delete-directory:hover:not(:disabled) {
-  color: rgb(var(--danger-6));
-}
 .node-count,
-.hint,
-.unassigned span,
-.scope-bar span,
+.scope-bar > span,
 .shared-row {
   font-size: 12px;
   color: var(--muted);
 }
-.unassigned,
-.hint {
-  padding: 9px 18px;
+.unassigned {
+  display: flex;
+  flex: none;
+  justify-content: flex-start;
+  margin-inline: 12px;
 }
 .unassigned.active,
 .shared-row:focus-within,
@@ -2080,7 +2077,7 @@ defineExpose({ requestExit });
   background: var(--color-fill-1);
   border-block: 1px solid var(--line);
 }
-.scope-bar .link,
+.pane-action,
 .scope-bar > span {
   flex: none;
 }
@@ -2101,7 +2098,7 @@ defineExpose({ requestExit });
   gap: 12px;
   font-size: 12px;
 }
-.batch .link {
+.batch .arco-link {
   font-size: 12px;
 }
 .business-group-channel-table {
@@ -2117,6 +2114,7 @@ defineExpose({ requestExit });
   background: var(--color-fill-1);
 }
 .row-info {
+  display: block;
   flex: 1;
   min-width: 0;
   color: var(--color-text-1);
@@ -2134,10 +2132,6 @@ defineExpose({ requestExit });
   font-weight: 400;
   color: var(--muted);
 }
-.row-action {
-  padding: 5px;
-  color: var(--color-text-2);
-}
 .empty {
   box-sizing: border-box;
   display: flex;
@@ -2152,13 +2146,14 @@ defineExpose({ requestExit });
 }
 .empty img {
   width: 150px;
+  height: auto;
 }
 .empty strong {
   font-size: 15px;
   color: var(--color-text-1);
 }
 .empty p {
-  margin: 0;
+  margin: 8px 0;
   line-height: 1.8;
 }
 .business-group-tree-panel .empty {
@@ -2185,19 +2180,11 @@ defineExpose({ requestExit });
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.changes span {
+.changes .arco-tag {
   flex: none;
-  color: rgb(var(--warning-6));
-  background: var(--color-warning-light-1);
 }
 .online {
   color: rgb(var(--success-6));
-}
-.footer-actions .arco-btn {
-  gap: 6px;
-  min-height: 36px;
-  font-size: 13px;
-  border-radius: 7px;
 }
 .business-group-node-form details label + label,
 .business-group-node-form summary {
@@ -2271,9 +2258,6 @@ defineExpose({ requestExit });
   .business-group-footer {
     gap: 6px;
     padding-inline: 10px;
-  }
-  .footer-actions .arco-btn {
-    padding: 0 9px;
   }
   .business-group-footer .changes {
     font-size: 12px;
@@ -2413,7 +2397,6 @@ defineExpose({ requestExit });
 }
 .business-group-tree-button {
   flex: none;
-  padding: 0 4px;
 }
 .business-group-node-form {
   display: grid;

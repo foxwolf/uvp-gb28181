@@ -2,48 +2,52 @@
   <section class="business-channel-picker" :aria-label="`${platformName} 本地通道`">
     <header class="picker-header">
       <h2>
-        <Video :size="18" />本地通道 <span>{{ localTotal }}</span>
+        <Video :size="18" />本地通道 <a-tag color="arcoblue" size="small">{{ localTotal }}</a-tag>
       </h2>
-      <label>
-        <input v-model="onlyUnshared" type="checkbox" data-action="only-unshared" />
-        <span>{{ directory ? "仅看本页未共享" : "仅看本页未选" }}</span>
-      </label>
+      <a-checkbox v-model="onlyUnshared" data-action="only-unshared">
+        {{ directory ? "仅看本页未共享" : "仅看本页未选" }}
+      </a-checkbox>
     </header>
     <div class="picker-fields">
-      <label class="picker-search">
-        <Search :size="16" />
-        <input
-          v-model="keyword"
-          type="search"
-          data-action="search-input"
-          aria-label="搜索通道"
-          placeholder="通道名称 / 编号"
-          @keydown.enter.prevent="commitSearch"
-        />
-      </label>
-      <select v-model="deviceId" data-action="device-select" aria-label="所属设备">
-        <option value="">全部设备</option>
-        <option v-for="(name, code) in deviceOptions" :key="code" :value="code">{{ name }}</option>
-      </select>
-      <select v-model="status" data-action="status-select" aria-label="在线状态">
-        <option value="">全部状态</option>
-        <option value="online">在线</option>
-        <option value="offline">离线</option>
-      </select>
-    </div>
-    <div v-if="directory" class="picker-target" data-testid="picker-target" :title="targetCode">
-      <Folder :size="16" />
-      <span v-if="targetCode"
-        >勾选即加入　<strong>{{ targetPath || targetCode }}</strong></span
+      <a-input
+        v-model="keyword"
+        class="picker-search"
+        allow-clear
+        :input-attrs="{ 'data-action': 'search-input', 'aria-label': '搜索通道' }"
+        placeholder="通道名称 / 编号"
+        @press-enter.prevent="commitSearch"
+        @clear="commitSearch"
       >
-      <span v-else>请在共享目录中选择添加位置</span>
+        <template #prefix><Search :size="16" /></template>
+      </a-input>
+      <a-select
+        v-model="deviceId"
+        data-action="device-select"
+        aria-label="所属设备"
+        placeholder="全部设备"
+        allow-search
+        allow-clear
+        :options="deviceOptions"
+      />
+      <a-select v-model="status" data-action="status-select" aria-label="在线状态" placeholder="全部状态" allow-clear>
+        <a-option value="online">在线</a-option>
+        <a-option value="offline">离线</a-option>
+      </a-select>
     </div>
+    <a-tooltip v-if="directory" :content="targetCode" :disabled="!targetCode">
+      <div class="picker-target" data-testid="picker-target">
+        <Folder :size="16" />
+        <span v-if="targetCode"
+          >勾选即加入　<strong>{{ targetPath || targetCode }}</strong></span
+        >
+        <span v-else>请在共享目录中选择添加位置</span>
+      </div>
+    </a-tooltip>
     <div class="picker-row picker-head">
-      <input
-        type="checkbox"
+      <a-checkbox
         data-action="pick-page"
         :aria-label="directory ? '添加本页未共享通道' : '全选本页'"
-        :checked="pageChecked"
+        :model-value="pageChecked"
         :indeterminate="!directory && !pageChecked && selected.length > 0"
         :disabled="locked || (!available.length && !pageChecked)"
         @change="togglePage"
@@ -52,74 +56,89 @@
       <span class="picker-device">{{ directory ? "当前归属" : "所属设备" }}</span>
       <span>状态</span>
     </div>
-    <div v-if="loading" class="picker-state" role="status">正在加载通道…</div>
+    <div v-if="loading" class="picker-state" role="status"><a-spin tip="正在加载通道…" /></div>
     <div v-else-if="loadError" class="picker-state" role="alert">
-      通道加载失败：{{ loadError }}<button type="button" data-action="retry" @click="loadChannels">重试</button>
+      通道加载失败：{{ loadError }}
+      <a-button type="text" size="small" data-action="retry" @click="loadChannels">重试</a-button>
     </div>
     <div v-else-if="!items.length" class="picker-state">
-      <template v-if="onlyUnshared && rows.length">{{ directory ? "本页没有未共享通道" : "本页没有未选通道" }}</template>
+      <a-empty v-if="onlyUnshared && rows.length" :description="directory ? '本页没有未共享通道' : '本页没有未选通道'" />
       <template v-else-if="query || deviceId || status">
-        <span>没有符合条件的通道</span>
-        <button type="button" data-action="reset" @click="resetFilters">清除筛选</button>
+        <a-empty description="没有符合条件的通道" />
+        <a-button type="text" size="small" data-action="reset" @click="resetFilters">清除筛选</a-button>
       </template>
-      <template v-else>当前账号没有可访问的本地通道</template>
+      <a-empty v-else description="当前账号没有可访问的本地通道" />
     </div>
     <div v-else :key="`rows-${page}`" class="picker-list">
-      <component
+      <a-tooltip
         v-for="{ channel, name, device, shared, locate, here, folder, path, reason } in items"
         :key="channel.id"
-        :is="locate ? 'button' : 'label'"
-        :type="locate ? 'button' : undefined"
-        class="picker-row"
-        :class="{ 'is-selected': here, 'is-disabled': !locate && (locked || reason) }"
-        :data-action="locate ? 'locate' : undefined"
-        :data-id="locate ? channel.id : undefined"
-        :aria-label="locate ? `定位到${folder}：${name}` : undefined"
-        :title="locate ? `${path}，点击定位` : reason"
-        @click="locate && emit('locate', channel.id)"
+        :content="
+          locate ? `${name} · ${path}，点击定位` : reason || `${name} · ${channel.channelId} · ${device} (${channel.deviceId})`
+        "
       >
-        <CircleCheck v-if="locate" :size="16" class="picker-locate" />
-        <input
-          v-else
-          type="checkbox"
-          data-action="pick-channel"
+        <component
+          :is="locate ? ALink : ACheckbox"
+          v-bind="
+            locate
+              ? { href: '#', onClick: withModifiers(() => emit('locate', channel.id), ['prevent']) }
+              : { modelValue: shared, disabled: locked || !!reason, onChange: () => toggleChannel(channel) }
+          "
+          class="picker-row"
+          :class="{ 'is-selected': here }"
+          :data-action="locate ? 'locate' : 'pick-channel'"
           :data-id="channel.id"
-          :aria-label="name"
-          :checked="shared"
-          :title="reason"
-          :disabled="locked || !!reason"
-          @change="toggleChannel(channel, $event)"
-        />
-        <span class="picker-channel">
-          <span class="picker-camera"><Cctv :size="18" /></span>
-          <span class="picker-info">
-            <strong :title="name">{{ name }}</strong>
-            <code :title="channel.channelId">{{ channel.channelId }}</code>
-            <small>{{ device }}{{ directory ? ` · ${folder}` : "" }}</small>
+          :aria-label="locate ? `定位到${folder}：${name}` : name"
+        >
+          <CircleCheck v-if="locate" :size="16" class="picker-locate" />
+          <span class="picker-channel">
+            <span class="picker-camera"><Cctv :size="18" /></span>
+            <span class="picker-info">
+              <strong>{{ name }}</strong>
+              <code>{{ channel.channelId }}</code>
+              <small>{{ device }}{{ directory ? ` · ${folder}` : "" }}</small>
+            </span>
           </span>
-        </span>
-        <span class="picker-device" :title="directory ? path : channel.deviceId">{{ directory ? folder : device }}</span>
-        <span class="picker-online" :class="{ online: channel.status === 1 }">
-          {{ channel.status === 1 ? "在线" : channel.status === 0 ? "离线" : "未知" }}
-        </span>
-      </component>
+          <span class="picker-device">{{ directory ? folder : device }}</span>
+          <a-badge
+            :status="channel.status === 1 ? 'success' : 'normal'"
+            :text="channel.status === 1 ? '在线' : channel.status === 0 ? '离线' : '未知'"
+          />
+        </component>
+      </a-tooltip>
     </div>
     <footer class="picker-footer">
       <span>共 {{ total }} 路通道</span>
-      <button type="button" aria-label="上一页" :disabled="loading || page <= 1" @click="changePage(page - 1)">
-        <ChevronLeft :size="16" />
-      </button>
-      <span>{{ page }} / {{ pageCount }}</span>
-      <button type="button" aria-label="下一页" :disabled="loading || page >= pageCount" @click="changePage(page + 1)">
-        <ChevronRight :size="16" />
-      </button>
+      <a-pagination
+        simple
+        size="small"
+        :current="page"
+        :total="total"
+        :page-size="PAGE_SIZE"
+        :disabled="loading"
+        @change="changePage"
+      />
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
-import { Cctv, ChevronLeft, ChevronRight, CircleCheck, Folder, Search, Video } from "@lucide/vue";
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import {
+  Badge as ABadge,
+  Button as AButton,
+  Checkbox as ACheckbox,
+  Empty as AEmpty,
+  Input as AInput,
+  Link as ALink,
+  Option as AOption,
+  Pagination as APagination,
+  Select as ASelect,
+  Spin as ASpin,
+  Tag as ATag,
+  Tooltip as ATooltip
+} from "@arco-design/web-vue";
+import { Cctv, CircleCheck, Folder, Search, Video } from "@lucide/vue";
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch, withModifiers } from "vue";
 import type { BusinessBinding, BusinessNode, CascadeChannelProjection } from "@/api/gb28181";
 import { listChannels, listDevices, type ChannelVO } from "@/views/gb28181/device-mgmt/api";
 import { formatBusinessNodePath } from "./businessGroupState";
@@ -169,7 +188,7 @@ function isShared(id: number) {
   return !!projection && projection.active !== false;
 }
 
-const deviceOptions = computed(() => {
+const deviceLabels = computed(() => {
   const options = { ...deviceNames.value };
   for (const row of rows.value) {
     if (row.deviceId)
@@ -178,7 +197,7 @@ const deviceOptions = computed(() => {
   if (deviceId.value) options[deviceId.value] ||= deviceId.value;
   return options;
 });
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
+const deviceOptions = computed(() => Object.entries(deviceLabels.value).map(([value, label]) => ({ value, label })));
 const items = computed(() => {
   const list = onlyUnshared.value ? rows.value.filter(row => !isShared(row.id)) : rows.value;
   return list.map(channel => {
@@ -194,7 +213,7 @@ const items = computed(() => {
       here: props.directory ? locate && code === props.targetCode : shared,
       path: code ? formatBusinessNodePath(props.nodes, code) || code : folder,
       name: channel.alias?.trim() || channel.name?.trim() || channel.channelId || `通道 ${channel.id}`,
-      device: deviceOptions.value[channel.deviceId],
+      device: deviceLabels.value[channel.deviceId],
       reason:
         !projections.value.has(channel.id) && !/^\d{20}$/.test(channel.channelId)
           ? "来源通道编号不是 20 位数字，不能新增共享"
@@ -222,19 +241,14 @@ function toProjection(channel: ChannelVO): CascadeChannelProjection {
   };
 }
 
-function toggleChannel(channel: ChannelVO, event: Event) {
-  const input = event.target as HTMLInputElement;
-  const checked = input.checked;
-  // 受控勾选：父级接受变更后才更新选中态，目录模式随后会换成定位按钮。
-  input.checked = isShared(channel.id);
-  if (locked.value || input.disabled || checked === input.checked) return;
-  if (checked) emit("apply", [toProjection(channel)]);
+// 勾选态只读父级草稿，取消共享确认被驳回时保持原值。
+function toggleChannel(channel: ChannelVO) {
+  if (locked.value) return;
+  if (!isShared(channel.id)) emit("apply", [toProjection(channel)]);
   else if (!props.directory) emit("unshare", [channel.id]);
 }
 
-function togglePage(event: Event) {
-  const input = event.target as HTMLInputElement;
-  input.checked = pageChecked.value;
+function togglePage() {
   if (locked.value) return;
   if (pageChecked.value)
     emit(
@@ -299,9 +313,6 @@ watch(keyword, () => {
   searchTimer = setTimeout(commitSearch, 250);
 });
 watch([query, deviceId, status], () => changePage(1));
-watch(pageCount, count => {
-  if (page.value > count) changePage(count);
-});
 onMounted(() => {
   loadChannels();
   loadDevices();
@@ -327,48 +338,14 @@ onUnmounted(() => {
   color: var(--uvp-text-secondary);
   container-type: inline-size;
 }
-.business-channel-picker * {
-  box-sizing: border-box;
-}
-button,
-input,
-select {
-  min-width: 0;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-}
-button,
-label,
-select,
-input[type="checkbox"] {
-  cursor: pointer;
-}
-:disabled,
-.is-disabled {
-  cursor: not-allowed;
-}
-button:disabled {
-  opacity: 0.45;
-}
-:focus-visible {
+.picker-row:focus-visible {
   outline: 2px solid var(--uvp-brand);
   outline-offset: -2px;
 }
-input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--uvp-solid-bg);
-}
 .picker-header,
 h2,
-.picker-header label,
 .picker-target,
 .picker-channel,
-.picker-online,
 .picker-footer {
   display: flex;
   gap: 8px;
@@ -387,21 +364,9 @@ h2 {
   color: var(--uvp-text-primary);
 }
 h2 svg,
-.picker-state button,
 .is-selected :is(.picker-camera, .picker-locate),
-button.is-selected .picker-device {
+.arco-link.is-selected .picker-device {
   color: var(--uvp-brand);
-}
-h2 span,
-.picker-target {
-  color: var(--uvp-brand);
-  background: var(--uvp-brand-soft);
-  border-radius: 6px;
-}
-h2 span {
-  padding: 0 7px;
-  font-size: 12px;
-  line-height: 20px;
 }
 .picker-fields {
   display: grid;
@@ -409,35 +374,18 @@ h2 span {
   gap: 8px;
   padding: 0 var(--inset) 14px;
 }
-.picker-search {
-  position: relative;
-}
-.picker-search svg {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  color: var(--uvp-text-tertiary);
-  pointer-events: none;
-}
-.picker-fields :is(input, select) {
-  width: 100%;
-  height: 36px;
-  padding: 0 6px;
-  text-overflow: ellipsis;
-  font-size: 13px;
-  background: var(--uvp-search-control-bg);
-  border: 1px solid var(--uvp-search-secondary-btn-border);
-  border-radius: 7px;
-}
-.picker-search input[type="search"] {
-  padding-left: 32px;
+.picker-fields > * {
+  min-width: 0;
 }
 .picker-target {
   flex: none;
   padding: 10px 14px;
   margin: 0 var(--inset) 14px;
   font-size: 13px;
+  color: var(--uvp-brand);
   overflow-wrap: anywhere;
+  background: var(--uvp-brand-soft);
+  border-radius: 6px;
 }
 .picker-target svg {
   flex: none;
@@ -448,6 +396,7 @@ h2 span {
   overflow: auto;
 }
 .picker-row {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 17px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
   gap: 11px;
@@ -455,8 +404,17 @@ h2 span {
   width: 100%;
   min-height: 61px;
   padding: 7px var(--inset);
+  font: inherit;
+  color: inherit;
   text-align: left;
   border-bottom: 1px solid var(--uvp-border);
+}
+.picker-row :deep(.arco-checkbox-label) {
+  display: contents;
+  color: inherit;
+}
+.picker-head .arco-checkbox {
+  padding-left: 0;
 }
 .picker-target ~ .picker-list .picker-row {
   min-height: 54px;
@@ -472,8 +430,7 @@ h2 span {
 .picker-list .is-selected {
   background: var(--uvp-table-row-checked-bg);
 }
-.picker-camera,
-.picker-footer button {
+.picker-camera {
   display: grid;
   flex: none;
   place-items: center;
@@ -514,19 +471,6 @@ h2 span {
 .picker-info small {
   display: none;
 }
-.picker-online {
-  gap: 6px;
-}
-.picker-online::before {
-  width: 6px;
-  height: 6px;
-  content: "";
-  background: var(--uvp-text-tertiary);
-  border-radius: 50%;
-}
-.picker-online.online::before {
-  background: var(--uvp-success);
-}
 .picker-state {
   display: grid;
   flex: 1;
@@ -541,22 +485,9 @@ h2 span {
 }
 .picker-footer {
   flex: none;
+  justify-content: space-between;
   padding: 12px var(--inset);
-  color: var(--uvp-text-primary);
-}
-.picker-footer span:first-child {
-  margin-right: auto;
   color: var(--uvp-text-tertiary);
-}
-.picker-footer button {
-  width: 28px;
-  height: 28px;
-  background: none;
-  border-radius: 6px;
-}
-.picker-footer button:enabled:hover {
-  color: var(--uvp-brand);
-  background: var(--uvp-brand-soft);
 }
 
 @container (width < 490px) {
@@ -577,9 +508,6 @@ h2 span {
   .picker-fields {
     grid-template-columns: minmax(0, 1fr) 28% 25%;
     gap: 6px;
-  }
-  .picker-fields :is(input, select) {
-    font-size: 12px;
   }
 }
 
