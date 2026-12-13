@@ -12,12 +12,14 @@ const props = withDefaults(
     canUpgrade: boolean;
     rebootBusy?: boolean;
     blockedReason?: string;
+    acknowledgedOperationId?: string;
   }>(),
   {
     device: null,
     canUpgrade: false,
     rebootBusy: false,
-    blockedReason: ""
+    blockedReason: "",
+    acknowledgedOperationId: ""
   }
 );
 
@@ -28,6 +30,7 @@ const emit = defineEmits<{
   viewRecords: [operationId?: string];
   operationUpdated: [operation: UpgradeOperation];
   submissionUncertain: [];
+  unknownAcknowledged: [];
 }>();
 
 const closeBlocked = ref(false);
@@ -92,11 +95,13 @@ function setCloseBlocked(value: boolean) {
       :can-upgrade="canUpgrade"
       :reboot-busy="rebootBusy"
       :blocked-reason="blockedReason"
+      :acknowledged-operation-id="acknowledgedOperationId"
       @busy="emit('busy', $event)"
       @firmware-updated="emit('firmwareUpdated', $event)"
       @view-records="emit('viewRecords', $event)"
       @operation-updated="emit('operationUpdated', $event)"
       @submission-uncertain="emit('submissionUncertain')"
+      @unknown-acknowledged="emit('unknownAcknowledged')"
       @close-blocked="setCloseBlocked"
     />
   </a-modal>

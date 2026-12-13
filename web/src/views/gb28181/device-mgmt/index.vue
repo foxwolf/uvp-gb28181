@@ -2938,6 +2938,12 @@ function onMaintenanceUncertain(action: "reboot" | "upgrade") {
   if (maintenanceDevice.value) maintenanceActivity.markUncertain(maintenanceDevice.value.id, action);
 }
 
+// 用户在升级弹窗里核对过「结果未知」并决定继续升级：撤销这台设备的升级锁。
+// 之后刷新回来的同一条记录不会再把人挡住（见 maintenanceActivity.isAcknowledged）。
+function onUpgradeUnknownAcknowledged() {
+  if (maintenanceDevice.value) maintenanceActivity.acknowledgeUpgrade(maintenanceDevice.value.id);
+}
+
 function onMaintenanceFirmwareUpdated(firmware: string) {
   if (maintenanceDevice.value) onMaintenanceDeviceUpdated({ ...maintenanceDevice.value, firmware });
 }
@@ -3910,7 +3916,7 @@ onMounted(async () => {
     if (!canViewMaintenance.value) return;
     for (const id of Object.keys(maintenanceActivity.devices).map(Number)) {
       const state = maintenanceActivity.devices[id];
-      if (!state.error && !state.uncertain && maintenanceActivity.label(id)) void maintenanceActivity.refresh(id);
+      if (!state.error && !state.uncertain && maintenanceActivity.isTracked(id)) void maintenanceActivity.refresh(id);
     }
   }, 5000);
   if (viewMode.value === "map") {
@@ -5788,9 +5794,11 @@ onUnmounted(() => {
       :can-upgrade="canUpgradeDevice"
       :reboot-busy="maintenanceDevice ? isRebootPending(maintenanceActivity.devices[maintenanceDevice.id]?.reboot) : false"
       :blocked-reason="maintenanceBlockReason('upgrade')"
+      :acknowledged-operation-id="maintenanceDevice ? maintenanceActivity.acknowledgedUpgradeId(maintenanceDevice.id) : ''"
       @firmware-updated="onMaintenanceFirmwareUpdated"
       @operation-updated="onUpgradeOperation"
       @submission-uncertain="onMaintenanceUncertain('upgrade')"
+      @unknown-acknowledged="onUpgradeUnknownAcknowledged"
       @view-records="viewMaintenanceRecord('upgrade', $event)"
     />
     <DeviceMaintenanceRecordsDialog

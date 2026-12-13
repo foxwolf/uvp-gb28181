@@ -77,4 +77,42 @@ describe("maintenance activity across operation surfaces", () => {
     } as DeviceOperationResult);
     expect(activity.reason(31, "upgrade")).toBe("");
   });
+  it("不再在设备卡片上挂「维护结果待确认」，但真在跑的任务照样提示", () => {
+    const { activity } = fixture();
+    activity.rememberUpgrade(31, upgrade("unknown"));
+    activity.markUncertain(31, "upgrade");
+    expect(activity.label(31)).toBe("");
+    expect(activity.isTracked(31)).toBe(true);
+    activity.rememberUpgrade(31, upgrade("accepted"));
+    expect(activity.label(31)).toBe("升级处理中");
+  });
+  it("确认过「结果未知」之后允许重新升级，刷新不会把这把锁重新加上", async () => {
+    const { activity, api } = fixture();
+    api.listFirmwareUpgrades.mockResolvedValue({ code: 0, data: { list: [upgrade("unknown")] } });
+    await activity.refresh(31);
+    expect(activity.reason(31, "upgrade")).toContain("尚未确认完成");
+    expect(activity.reason(31, "reboot")).toContain("升级");
+
+    activity.acknowledgeUpgrade(31);
+    expect(activity.acknowledgedUpgradeId(31)).toBe("u1");
+    expect(activity.reason(31, "upgrade")).toBe("");
+    expect(activity.reason(31, "reboot")).toBe("");
+
+    await activity.refresh(31);
+    expect(activity.reason(31, "upgrade")).toBe("");
+  });
+  it("确认之后新发起的升级任务必须重新上锁", () => {
+    const { activity } = fixture();
+    activity.rememberUpgrade(31, upgrade("unknown"));
+    activity.acknowledgeUpgrade(31);
+    activity.rememberUpgrade(31, { operationId: "u2", deviceId: 31, status: "accepted", firmware: "v3" } as UpgradeOperation);
+    expect(activity.reason(31, "upgrade")).toContain("尚未确认完成");
+  });
+  it("本地提交结果未知（没有任务记录）也能靠确认解锁", () => {
+    const { activity } = fixture();
+    activity.markUncertain(31, "upgrade");
+    expect(activity.reason(31, "upgrade")).toContain("结果未知");
+    activity.acknowledgeUpgrade(31);
+    expect(activity.reason(31, "upgrade")).toBe("");
+  });
 });

@@ -225,6 +225,33 @@ describe("DeviceFirmwareUpgradePanel", () => {
     wrapper.unmount();
   });
 
+  it("offers an explicit way out of an unknown result so a new upgrade is still possible", async () => {
+    api.listFirmwareUpgrades.mockResolvedValue(response([operation({ status: "unknown" })]));
+    const onUnknownAcknowledged = vi.fn();
+    const wrapper = mountPanel({}, { onUnknownAcknowledged });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("结果未知");
+    await wrapper.get("[data-testid='firmware-upgrade-acknowledge']").trigger("click");
+
+    expect(onUnknownAcknowledged).toHaveBeenCalledOnce();
+    expect(wrapper.find("[data-testid='firmware-upgrade-tracking']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='firmware-upgrade-form']").exists()).toBe(true);
+    expect(wrapper.get("[data-testid='firmware-upgrade-acknowledged-hint']").text()).toContain("上一次升级结果未知");
+    wrapper.unmount();
+  });
+
+  it("reopens on the form when the unknown result was already acknowledged", async () => {
+    api.listFirmwareUpgrades.mockResolvedValue(response([operation({ status: "unknown" })]));
+    const wrapper = mountPanel({ acknowledgedOperationId: "upgrade-op-1" });
+    await flushPromises();
+
+    expect(wrapper.find("[data-testid='firmware-upgrade-form']").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='firmware-upgrade-acknowledged-hint']").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='firmware-upgrade-acknowledge']").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("shows SIP and operation identifiers only in technical details and opens records", async () => {
     const onViewRecords = vi.fn();
     const accepted = operation();

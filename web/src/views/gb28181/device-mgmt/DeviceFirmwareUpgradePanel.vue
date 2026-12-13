@@ -23,12 +23,15 @@ const props = withDefaults(
     canUpgrade: boolean;
     rebootBusy?: boolean;
     blockedReason?: string;
+    /** 已被用户确认过「结果未知」的那次升级（页面级状态），再次打开时不该再把人锁在任务页。 */
+    acknowledgedOperationId?: string;
   }>(),
   {
     device: null,
     canUpgrade: false,
     rebootBusy: false,
-    blockedReason: ""
+    blockedReason: "",
+    acknowledgedOperationId: ""
   }
 );
 
@@ -39,6 +42,7 @@ const emit = defineEmits<{
   operationUpdated: [operation: UpgradeOperation];
   submissionUncertain: [];
   closeBlocked: [value: boolean];
+  unknownAcknowledged: [];
 }>();
 
 const POLL_INTERVAL_MS = 2000;
@@ -55,6 +59,10 @@ const submitError = ref("");
 const confirmVisible = ref(false);
 const pendingPayload = ref<UpgradePayload | null>(null);
 const submittedPayload = ref<UpgradePayload | null>(null);
+/** 本次打开时用户刚点过「已核对结果，继续升级」。 */
+const acknowledgedUnknown = ref(false);
+/** 服务端记录里那条已确认过的升级仍然停在「结果未知」。 */
+const acknowledgedOperationStillUnknown = ref(false);
 const lastFirmwareEventOperationId = ref("");
 const upgradeMode = ref<UpgradeMode>("repository");
 const firmwareList = ref<FirmwareRepository[]>([]);
@@ -89,6 +97,16 @@ const canPrepareNext = computed(() => {
   if (submitPending.value || uncertainSubmission.value || pollTimedOut.value) return false;
   const key = statusKey(operation.status);
   return key === "succeeded" || key === "failed" || key === "rejected";
+});
+// 「结果未知」的出口：不自动放行（否则连点两下就对同一台设备发了两条升级），
+// 但也不能只剩一个「查看升级记录」——那样想继续升级的人找不到入口。
+// 折中：给一个明确的、要点一下的出口，点了才回到表单，并且把事实写清楚。
+const canAcknowledgeUnknown = computed(() => {
+  if (submitPending.value || loading.value) return false;
+  if (uncertainSubmission.value) return true;
+  const operation = activeOperation.value;
+  // 注意 statusKey 对空值返回 "unknown"，这里必须先判操作存在，否则清掉任务后按钮会一直挂着。
+  return !!operation && statusKey(operation.status) === "unknown";
 });
 const phase = computed<UpgradePhase>(() => {
   if (submitPending.value || activeOperation.value || uncertainSubmission.value) return "tracking";
@@ -178,6 +196,11 @@ function isActive(version: number, deviceId: number) {
 
 function isActiveStatus(status?: string | null) {
   return ["queued", "sent", "accepted"].includes(String(status || "").toLowerCase());
+}
+
+/** 已经是终态（不会再被设备改写）。 */
+function isFinishedStatus(status?: string | null) {
+  return ["succeeded", "failed", "rejected"].includes(String(status || "").toLowerCase());
 }
 
 function statusKey(value?: string | null) {
@@ -343,7 +366,16 @@ async function loadCurrentOperation(version: number, deviceId: number) {
     const result = await listFirmwareUpgrades(deviceId, { page: 1, pageSize: 10 });
     if (!isActive(version, deviceId)) return;
     if (result.code !== 0) throw new Error(result.message || "升级任务状态加载失败");
-    const operations = result.data?.list || [];
+    const allOperations = result.data?.list || [];
+    const ackedId = props.acknowledgedOperationId?.trim() || "";
+    const ackedOperation = ackedId ? allOperations.find(item => item.operationId === ackedId) : undefined;
+    // 已确认过的那次升级只要还没收官，就照实提醒（表单里会挂一行黄色说明）。
+    acknowledgedOperationStillUnknown.value = !!ackedOperation && !isFinishedStatus(ackedOperation.status);
+    // 已确认过的「结果未知」不再参与恢复：否则每次打开弹窗都退回任务页，
+    // 想接着升级的人永远走不到表单。仍在跑（排队/已发/已受理）的那条照常跟踪 ——
+    // 那是真在升级，不能因为确认过就当成没发生。
+    const ackedStillRunning = !!ackedOperation && isActiveStatus(ackedOperation.status);
+    const operations = ackedId && !ackedStillRunning ? allOperations.filter(item => item.operationId !== ackedId) : allOperations;
     const localOperationId = activeOperation.value?.operationId;
     const localOperation = localOperationId ? operations.find(item => item.operationId === localOperationId) : undefined;
     if (localOperation) {
@@ -384,6 +416,8 @@ function resetForDevice(device: DeviceVO | null) {
   confirmVisible.value = false;
   pendingPayload.value = null;
   submittedPayload.value = null;
+  acknowledgedUnknown.value = false;
+  acknowledgedOperationStillUnknown.value = false;
   loadError.value = "";
   lastFirmwareEventOperationId.value = "";
 }
@@ -393,6 +427,25 @@ function resetForDevice(device: DeviceVO | null) {
 // 与切换设备时一致，两份实现迟早会漂。
 function prepareNextUpgrade() {
   resetForDevice(currentDevice.value);
+}
+
+// 用户核对过「结果未知」之后回到升级表单继续发起。
+// 面板自己先清掉跟踪态（任务页 / 未知标志），再把这件事通知页面，
+// 由页面撤销对这台设备的升级锁 —— 两边各管各的状态，谁也不覆盖谁。
+// 注意这里不自动提交任何请求：出表单后仍要重新选固件、核对、确认。
+function continueAfterUnknown() {
+  // 幂等：这个按钮点一下就该只发生一次（按钮本身也依赖这个判断才显示）。
+  if (!canAcknowledgeUnknown.value) return;
+  clearPollTimer();
+  activeOperation.value = null;
+  submittedPayload.value = null;
+  uncertainSubmission.value = false;
+  pollTimedOut.value = false;
+  submitPending.value = false;
+  submitError.value = "";
+  acknowledgedUnknown.value = true;
+  acknowledgedOperationStillUnknown.value = true;
+  emit("unknownAcknowledged");
 }
 
 function clearFieldErrors() {
@@ -832,6 +885,14 @@ onBeforeUnmount(() => {
           准备新升级
         </a-button>
         <a-button
+          v-if="canAcknowledgeUnknown"
+          data-testid="firmware-upgrade-acknowledge"
+          type="secondary"
+          @click="continueAfterUnknown"
+        >
+          已核对结果，继续升级
+        </a-button>
+        <a-button
           v-if="taskOperation && statusKey(taskOperation.status) === 'succeeded'"
           data-testid="firmware-upgrade-view-records"
           type="text"
@@ -846,6 +907,13 @@ onBeforeUnmount(() => {
 
     <p v-if="phase === 'prepare' && unavailableReason" class="upgrade-hint warning">
       <CircleX :size="14" />{{ unavailableReason }}
+    </p>
+    <p
+      v-else-if="phase === 'prepare' && (acknowledgedUnknown || acknowledgedOperationStillUnknown)"
+      class="upgrade-hint warning"
+      data-testid="firmware-upgrade-acknowledged-hint"
+    >
+      <AlertTriangle :size="14" />上一次升级结果未知，你已确认继续。请按设备实际版本核对目标固件后再提交。
     </p>
     <p v-else-if="phase === 'prepare' && !loadError" class="upgrade-hint">
       <AlertTriangle :size="14" />请确认设备能访问此地址。升级结果及当前版本以设备最终回报为准。
