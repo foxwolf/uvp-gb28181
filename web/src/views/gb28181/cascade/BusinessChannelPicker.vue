@@ -64,7 +64,10 @@
         v-for="{ channel, name, device, shared, locate, here, folder, path, reason } in items"
         :key="channel.id"
         :content="
-          locate ? `${name} · ${path}，点击定位` : reason || `${name} · ${channel.channelId} · ${device} (${channel.deviceId})`
+          locate
+            ? `${name} · ${path}，点击定位`
+            : reason ||
+              `${name} · ${channel.channelId} · ${device === channel.deviceId ? device : `${device} (${channel.deviceId})`}`
         "
       >
         <component
@@ -86,10 +89,14 @@
             <span class="picker-info">
               <strong>{{ name }}</strong>
               <code>{{ channel.channelId }}</code>
-              <small>{{ device }}{{ directory ? ` · ${folder}` : "" }}</small>
+              <small v-if="directory">{{ device }} · {{ folder }}</small>
             </span>
           </span>
-          <span class="picker-device">{{ directory ? folder : device }}</span>
+          <span v-if="directory" class="picker-device">{{ folder }}</span>
+          <span v-else class="picker-device picker-info">
+            <strong v-if="device !== channel.deviceId">{{ device }}</strong>
+            <code>{{ channel.deviceId }}</code>
+          </span>
           <a-badge
             :status="channel.status === 1 ? 'success' : 'normal'"
             :text="channel.status === 1 ? '在线' : channel.status === 0 ? '离线' : '未知'"
@@ -362,7 +369,7 @@ h2 svg,
 .picker-row {
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: 17px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  grid-template-columns: 17px minmax(0, 1.6fr) minmax(148px, 1fr) 52px;
   gap: 11px;
   align-items: center;
   width: 100%;
@@ -462,11 +469,21 @@ h2 svg,
   }
   .picker-row {
     grid-template-columns: 17px minmax(0, 1fr) 48px;
-    gap: 8px;
+    gap: 0 8px;
   }
   .picker-device,
-  .picker-info code {
+  .picker-channel code {
     display: none;
+  }
+  .picker-device.picker-info {
+    display: block;
+    grid-area: 2 / 2 / auto / -1;
+    padding-left: 42px;
+  }
+  .picker-device strong {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--uvp-text-secondary);
   }
   .picker-info small {
     display: block;

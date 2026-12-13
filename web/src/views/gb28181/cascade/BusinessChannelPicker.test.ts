@@ -333,12 +333,13 @@ describe("inline local channel picker", () => {
     expect(wrapper.emitted("loaded")).toHaveLength(2);
   });
 
-  it("keeps device labels from channel rows without a device filter or device list request", async () => {
+  it("shows the device ID below its alias or name without duplicating a fallback ID", async () => {
     api.list.mockResolvedValue(
       page([
         channel({ deviceAlias: "北区", deviceName: "NVR" }),
         channel({ id: 42, deviceName: "南区 NVR" }),
-        channel({ id: 43 })
+        channel({ id: 43 }),
+        channel({ id: 44, deviceName: channel().deviceId })
       ])
     );
     const wrapper = mountPicker();
@@ -346,7 +347,13 @@ describe("inline local channel picker", () => {
     expect(wrapper.find('[data-action="device-select"]').exists()).toBe(false);
     expect(api.devices).not.toHaveBeenCalled();
     expect(api.list.mock.calls[0][0]).not.toHaveProperty("deviceId");
-    expect(wrapper.findAll(".picker-list .picker-device").map(el => el.text())).toEqual(["北区", "南区 NVR", channel().deviceId]);
+    const cells = wrapper.findAll(".picker-list .picker-device");
+    expect(cells.map(cell => cell.get("code").text())).toEqual(Array(4).fill(channel().deviceId));
+    expect(cells[0].get("strong").text()).toBe("北区");
+    expect(cells[1].get("strong").text()).toBe("南区 NVR");
+    expect(cells.slice(2).map(cell => cell.text())).toEqual([channel().deviceId, channel().deviceId]);
+    await wrapper.setProps(directory);
+    expect(wrapper.get(".picker-list .picker-device").text()).toBe("未共享");
   });
 
   it("shows offline only for explicit zero status", async () => {
