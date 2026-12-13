@@ -46,6 +46,27 @@ function containerScopedDrawerRules(): { selector: string; body: string }[] {
     .filter(rule => rule.selector.includes(".uvp-system-drawer") && !rule.selector.includes(".arco-drawer"));
 }
 
+/**
+ * 右侧固定列 + 表体自绘滚动条：轨道是表体的**兄弟**，z-index:100 会压在
+ * 固定列（sticky z-index:10）上面。鼠标进表格时滑块 opacity 0→0.8，
+ * 表现为「操作列表头/单元格右边缘冒出一条竖直滚动条」（2026-12-13 老板截图）。
+ * 门禁锁住「把轨道压到固定列之下」这一条，别让后来者顺手删掉。
+ */
+describe("table body scrollbar vs right fixed column", () => {
+  const selector = ".arco-table-container.arco-table-has-fixed-col-right .arco-table-body ~ .arco-scrollbar-track";
+  const flat = squash(source);
+
+  it("把表体滚动条轨道压到右侧固定列之下（否则操作列里会冒出滚动条）", () => {
+    expect(hasRuleBlock(flat, squash(selector), "z-index:1")).toBe(true);
+  });
+
+  it("不给表体抬 z-index —— 那会顶掉容器的边缘阴影与横向滚动提示", () => {
+    // 该上下文里唯一允许出现的 z-index 在轨道上；表体自身必须是 auto。
+    const bodyRules = [...flat.matchAll(/\.arco-table-has-fixed-col-right \.arco-table-body\{([^}]*)\}/g)];
+    expect(bodyRules.every(match => !match[1].includes("z-index"))).toBe(true);
+  });
+});
+
 describe("table action spacing", () => {
   it("keeps one compact 4px gap between operation icons and labels", () => {
     expect(source).toMatch(/\.uvp-data-table \.uvp-table-action,\s*\.uvp-data-table \.arco-link\s*\{[^}]*gap:\s*4px;/s);

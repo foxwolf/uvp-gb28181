@@ -1283,6 +1283,26 @@ body[arco-theme="dark"] .uvp-perm-disabled.arco-link-disabled {
   height: 0;
 }
 
+/* ⛔⛔ 右侧固定列会被**表体自绘滚动条**压住 —— 表现是「鼠标移到操作列上，
+   『操作』表头/单元格右边缘冒出一条竖直滚动条」（2026-12-13 老板截图）。
+
+   机制：Arco 给表体套的是 `<Scrollbar>`，轨道 `.arco-scrollbar-track` 是
+   `.arco-table-body` 的**兄弟**（不是子元素），`position: absolute; inset: 0 0 0 …;`
+   贴容器右边缘、宽 15px、`z-index: 100`；而右侧固定列是 `position: sticky; z-index: 10`。
+   轨道那 15px 整条都落在固定列宽度内，鼠标进入表格时 Arco 把滑块 opacity 0 → 0.8，
+   于是看起来像「固定列里长出了滚动条」。
+
+   ⛔ 只需要把轨道压到固定列之下：`.arco-scrollbar` 与 `.arco-table-body` 都是
+   `position: relative; z-index: auto`（不形成层叠上下文），所以轨道 z-index 与
+   固定列 z-index 在**同一个**层叠上下文里比较，1 < 10 即被固定列的不透明背景整条盖住。
+   ⛔ 不要改为给 `.arco-table-body` 抬 z-index：会把容器 `::after` 的边缘阴影顶掉
+   （横向可滚提示消失），而且 sticky 表头与 body 的重叠关系也会跟着变。
+   ⚠️ 用 `~` 兄弟选择器而不是「所有 track」：表头/内容层也各有一套轨道，
+   那些留着自己可见（表头的横向滑块是"这一排能横滚"的唯一提示）。 */
+.arco-table-container.arco-table-has-fixed-col-right .arco-table-body ~ .arco-scrollbar-track {
+  z-index: 1;
+}
+
 /* ⛔⛔ `class="uvp-system-drawer"` 落在 Arco 的 **`.arco-drawer-container`**（`position:fixed; inset:0; z-index:1001`）
    上，**不是抽屉面板** —— 面板是内层 `.arco-drawer`；Arco Drawer 也没有「面板级 class」prop（只有 `body-class`）。
    所以表面样式必须写 `.uvp-system-drawer .arco-drawer`。写在容器上会给整屏铺一块**不透明底**，
