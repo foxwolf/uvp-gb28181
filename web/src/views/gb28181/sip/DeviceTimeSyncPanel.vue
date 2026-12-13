@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Clock3, RefreshCw } from "lucide-vue-next";
+import { Activity, Globe, Info, RefreshCw, Settings2, ShieldCheck } from "lucide-vue-next";
 import { computed } from "vue";
 import type { DeviceTimeSyncStatus } from "@/api/gb28181";
 import { useDevicesSize } from "@/hooks/useDevicesSize";
@@ -18,6 +18,7 @@ import { formatTimeSyncMoment, formatTimeSyncOffset, validateTimeSyncServers } f
  */
 const props = defineProps<{
   enabled: boolean;
+  /** 实际生效的服务器地址（后端已把「没配过」回填成默认值），所以这里永远是真值。 */
   ntpServer: string;
   status?: DeviceTimeSyncStatus;
   disabled?: boolean;
@@ -59,14 +60,38 @@ const stateTone = computed(() => {
   if (syncing.value || !status.value || !status.value.lastSyncAt) return "muted";
   return status.value.lastOk ? "success" : "danger";
 });
+
+/**
+ * 状态卡的六项指标。
+ *
+ * 顺序按现场排查时看的先后：先看「差多少」→「路通不通」→「从哪取的」→
+ * 「上一次什么时候」，最后才是两个绝对时间（用来判断差的到底是平台还是设备）。
+ * ⛔ 未同步时偏差 / 延迟必须显示「—」而不是 0：0 ms 会被读成「非常准」。
+ */
+const metrics = computed(() => [
+  { label: "与服务器偏差", value: synced.value ? offsetText.value : "—", accent: true },
+  { label: "网络往返延迟", value: synced.value ? rttText.value : "—", accent: false },
+  { label: "实际取时服务器", value: effectiveServer.value || "—", accent: false },
+  { label: "最近校时", value: lastSyncText.value, accent: false },
+  { label: "平台当前时间", value: formatTimeSyncMoment(status.value?.platformTime) || "—", accent: false },
+  { label: "下发给设备的时间", value: formatTimeSyncMoment(status.value?.effectiveTime) || "—", accent: false }
+]);
 </script>
 
 <template>
   <div class="time-sync-panel">
-    <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-      <a-form class="uvp-system-form" :layout="formLayout" :model="{ enabled, ntpServer }" auto-label-width>
+    <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense time-sync-card">
+      <div class="time-sync-block__head">
+        <div class="time-sync-block__title">
+          <Settings2 :size="16" />
+          <span>校时设置</span>
+        </div>
+        <span class="time-sync-block__hint">下发给设备的时间取自这里</span>
+      </div>
+
+      <a-form class="uvp-system-form time-sync-form" :layout="formLayout" :model="{ enabled, ntpServer }" auto-label-width>
         <a-row :gutter="24">
-          <a-col :span="isMobile ? 24 : 12">
+          <a-col :span="isMobile ? 24 : 9">
             <a-form-item
               field="deviceTimeSync"
               label="启用设备校时"
@@ -79,102 +104,82 @@ const stateTone = computed(() => {
               </a-switch>
             </a-form-item>
           </a-col>
-          <a-col :span="isMobile ? 24 : 12">
+          <a-col :span="isMobile ? 24 : 15">
             <a-form-item
               field="deviceTimeSyncServer"
               label="校时服务器"
-              tooltip="平台从这里取的准时间再下发给设备。可填多个（逗号分隔），按顺序尝试。留空则使用默认的国家授时中心。"
+              tooltip="平台从这里取准时间，再按偏差下发给设备。可填多个（逗号分隔），按顺序尝试；内网环境填局域网时钟源的 IP 即可。"
               data-field="deviceTimeSyncServer"
               :validate-status="serverError ? 'error' : undefined"
               :help="serverError"
             >
-              <a-input
-                v-model="serverModel"
-                placeholder="ntp.ntsc.ac.cn"
-                allow-clear
-                :disabled="disabled"
-                aria-label="校时服务器"
-              />
+              <a-input v-model="serverModel" class="time-sync-input" :disabled="disabled" aria-label="校时服务器">
+                <template #prefix>
+                  <Globe :size="14" />
+                </template>
+              </a-input>
             </a-form-item>
           </a-col>
         </a-row>
       </a-form>
+
+      <ul class="time-sync-notes">
+        <li>
+          <Info :size="14" />
+          <span>
+            默认的 <code>ntp.ntsc.ac.cn</code> 是中国科学院国家授时中心的公开授时服务；现场访问不了公网时改成局域网时钟源（可填
+            IP，如 <code>192.168.1.10</code>）。多个地址按填写顺序尝试。
+          </span>
+        </li>
+        <li>
+          <ShieldCheck :size="14" />
+          <span>校时只改变下发给设备的时间，不会修改平台服务器自己的系统时钟；关闭开关后应答里不再带 Date 头。</span>
+        </li>
+      </ul>
     </a-card>
 
-    <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-      <div class="time-sync-status">
-        <div class="time-sync-status__head">
-          <div class="time-sync-status__title">
-            <Clock3 :size="16" />
-            <span>校时状态</span>
-            <span class="time-sync-status__badge" :data-tone="stateTone">{{ stateText }}</span>
-          </div>
-          <a-button class="uvp-page-action-btn" :loading="syncing" :disabled="disabled || !!serverError" @click="emit('syncNow')">
-            <template #icon><RefreshCw :size="15" /></template>
-            立即校时
-          </a-button>
+    <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense time-sync-card">
+      <div class="time-sync-block__head">
+        <div class="time-sync-block__title">
+          <Activity :size="16" />
+          <span>校时状态</span>
+          <span class="time-sync-status__badge" :data-tone="stateTone">{{ stateText }}</span>
         </div>
-
-        <a-row :gutter="[24, 12]" class="time-sync-status__grid">
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">最近校时</span>
-              <span class="time-sync-status__value">{{ lastSyncText }}</span>
-            </div>
-          </a-col>
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">实际取时服务器</span>
-              <span class="time-sync-status__value">{{ effectiveServer || "—" }}</span>
-            </div>
-          </a-col>
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">与服务器偏差</span>
-              <span class="time-sync-status__value">{{ synced ? offsetText : "—" }}</span>
-            </div>
-          </a-col>
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">平台当前时间</span>
-              <span class="time-sync-status__value">{{ formatTimeSyncMoment(status?.platformTime) || "—" }}</span>
-            </div>
-          </a-col>
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">下发给设备的时间</span>
-              <span class="time-sync-status__value">{{ formatTimeSyncMoment(status?.effectiveTime) || "—" }}</span>
-            </div>
-          </a-col>
-          <a-col :span="isMobile ? 24 : 8">
-            <div class="time-sync-status__item">
-              <span class="time-sync-status__label">网络往返延迟</span>
-              <span class="time-sync-status__value">{{ synced ? rttText : "—" }}</span>
-            </div>
-          </a-col>
-        </a-row>
-
-        <p v-if="status?.lastError" class="time-sync-status__error">{{ status.lastError }}</p>
+        <a-button class="uvp-page-action-btn" :loading="syncing" :disabled="disabled || !!serverError" @click="emit('syncNow')">
+          <template #icon><RefreshCw :size="15" /></template>
+          立即校时
+        </a-button>
       </div>
-    </a-card>
 
-    <div class="time-sync-hint">
-      <p>
-        默认服务器
-        <code>ntp.ntsc.ac.cn</code>
-        是中国科学院国家授时中心的公开网络授时服务。现场内网访问不了公网时，改成局域网里的时钟源地址（可填 IP，如
-        <code>192.168.1.10</code>）。
-      </p>
-      <p>
-        校时<strong>只改变下发给设备的时间</strong>，不会修改平台服务器自己的系统时钟；平台本机时间不准时，偏差值会如实显示在上面。关闭开关后，应答里不再带
-        Date 头，设备不会被调整。
-      </p>
-    </div>
+      <div class="time-sync-metrics">
+        <div
+          v-for="item in metrics"
+          :key="item.label"
+          class="time-sync-status__item"
+          :data-accent="item.accent ? 'true' : undefined"
+        >
+          <span class="time-sync-status__label">{{ item.label }}</span>
+          <span class="time-sync-status__value">{{ item.value }}</span>
+        </div>
+      </div>
+
+      <p v-if="status?.lastError" class="time-sync-status__error">{{ status.lastError }}</p>
+    </a-card>
   </div>
 </template>
 
 <style scoped lang="scss">
-.time-sync-status__head {
+.time-sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.time-sync-card:last-child {
+  margin-bottom: 0;
+}
+
+.time-sync-block__head {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -183,85 +188,151 @@ const stateTone = computed(() => {
   margin-bottom: 16px;
 }
 
-.time-sync-status__title {
+.time-sync-block__title {
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-weight: 600;
-  color: var(--color-text-1);
+  font-size: 14px;
+  font-weight: 680;
+  color: var(--uvp-text-primary);
+
+  svg {
+    color: var(--uvp-brand);
+  }
 }
 
+.time-sync-block__hint {
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
+}
+
+/* 输入框里放的是真地址，等宽字体更好核对（也便于肉眼比对状态卡上的实际取时服务器）。 */
+.time-sync-input :deep(.arco-input) {
+  font-family: var(--uvp-font-mono);
+  font-size: 13px;
+}
+
+.time-sync-form :deep(.arco-form-item) {
+  margin-bottom: 8px;
+}
+
+.time-sync-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin: 4px 0 0;
+  list-style: none;
+  background: var(--uvp-list-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
+  border-radius: 10px;
+
+  li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--uvp-text-tertiary);
+  }
+
+  svg {
+    flex: none;
+    margin-top: 3px;
+    color: var(--uvp-text-disabled);
+  }
+
+  code {
+    padding: 0 4px;
+    font-family: var(--uvp-font-mono);
+    color: var(--uvp-text-secondary);
+    background: var(--uvp-table-header-bg);
+    border-radius: 4px;
+  }
+}
+
+/* 状态徽标：圆点 + 文字，颜色跟着成功/失败走。 */
 .time-sync-status__badge {
   display: inline-flex;
+  gap: 6px;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 10px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
-  color: var(--color-text-2);
-  background: var(--color-fill-2);
-  border-radius: 4px;
+  color: var(--uvp-text-secondary);
+  background: var(--uvp-table-header-bg);
+  border: 1px solid var(--uvp-panel-border);
+  border-radius: 999px;
+
+  &::before {
+    width: 6px;
+    height: 6px;
+    content: "";
+    background: currentColor;
+    border-radius: 50%;
+    opacity: 0.75;
+  }
 
   &[data-tone="success"] {
-    color: rgb(var(--green-6));
-    background: rgba(var(--green-6), 0.12);
+    color: var(--uvp-success);
+    background: var(--uvp-success-soft);
+    border-color: var(--uvp-success-border);
   }
 
   &[data-tone="danger"] {
-    color: rgb(var(--red-6));
-    background: rgba(var(--red-6), 0.12);
+    color: var(--uvp-danger);
+    background: var(--uvp-danger-soft);
+    border-color: var(--uvp-danger-border);
   }
 }
 
-.time-sync-status__grid {
-  row-gap: 12px;
+.time-sync-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
 }
 
 .time-sync-status__item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px 14px;
+  background: var(--uvp-list-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
+  border-radius: 10px;
+
+  &[data-accent="true"] {
+    background: var(--uvp-brand-soft);
+    border-color: color-mix(in srgb, var(--uvp-brand) 24%, transparent);
+  }
 }
 
 .time-sync-status__label {
   font-size: 12px;
-  color: var(--color-text-3);
+  color: var(--uvp-text-tertiary);
 }
 
 .time-sync-status__value {
   font-size: 14px;
+  font-weight: 620;
   font-variant-numeric: tabular-nums;
-  color: var(--color-text-1);
+  line-height: 1.4;
+  color: var(--uvp-text-primary);
   word-break: break-all;
 }
 
 .time-sync-status__error {
+  padding: 10px 12px;
   margin: 12px 0 0;
   font-size: 13px;
-  color: rgb(var(--red-6));
+  line-height: 1.6;
+  color: var(--uvp-danger);
   word-break: break-all;
-}
-
-.time-sync-hint {
-  padding: 0 4px;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--color-text-3);
-
-  p {
-    margin: 0 0 6px;
-  }
-
-  code {
-    padding: 0 4px;
-    color: var(--color-text-2);
-    background: var(--color-fill-2);
-    border-radius: 3px;
-  }
-
-  strong {
-    color: var(--color-text-2);
-  }
+  background: var(--uvp-danger-soft);
+  border: 1px solid var(--uvp-danger-border);
+  border-radius: 10px;
 }
 </style>

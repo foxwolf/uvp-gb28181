@@ -38,6 +38,38 @@ func TestServiceConfigReturnsTimeSyncServerAndStatus(t *testing.T) {
 	require.False(t, envelope.Data.DeviceTimeSync.Status.Synced)
 }
 
+// 没配过（或整串都是分隔符）时也要回显默认地址：前端输入框把它当值显示，
+// 用户才不会看到「空框 + placeholder」还以为是没生效。
+func TestServiceConfigTimeSyncFallsBackToDefaultServer(t *testing.T) {
+	cases := []struct {
+		name  string
+		set   bool
+		value string
+	}{
+		{name: "未配置"},
+		{name: "配成空串", set: true, value: ""},
+		{name: "整串分隔符", set: true, value: " , ; "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			config, router := newDeviceTimeSyncTestRouter(t)
+			if tc.set {
+				config.Set(gbconfig.DeviceTimeSyncNTPServerConfigKey, tc.value)
+			}
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/service-config", nil))
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+			var envelope struct {
+				Data ServiceConfig `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+			require.Equal(t, gbconfig.DefaultDeviceTimeSyncNTPServer, envelope.Data.DeviceTimeSync.NTPServer)
+		})
+	}
+}
+
 func TestServiceConfigSavesTimeSyncServer(t *testing.T) {
 	config, router := newDeviceTimeSyncTestRouter(t)
 	config.Set(gbconfig.DeviceTimeSyncNTPServerConfigKey, "ntp.ntsc.ac.cn")

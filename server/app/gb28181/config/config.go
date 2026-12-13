@@ -1172,7 +1172,8 @@ func DeviceTimeSyncNTPServers() []string {
 }
 
 // DeviceTimeSyncNTPServerRaw 返回配置里的原始字符串（空串表示用默认值）。
-// service-config 接口回显用它 —— 前端要能看出「用户填的」与「系统默认」的区别。
+// ⚠️ 只给「保存时请求里没带这个字段」的兜底用；回显给前端的是实际生效地址
+// （见 controllers.currentDeviceTimeSyncConfig），不要拿这个原始值去填输入框。
 func DeviceTimeSyncNTPServerRaw() string {
 	if app.ConfigYml == nil || app.ConfigYml.Get(DeviceTimeSyncNTPServerConfigKey) == nil {
 		return ""
