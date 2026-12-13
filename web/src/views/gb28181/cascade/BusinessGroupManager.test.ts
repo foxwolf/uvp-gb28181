@@ -171,8 +171,8 @@ function mountManager(props: Record<string, unknown> = {}) {
       stubs: {
         BusinessChannelPicker: {
           name: "BusinessChannelPicker",
-          props: ["targetPath", "targetCode", "channels", "bindings", "nodes", "platformName"],
-          emits: ["apply", "cancel"],
+          props: ["targetPath", "targetCode", "channels", "bindings", "nodes", "platformName", "directory", "disabled"],
+          emits: ["apply", "unshare", "locate", "loaded"],
           template: "<div class='picker-stub'></div>"
         },
         "a-modal": {
@@ -275,61 +275,87 @@ afterEach(() => {
 describe("cascade business-group manager", () => {
   beforeEach(stubApis);
 
-  it("separates channel sharing from directory sharing with accessible tabs", async () => {
+  it("keeps the local list mounted while switching modes and editing the same draft", async () => {
     const wrapper = mountManager();
     await flushPromises();
-    expect(wrapper.findComponent({ name: "Table" }).exists()).toBe(true);
-    expect(wrapper.findComponent({ name: "Tree" }).exists()).toBe(true);
-    expect(wrapper.find(".business-group-channel-header").exists()).toBe(false);
-    expect(wrapper.findComponent({ name: "Tabs" }).props("activeKey")).toBe("channel");
-    expect(wrapper.get(".business-group-tree-panel").classes()).toContain("is-mode-hidden");
-    expect(wrapper.find("[aria-label='批量移动目标']").exists()).toBe(false);
-    expect(wrapper.find("[data-action='move-selected']").exists()).toBe(false);
-    expect(wrapper.get("[data-action='add-channels']").isVisible()).toBe(true);
-    expect(wrapper.findComponent({ name: "Tabs" }).classes()).toContain("uvp-system-tabs");
+    const picker = wrapper.getComponent({ name: "BusinessChannelPicker" });
+    expect(wrapper.text()).toContain("共享清单");
+    expect(wrapper.text()).toContain("上级 A");
+    expect(wrapper.find('[data-action="save"]').exists()).toBe(false);
+    picker.vm.$emit("apply", [{ ...baseData().channels[0], sourceChannelId: 32, name: "大厅" }]);
+    await flushPromises();
+    expect(wrapper.text()).toContain("保存后生成");
+    expect(wrapper.get('[data-testid="change-summary"]').text()).toContain("新增 1 路");
     await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
-    expect(wrapper.findComponent({ name: "Tabs" }).props("activeKey")).toBe("directory");
-    expect(wrapper.get(".business-group-tree-panel").classes()).not.toContain("is-mode-hidden");
-    // 节点操作 2026-10-14 改挂到**树节点自己身上**（图标按钮），不再有"虚拟组织"这类文字。
-    expect(wrapper.get("[data-action='add-organization']").isVisible()).toBe(true);
-    expect(wrapper.get("[data-action='add-organization']").attributes("aria-label")).toContain("新建下级组织");
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).vm).toBe(picker.vm);
+    expect(picker.props("directory")).toBe(true);
+    expect(wrapper.text()).toContain("待归类");
+    await wrapper.get('[data-action="channel-tab"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("大厅");
+    await wrapper.get('[data-action="discard-changes"]').trigger("click");
+    await dismissConfirm();
+    expect(wrapper.text()).toContain("大厅");
+    await wrapper.get('[data-action="discard-changes"]').trigger("click");
+    await acceptConfirm();
+    expect(wrapper.text()).not.toContain("大厅");
     expect(api.replace).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
-  it("keeps directory drafts when switching back to channel sharing and disables tabs during channel picking", async () => {
+  it("creates a root and first directory together, expands nested additions and locates instead of moving existing shares", async () => {
+    api.get.mockResolvedValue({ ...baseData(), nodes: [] });
     const wrapper = mountManager();
     await flushPromises();
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
-    // 新建节点改走弹窗：填名称 → 确定
-    await wrapper.get("[data-action='add-organization']").trigger("click");
-    await dialogEl("[aria-label='分组名称']").setValue("测试目录");
-    await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
+    expect(dialogEl(".business-group-node-form").text()).toContain("1 路");
+    await dialogEl('[aria-label="分组名称"]').setValue("园区");
+    await dialogEl('[aria-label="首个子目录"]').setValue("办公楼");
+    const firstId = dialogEl('[aria-label="首个子目录国标 ID"]');
+    await firstId.setValue(root.code);
+    expect(dialogEl('[data-action="confirm-node-dialog"]').attributes("disabled")).toBeDefined();
+    await firstId.setValue("34020000002160000008");
+    await dialogEl('[data-action="confirm-node-dialog"]').trigger("click");
     await flushPromises();
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "channel");
+    const picker = wrapper.getComponent({ name: "BusinessChannelPicker" });
+    expect(picker.props("targetPath")).toBe("园区 / 办公楼");
+    await wrapper.get('[data-code="34020000002160000008"] [data-action="add-organization"]').trigger("click");
+    await dialogEl('[aria-label="分组名称"]').setValue("一层");
+    await dialogEl('[data-action="confirm-node-dialog"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get("[data-testid='resource-table']").text()).toContain("已共享通道");
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    expect(picker.props("targetPath")).toBe("园区 / 办公楼 / 一层");
+    const leaf = picker.props("targetCode");
+    picker.vm.$emit("apply", [baseData().channels[0], { ...baseData().channels[0], sourceChannelId: 32, name: "前台" }]);
     await flushPromises();
-    expect(wrapper.get(".business-group-tree").text()).toContain("测试目录");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
-    expect(wrapper.findAllComponents({ name: "TabPane" })).toHaveLength(2);
-    expect(wrapper.findAllComponents({ name: "TabPane" }).every(pane => pane.props("disabled"))).toBe(true);
-    await wrapper.get('[data-action="channel-tab"]').trigger("click");
-    expect(wrapper.findComponent({ name: "Tabs" }).props("activeKey")).toBe("directory");
-    await wrapper.get(`[data-code='${root.code}']`).trigger("contextmenu");
-    expect(wrapper.find("[role='menu']").exists()).toBe(false);
-    expect(wrapper.get("[data-action='add-organization']").attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-code="34020000002160000008"] .node-count').text()).toBe("2");
+    expect(wrapper.find(".channel-row-31").exists()).toBe(false);
+    picker.vm.$emit("locate", 31);
+    await flushPromises();
+    expect(picker.props("targetPath")).toBe("园区 / 办公楼");
+    expect(wrapper.find(".channel-row-32").exists()).toBe(false);
+    await wrapper.get('[data-action="save"]').trigger("click");
+    await flushPromises();
+    expect(api.replace).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        publishGroup: true,
+        bindings: [
+          { sourceChannelId: 31, nodeCode: "34020000002160000008" },
+          { sourceChannelId: 32, nodeCode: leaf }
+        ],
+        resourceChanges: { shareChannelIds: [32], unshareChannelIds: [], channelPermissions: [] }
+      })
+    );
     wrapper.unmount();
   });
-
   it("allows changing a new root code before saving", async () => {
     api.get.mockResolvedValue({ ...baseData(), nodes: [] });
     const wrapper = mountManager();
     await flushPromises();
-    await wrapper.get("[data-action='create-root']").trigger("click");
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    await flushPromises();
     const input = dialogEl("[aria-label='国标 ID']");
     // 新建时 ID 是**可改**的：预填一个自动生成的合规编号，但允许按上级平台的号段约定改（2026-10-14 老板拍板）
     expect(input.attributes("readonly")).toBeUndefined();
@@ -349,24 +375,12 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
-    // ⛔ 别写 `wrapper.find("a-modal")` —— 真 Arco 渲染出的是 div，没有 `a-modal` 这个标签，
-    //    那种断言**恒真**（永远测不到"弹窗意外打开了"）。弹窗内容一律从 `document.body` 上查。
-    expect(document.body.querySelector("[data-testid='node-name-input']")).toBeNull();
-    // 通道模式没有"选范围"这回事了（2026-10-14 删掉「全部共享 / 未分组」两个入口），
-    // 它恒定展示全部已共享通道，所以判据改成「左树整块被隐藏」。
-    expect(wrapper.get(".business-group-tree-panel").classes()).toContain("is-mode-hidden");
-    expect(wrapper.get("[data-testid='resource-table']").text()).toContain("已共享通道");
-    expect(wrapper.findAll(".channel-row-31")).toHaveLength(1);
-    // 通道模式也有勾选列与批量移除（2026-10-14），且批量按钮**落在筛选区**里。
-    // 2026-10-14 二次收紧：`.business-group-resource-toolbar` 这个类**已经从组件里删掉**了，
-    // 再断它的存在性等于恒真 ⇒ 改成断**目录模式那几颗控件在通道模式下确实不在**。
-    expect(wrapper.find("[data-action='move-out-selected']").exists()).toBe(false);
-    // ⛔ 别写 `get(…).exists()` —— `get()` 拿不到元素就直接抛，`.exists()` 恒 true（既没信息量，
-    //    类型上也过不去：`get()` 的返回类型故意 Omit 掉了 `exists`）。断它的模式文案更实在。
-    expect(wrapper.get(".uvp-search-panel__extra [data-action='request-unshare-selected']").text()).toContain("批量移除");
-    expect(wrapper.find(".business-group-panel-heading").exists()).toBe(false);
-    expect(wrapper.find(".channel-row-31 input[type='checkbox']").exists()).toBe(true);
-    expect(wrapper.get("[data-action='save']").text()).toContain("保存修改");
+    expect(wrapper.find(".business-group-tree-panel").exists()).toBe(false);
+    expect(wrapper.get('[data-testid="resource-table"]').text()).toContain("已共享通道");
+    expect(wrapper.find(".picker-stub").exists()).toBe(true);
+    expect(wrapper.find(".batch").exists()).toBe(false);
+    expect(wrapper.find('[data-action="push-catalog"]').exists()).toBe(true);
+
     wrapper.unmount();
   });
 
@@ -380,6 +394,8 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await flushPromises();
     // 表头 = 本页全选（用内层原生 input 断言勾选态；半选态看 label 上的 class）
     const headerCheckbox = () => wrapper.get("[data-action='select-page'] input").element as HTMLInputElement;
     const headerLabel = () => wrapper.get("[data-action='select-page']");
@@ -391,16 +407,16 @@ describe("cascade business-group manager", () => {
     expect(headerCheckbox().checked).toBe(false);
     expect(headerLabel().classes()).toContain("arco-checkbox-indeterminate");
 
-    // 通道模式的批量动作叫「批量移除」，并带上已选数量
-    const batch = wrapper.get("[data-action='request-unshare-selected']");
-    expect(batch.text()).toContain("批量移除");
-    expect(batch.text()).toContain("2");
+    const batch = wrapper.get('[data-action="request-unshare-selected"]');
+    expect(batch.text()).toContain("取消共享");
+    expect(wrapper.get(".batch").text()).toContain("2 路");
+
     expect(batch.attributes("disabled")).toBeUndefined();
     await batch.trigger("click");
     // 走 confirm 弹窗二次确认，确认后才进草稿（2026-10-15 起页面里不再有内嵌确认条）
     expect(lastConfirm().content).toContain("停止向该上级共享 2 路");
     await acceptConfirm();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
     expect(wrapper.find(".channel-row-31").exists()).toBe(false);
     expect(wrapper.find(".channel-row-32").exists()).toBe(false);
     expect(wrapper.find(".channel-row-33").exists()).toBe(true);
@@ -414,52 +430,37 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await flushPromises();
     const header = () => wrapper.get("[data-action='select-page'] input").element as HTMLInputElement;
     await wrapper.get("[data-action='select-page'] input").setValue(true);
     expect(header().checked).toBe(true);
     expect(wrapper.get("[data-action='select-page']").classes()).not.toContain("arco-checkbox-indeterminate");
-    expect(wrapper.get("[data-action='request-unshare-selected']").text()).toContain("2");
+    expect(wrapper.get(".batch").text()).toContain("2 路");
 
     await wrapper.get("[data-action='select-page'] input").setValue(false);
     expect(header().checked).toBe(false);
-    expect(wrapper.get("[data-action='request-unshare-selected']").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(".batch").exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it("shows directory batch actions directly and only offers adding inside an organization", async () => {
+  it("reveals directory batch controls only for selected channels and cancels move without changing ownership", async () => {
     const data = baseData();
-    data.nodes.push({ ...root, code: "34020000002160000009", name: "运营", kind: "organization", parentCode: root.code });
-    data.bindings = [{ sourceChannelId: 31, nodeCode: root.code }];
+    data.nodes.push({ ...root, kind: "organization", parentCode: root.code, name: "大厅", code: "34020000002160000001" });
+    data.bindings = [{ sourceChannelId: 31, nodeCode: data.nodes[1].code }];
     api.get.mockResolvedValue(data);
     const wrapper = mountManager();
     await flushPromises();
-
-    expect(wrapper.get(".uvp-search-panel__extra [data-action='request-unshare-selected']").text()).toContain("批量移除");
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
-    const search = wrapper.get(".uvp-search-panel");
-    expect(search.findAll("button").map(button => button.text())).toEqual(["移动到组织", "移出组织"]);
-    expect(search.find("[data-action='batch-actions']").exists()).toBe(false);
-    for (const action of ["move-selected", "move-out-selected"]) {
-      expect(search.get(`[data-action='${action}']`).attributes("disabled")).toBeDefined();
-    }
-    expect(search.find("[data-action='add-channels']").exists()).toBe(false);
-    expect(search.find("[aria-label='状态筛选']").exists()).toBe(true);
-    expect(search.find("[aria-label='批量移动目标']").exists()).toBe(false);
-    await wrapper.get(".channel-row-31 input[type='checkbox']").setValue(true);
-    expect(search.get("[data-action='move-selected']").attributes("disabled")).toBeUndefined();
-    await search.get("[data-action='move-selected']").trigger("click");
-    expect(dialogEl("[data-action='confirm-move-dialog']").attributes("disabled")).toBeDefined();
-    await dialogEl("[aria-label='移动目标组织']").setValue(data.nodes[1].code);
-    await dialogEl("[data-action='cancel-move-dialog']").trigger("click");
-    expect(wrapper.find(".channel-row-31").exists()).toBe(true);
-    expect(wrapper.get(".channel-row-31 input[type='checkbox']").element).toHaveProperty("checked", true);
-    expect(search.get("[data-action='move-out-selected']").attributes("disabled")).toBeUndefined();
-    expect(search.find("[data-action='request-unshare-selected']").exists()).toBe(false);
-
-    await wrapper.get(`[data-code='${data.nodes[1].code}']`).trigger("click");
-    expect(search.get("[data-action='add-channels']").text()).toBe("添加通道");
-    expect(search.findComponent({ name: "SLayoutTools" }).exists()).toBe(false);
+    expect(wrapper.find(".batch").exists()).toBe(false);
+    await wrapper.get(".channel-row-31 input").setValue(true);
+    expect(wrapper.get(".batch").text()).toContain("移出目录");
+    expect(wrapper.get(".batch").text()).toContain("取消共享");
+    await wrapper.get('[data-action="move-selected"]').trigger("click");
+    await dialogEl('[data-action="cancel-move-dialog"]').trigger("click");
+    expect(wrapper.get(".channel-row-31 input").element).toHaveProperty("checked", true);
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("bindings")).toEqual(data.bindings);
     wrapper.unmount();
   });
 
@@ -468,22 +469,10 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
-    expect(wrapper.find("[data-action='create-root']").exists()).toBe(true);
-    expect(wrapper.find("[data-action='add-channels']").exists()).toBe(true);
-    await wrapper.get("[data-action='add-channels']").trigger("click");
-    const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
+    const picker = wrapper.getComponent({ name: "BusinessChannelPicker" });
     expect(picker.props("targetCode")).toBe("");
-    // ⛔ 组件里现在有**两颗**真 Arco Modal（业务分组编辑弹窗 + 共享通道选择弹窗），
-    //   `findComponent({ name: "Modal" })` 只会拿到第一颗（业务分组那颗，此刻是关的）
-    //   ⇒ 得按 `modalClass` 认出选择器那颗，否则断言会莫名其妙地恒为 false。
-    // ⛔⛔ 判据必须用**这颗自己的类** `business-share-channel-dialog`，不能用 `uvp-system-dialog`：
-    //   2026-10-15 给业务分组弹窗补上房规类之后，两颗都含 `uvp-system-dialog`，
-    //   那种写法会命中**第一颗**（关着的那颗）⇒ 断言恒为 false。
-    const pickerModal = wrapper
-      .findAllComponents({ name: "Modal" })
-      .find(component => String(component.props("modalClass") ?? "").includes("business-share-channel-dialog"));
-    expect(pickerModal?.props("visible")).toBe(true);
-    expect(pickerModal?.props("modalClass")).toContain("uvp-system-dialog");
+    expect(wrapper.text()).toContain("选择要共享的通道");
+
     const candidate = { ...baseData().channels[0], sourceChannelId: 90, sourceDeviceId: 0, name: "新通道" };
     picker.vm.$emit("apply", [candidate]);
     await flushPromises();
@@ -520,7 +509,7 @@ describe("cascade business-group manager", () => {
     expect(lastConfirm().content).toContain("停止向该上级共享 1 路");
     expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
     await acceptConfirm();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
     expect(wrapper.find(".channel-row-31").exists()).toBe(false);
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
@@ -553,6 +542,8 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await flushPromises();
     expect(wrapper.find("[data-action='channel-ptz']").exists()).toBe(false);
     expect(wrapper.get(".channel-row-31").text()).toContain("在线");
     expect(deviceApi.listChannels).toHaveBeenCalledWith({ deviceId: "34020000002000000003", page: 1, pageSize: 200 });
@@ -594,6 +585,8 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await flushPromises();
     expect(wrapper.get(".channel-row-5233").text()).toContain("在线");
     expect(deviceApi.listChannels).toHaveBeenCalledWith({
       deviceId: "37010301022000000007",
@@ -628,9 +621,11 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
+    await wrapper.get('[data-action="preview-all"]').trigger("click");
+    await flushPromises();
     const statusFilter = wrapper.get("[aria-label='状态筛选']");
     expect(statusFilter.findAll("option").map(option => option.text())).toEqual(["全部状态", "在线", "离线", "未知"]);
-    expect(wrapper.findAll(".business-group-channel-table tbody .arco-table-tr")).toHaveLength(3);
+    expect(wrapper.findAll(".shared-row")).toHaveLength(3);
 
     await statusFilter.setValue("online");
     expect(wrapper.find(".channel-row-31").exists()).toBe(true);
@@ -659,14 +654,14 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     await wrapper.get(`[data-code='${data.nodes[1].code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
     expect(picker.exists()).toBe(true);
     picker.vm.$emit("apply", [{ ...baseData().channels[0], sourceChannelId: 90, sourceDeviceId: 0, name: "新通道" }]);
     await flushPromises();
     expect(api.replace).not.toHaveBeenCalled();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
-    expect(wrapper.text()).toContain("待共享");
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
+    expect(wrapper.text()).toContain("保存后生成");
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
     expect(api.replace).toHaveBeenCalledTimes(1);
@@ -697,16 +692,18 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     await wrapper.get(`[data-code='${data.nodes[1].code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     wrapper.findComponent({ name: "BusinessChannelPicker" }).vm.$emit("apply", [baseData().channels[0]]);
     await flushPromises();
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("当前草稿已保留");
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
-    await wrapper.get("[data-action='remove-binding']").trigger("click");
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
-    expect(wrapper.findAll("[data-action='remove-binding']")).toHaveLength(0);
+    expect(wrapper.get('[data-testid="change-summary"]').text()).toContain("新增 1 路");
+    await wrapper.get(".channel-row-31 input").setValue(true);
+    await wrapper.get('[data-action="request-unshare-selected"]').trigger("click");
+    expect(wrapper.get('[data-testid="change-summary"]').text()).not.toContain("新增");
+    expect(wrapper.find(".channel-row-31").exists()).toBe(false);
+
     wrapper.unmount();
   });
 
@@ -729,22 +726,20 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     await wrapper.get(`[data-code='${first.code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     wrapper.findComponent({ name: "BusinessChannelPicker" }).vm.$emit("apply", [baseData().channels[0]]);
     await flushPromises();
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
     expect(wrapper.get(".channel-row-31").text()).not.toContain("待共享");
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("channels")).toEqual([published]);
+    await wrapper.get('[data-action="move-channel"]').trigger("click");
+    await dialogEl('[aria-label="移动目标组织"]').setValue(second.code);
+    await dialogEl('[data-action="confirm-move-dialog"]').trigger("click");
     await flushPromises();
-    await wrapper.get(`[data-code='${second.code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
-    const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
-    expect(picker.props("channels")).toEqual([published]);
-    picker.vm.$emit("apply", [published]);
-    await flushPromises();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.get('[data-testid="change-summary"]').text()).toContain("调整归属");
+
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
     expect(api.replace).toHaveBeenLastCalledWith(
@@ -757,29 +752,28 @@ describe("cascade business-group manager", () => {
     wrapper.unmount();
   });
 
-  it("keeps navigation free of duplicate actions and separates catalog pushing from saving", async () => {
+  it("only pushes the saved catalog on explicit confirmation and blocks push for disabled platforms", async () => {
     const wrapper = mountManager();
     await flushPromises();
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    api.push.mockResolvedValue({ items: 1, batches: 1 });
+    await wrapper.get('[data-action="push-catalog"]').trigger("click");
+    expect(lastConfirm().content).toContain("不会确认上级已展示");
+    expect(api.push).not.toHaveBeenCalled();
+    await acceptConfirm();
+    expect(api.push).toHaveBeenCalledWith(7);
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
-    await wrapper.get(`[data-code='${root.code}']`).trigger("click");
-    // 节点操作按钮全部长在**树节点自己身上**（2026-10-14），左侧不再另起一条工具条；
-    // 右侧详情区一颗都不许有（那是上一版的排布）。
-    expect(wrapper.findAll("[data-action='add-organization']")).toHaveLength(1); // 只有业务根那一行
-    expect(wrapper.find(".business-group-tree-panel [data-action='add-organization']").exists()).toBe(true);
-    expect(wrapper.find(".business-group-detail [data-action='add-organization']").exists()).toBe(false);
-    expect(wrapper.find(".business-group-tree-panel [data-action='edit-organization']").exists()).toBe(true);
-    expect(wrapper.find(".business-group-tree-panel [data-action='delete-root']").exists()).toBe(true);
-    expect(wrapper.find(".business-group-tree-actions").exists()).toBe(false);
-    expect(wrapper.find(".business-group-footer").exists()).toBe(false);
-    expect(wrapper.find(".business-group-overview").exists()).toBe(false);
-    expect(wrapper.find("[data-action='close-manager']").exists()).toBe(true);
-    expect(wrapper.find("[aria-label='共享方式操作'] [data-action='save']").exists()).toBe(true);
-    expect(wrapper.find("[aria-label='共享方式操作'] [data-action='discard-changes']").exists()).toBe(false);
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
-    expect(wrapper.find("[aria-label='共享方式操作'] [data-action='push-catalog']").exists()).toBe(true);
-    expect(wrapper.findAll("[data-action='manage-shares']")).toHaveLength(0);
+    expect(wrapper.find('[data-action="push-catalog"]').exists()).toBe(false);
+    await wrapper.get('[data-action="save"]').trigger("click");
+    await flushPromises();
+    expect(api.push).toHaveBeenCalledTimes(1);
     wrapper.unmount();
+    api.getPlatform.mockResolvedValue({ id: 7, enabled: false, publishGroup: false });
+    const other = mountManager();
+    await flushPromises();
+    expect(other.get('[data-action="push-catalog"]').attributes("disabled")).toBeDefined();
+    expect(other.getComponent({ name: "BusinessChannelPicker" }).props("disabled")).toBe(false);
+    other.unmount();
   });
 
   it("creates a child under the right-clicked organization and closes its menu", async () => {
@@ -798,7 +792,7 @@ describe("cascade business-group manager", () => {
     await wrapper.get(`[data-code='${root.code}']`).trigger("click");
     await wrapper.get(`[data-code='${organization.code}']`).trigger("contextmenu");
     expect(wrapper.findComponent({ name: "Tree" }).props("selectedKeys")).toEqual([organization.code]);
-    expect(wrapper.get("[data-action='context-add-organization']").text()).toContain("下级组织");
+    expect(wrapper.get("[data-action='context-add-organization']").text()).toContain("子目录");
     await wrapper.get("[data-action='context-add-organization']").trigger("click");
     // 弹窗里的「上级组织」默认就是刚右键的那个节点
     expect((dialogEl("[aria-label='上级组织']").element as HTMLSelectElement).value).toBe(organization.code);
@@ -879,8 +873,8 @@ describe("cascade business-group manager", () => {
     await readonly.get(`[data-code='${root.code}']`).trigger("contextmenu");
     expect(readonly.get("[data-action='context-add-organization']").attributes("disabled")).toBeDefined();
     expect(readonly.get("[data-action='context-delete-node']").attributes("disabled")).toBeDefined();
-    await readonly.get("[data-action='context-edit-organization']").trigger("click");
-    expect(dialogEl("[aria-label='分组名称']").attributes("disabled")).toBeDefined();
+    expect(readonly.get('[data-action="context-edit-organization"]').attributes("disabled")).toBeDefined();
+
     readonly.unmount();
   });
 
@@ -889,14 +883,12 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager();
     await flushPromises();
 
-    expect(wrapper.find("[data-action='add-channels']").exists()).toBe(true);
+    expect(wrapper.text()).toContain("选择要共享的通道");
     expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
-    // 空态：左侧给一句引导 + 一颗"新建业务分组"（不再有树上方那排小工具按钮）
-    expect(wrapper.findAll("[data-action='create-root']")).toHaveLength(1);
-    expect(wrapper.get(".business-group-tree-empty").text()).toContain("还没有业务分组");
-    await wrapper.get("[data-action='create-root']").trigger("click");
+    expect(wrapper.get(".business-group-tree-panel").text()).toContain("建立共享目录");
+
     // 弹窗里 ID 已按国标预填（20 位、第 11–13 位 215），但**允许改**
     const code = (dialogEl("[aria-label='国标 ID']").element as HTMLInputElement).value;
     expect(code).toMatch(/^\d{20}$/);
@@ -904,7 +896,7 @@ describe("cascade business-group manager", () => {
     await dialogEl("[aria-label='分组名称']").setValue("业务根 A");
     await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".business-group-tree-empty").exists()).toBe(false);
+    expect(wrapper.find('[data-action="create-root"]').exists()).toBe(false);
     expect(wrapper.find(`[data-code='${code}']`).exists()).toBe(true);
     wrapper.unmount();
   });
@@ -915,8 +907,9 @@ describe("cascade business-group manager", () => {
     await flushPromises();
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
-    expect(wrapper.get(".business-group-tree-empty [data-action='create-root']").attributes("disabled")).toBeDefined();
-    expect(wrapper.get(".business-group-tree-empty").text()).toContain("当前账号只有查看权限");
+    expect(wrapper.get('[data-action="create-root"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("当前账号只有查看权限");
+
     await wrapper.get("[data-action='create-root']").trigger("click");
     // 没有写权限时点它**不该弹出任何东西**（守卫在 `openCreateRootDialog` 里，不只是把按钮置灰）
     expect(document.body.querySelector("[data-testid='node-name-input']")).toBeNull();
@@ -929,7 +922,6 @@ describe("cascade business-group manager", () => {
     await flushPromises();
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
-    await wrapper.get("[data-action='create-root']").trigger("click");
 
     // 校验文案在弹窗里（Teleport 到 body，所以走 `dialogEl` / 直接查 body）
     const dialogError = () => document.body.querySelector(".business-group-node-form__error")?.textContent?.trim() ?? "";
@@ -991,8 +983,14 @@ describe("cascade business-group manager", () => {
     const wrapper = mountManager({ canWrite: false });
     await flushPromises();
     expect(wrapper.get("[data-testid='resource-table']").text()).toContain("已共享通道");
-    expect(wrapper.get("[data-action='add-channels']").attributes("disabled")).toBeDefined();
-    expect(wrapper.get("[data-action='save']").attributes("disabled")).toBeDefined();
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("disabled")).toBe(true);
+    expect(wrapper.find('[data-action="save"]').exists()).toBe(false);
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".business-group-tree").text()).toContain(root.name);
+    expect(wrapper.emitted("dirtyChange")?.at(-1)).toEqual([false]);
+    expect(await wrapper.vm.requestExit()).toBe(true);
+
     wrapper.unmount();
   });
 
@@ -1011,16 +1009,14 @@ describe("cascade business-group manager", () => {
     await flushPromises();
     await wrapper.get(`[data-code='${data.nodes[1].code}']`).trigger("click");
     expect(wrapper.text()).toContain("已共享通道");
-    expect(wrapper.text()).toContain("添加通道");
-    expect(wrapper.findAll("[data-action='add-channels']")).toHaveLength(1);
+    expect(wrapper.find(".batch").exists()).toBe(false);
+
     await wrapper.get(".channel-row-31 input[type='checkbox']").setValue(true);
     await wrapper.get("[data-action='move-out-selected']").trigger("click");
-    // ⛔ 「未分组」入口 2026-10-14 已删除 —— 改从草稿摘要确认这一路确实被移出了组织，
-    //   而共享资源本身仍在（表格还是那份已共享通道清单）。
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
-    // 移出之后当前范围（「运营一组」）自然就空了 —— 要证「共享还在」得切回**通道模式**：
-    // 通道模式恒定列出全部已共享通道（不看归属），31 还在那儿 ⇒ 只摘了业务归属、没取消共享。
-    // （原文案靠已删除的「未分组」入口看游离通道，2026-10-14 该入口已去掉。）
+    expect(wrapper.find(".channel-row-31").exists()).toBe(false);
+    await wrapper.get('[data-action="unassigned"]').trigger("click");
+    expect(wrapper.get(".channel-row-31").text()).toContain("待归类");
+
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "channel");
     await flushPromises();
     expect(wrapper.get("[data-testid='resource-table']").text()).toContain("已共享通道");
@@ -1155,6 +1151,8 @@ describe("cascade business-group manager", () => {
     await wrapper.setProps({ platformId: 8, platformName: "上级 B", localDeviceId: "34020000002000000008" });
     await flushPromises();
     resolveA(baseData(7));
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    await flushPromises();
     await flushPromises();
 
     expect(wrapper.text()).toContain("平台 B 根");
@@ -1172,6 +1170,8 @@ describe("cascade business-group manager", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("业务分组读取失败");
     await wrapper.get("[data-action='retry-load']").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("业务根");
     expect(api.get).toHaveBeenCalledTimes(2);
@@ -1203,8 +1203,7 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     await wrapper.get(`[data-code='${second.code}']`).trigger("click");
-    expect(wrapper.get("[data-testid='current-node-path']").text()).toBe("业务根 / 运营 / 一组 · 直属通道");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
     expect(picker.props("targetPath")).toBe("业务根 / 运营 / 一组");
     expect(picker.props("targetCode")).toBe(second.code);
@@ -1235,7 +1234,7 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     await wrapper.get(`[data-code='${first.code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
     expect(picker.props("targetPath")).toBe(`业务根 / 运营 · ${first.code}`);
     expect(picker.props("targetCode")).toBe(first.code);
@@ -1260,7 +1259,7 @@ describe("cascade business-group manager", () => {
     await flushPromises();
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "channel");
     await flushPromises();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
 
     const exit = (wrapper.vm as any).requestExit();
     await flushPromises();
@@ -1272,64 +1271,22 @@ describe("cascade business-group manager", () => {
     await dismissConfirm();
     // 继续编辑 ⇒ 留在页面上，草稿原封不动
     expect(await exit).toBe(false);
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
 
     wrapper.unmount();
   });
 
-  /**
-   * 「添加通道」＝ 弹窗（2026-10-14 老板拍板）：右侧面板**永远**显示该节点下已添加的通道，
-   * 选择器只活在弹窗里 —— 原来目录模式是把选择器内嵌在右侧面板里、把通道列表整个顶掉。
-   */
-  it("opens the add-channel dialog while keeping the node channel table on screen", async () => {
-    const data = baseData();
-    data.nodes = [
-      root,
-      {
-        ...root,
-        code: "34020000002160000002",
-        name: "运营",
-        kind: "organization",
-        parentCode: root.code,
-        sort: 0
-      }
-    ];
-    data.channels = Array.from({ length: 25 }, (_, index) => ({
-      ...baseData().channels[0],
-      sourceChannelId: 100 + index,
-      publishedChannelId: `3402000000132000${String(index + 1).padStart(4, "0")}`,
-      name: `通道 ${index + 1}`
-    }));
-    // 给该节点挂一路已保存的归属 ⇒ 右侧表格里必须有它的行（"节点下已添加的通道"）
-    data.bindings = [{ sourceChannelId: 100, nodeCode: data.nodes[1].code }];
-    api.get.mockResolvedValue(data);
+  it("returns to the original mode and keeps every share when initial directory creation is cancelled", async () => {
+    api.get.mockResolvedValue({ ...baseData(), nodes: [] });
     const wrapper = mountManager();
     await flushPromises();
-    wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
     await flushPromises();
-    await wrapper.get(`[data-code='${data.nodes[1].code}']`).trigger("click");
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+    await dialogEl('[data-action="cancel-node-dialog"]').trigger("click");
     await flushPromises();
-
-    const picker = wrapper.findComponent({ name: "BusinessChannelPicker" });
-    expect(picker.props("targetCode")).toBe(data.nodes[1].code);
-    // 目标路径必须带出去：弹窗标题放不下完整路径，路径由选择器自己那行「目标组织」显示。
-    expect(picker.props("targetPath")).toBe("业务根 / 运营");
-    expect(picker.props("channels")).toHaveLength(25);
-    // 选择器在弹窗里（真 Arco Modal，挂在 `document.body` 上）——按 `modalClass` 认出它那一颗：
-    // ⛔ `findComponent({name:'Modal'})` 只会拿到第一颗（业务分组编辑弹窗），必须用 findAllComponents。
-    // ⛔⛔ 判据只认这颗自己的类 `business-share-channel-dialog`：2026-10-15 两颗都补上了
-    //   `uvp-system-dialog`，拿它当判据会命中关着的第一颗（断言恒 false，且看起来"功能坏了"）。
-    const pickerModal = wrapper
-      .findAllComponents({ name: "Modal" })
-      .find(component => String(component.props("modalClass") ?? "").includes("business-share-channel-dialog"));
-    expect(pickerModal?.props("visible")).toBe(true);
-    expect(pickerModal?.props("title")).toBe("添加通道");
-    // 关键判据：弹窗开着的同时，右侧通道列表**照旧在页面上**（不再被选择器顶掉）
-    // ⛔ 别写 `get(…).exists()`：`get()` 拿不到就直接抛（`.exists()` 恒真），且 vue-tsc 会报类型错。
-    expect(wrapper.get("[data-testid='resource-table']").text()).toContain("通道 1");
-    // 业务分组编辑弹窗此刻必须是关着的（别把两颗弹窗混成一颗）
-    expect(document.body.querySelector("[data-testid='node-name-input']")).toBeNull();
+    expect(wrapper.findComponent({ name: "Tabs" }).props("activeKey")).toBe("channel");
+    expect(wrapper.find(".channel-row-31").exists()).toBe(true);
+    expect(wrapper.emitted("dirtyChange")?.at(-1)).toEqual([false]);
     wrapper.unmount();
   });
 
@@ -1497,14 +1454,13 @@ describe("cascade business-group manager", () => {
   it("saves mode and assignments atomically and retains the tree when switching back", async () => {
     const data = baseData();
     data.nodes.push({ ...root, code: "34020000002160000002", name: "运营", kind: "organization", parentCode: root.code });
-    // 通道 31 先挂在业务根下 —— 这样切到目录模式（范围＝业务根）就能看见它，
-    // 再把它挪到子级「运营」上去。原先靠「未分组」入口找游离通道，那个入口 2026-10-14 已删除。
-    data.bindings = [{ sourceChannelId: 31, nodeCode: root.code }];
+
     api.get.mockResolvedValue(data);
     const wrapper = mountManager();
     await flushPromises();
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
+    await wrapper.get('[data-action="unassigned"]').trigger("click");
     await wrapper.get(".channel-row-31 input[type='checkbox']").setValue(true);
     await wrapper.get("[data-action='move-selected']").trigger("click");
     await dialogEl("[aria-label='移动目标组织']").setValue(data.nodes[1].code);
@@ -1540,8 +1496,7 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     expect(wrapper.get(".business-group-tree").text()).toContain("运营");
-    // 通道 31 已经落到子级「运营」下，从业务根的概览范围里就能看见它 ——
-    // 这条替代了原先「未分组」入口那个「0 路游离通道」的判据（那个入口已删除）。
+
     expect(wrapper.findAll(".channel-row-31")).toHaveLength(1);
     wrapper.unmount();
   });
@@ -1552,12 +1507,12 @@ describe("cascade business-group manager", () => {
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
     await flushPromises();
     expect(wrapper.find("[data-action='add-channels']").exists()).toBe(false);
-    expect(wrapper.findComponent({ name: "BusinessChannelPicker" }).exists()).toBe(false);
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("targetCode")).toBe("");
     await wrapper.get("[data-action='add-organization']").trigger("click");
     // 新建改走弹窗：编号已按 216 预填，直接确定即为新建并选中
     await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
     await flushPromises();
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     expect(wrapper.findComponent({ name: "BusinessChannelPicker" }).props("targetCode")).toBe("34020000002160000001");
     wrapper.unmount();
   });
@@ -1618,6 +1573,8 @@ describe("cascade business-group manager", () => {
     );
     const wrapper = mountManager();
     await flushPromises();
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    await flushPromises();
     await wrapper.get("[data-action='save']").trigger("click");
     await flushPromises();
 
@@ -1643,13 +1600,10 @@ describe("shared channel table height chain", () => {
   };
 
   it("pins the scrollbar to the table instead of the outer container", () => {
-    // 表格声明 y:'100%'（字符串才是给根节点 height:100%，数字变成表体 max-height）
-    expect(managerSource).toContain(":scroll=\"{ x: 1000, y: '100%' }\"");
-    // 根节点定高并裁掉溢出，交给内层容器吃满
     const table = cssBlock(managerSource, ".business-group-channel-table");
     expect(table).toContain("flex: 1");
-    expect(table).toContain("overflow: hidden");
-    expect(managerSource).toContain(".business-group-channel-table :deep(.arco-table-container) {");
+    expect(table).toContain("overflow: auto");
+
     // 外层容器不能再自己出滚动条，否则滚动条贴在面板边上
     expect(cssBlock(pageSource, ".cascade-resources-page")).not.toContain("overflow: auto");
   });
@@ -1664,41 +1618,6 @@ describe("shared channel table height chain", () => {
   });
 });
 
-/** 工具行复用系统配置 Tabs 的外观，操作按钮保留统一的大尺寸。 */
-describe("business group toolbar sizing", () => {
-  const read = (file: string) => readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade", file), "utf8");
-  const managerSource = read("BusinessGroupManager.vue");
-  const cssBlock = (source: string, selector: string) => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-  };
-  const toolbarTemplate = managerSource.slice(
-    managerSource.indexOf('<div class="business-group-toolbar"'),
-    managerSource.indexOf('id="sharing-mode-panel"')
-  );
-
-  it("lets nothing inside the toolbar row override its own size", () => {
-    // 切片必须真的切到工具行（indexOf 返回 -1 时 slice 会给出无关内容，断言就成空转）
-    expect(toolbarTemplate).toContain('data-action="save"');
-    expect(toolbarTemplate).not.toMatch(/<a-(?:tabs|button)\b[^>]*\bsize=/);
-  });
-
-  it("uses shared system tabs styling and keeps action buttons enlarged", () => {
-    expect(toolbarTemplate).toContain('class="uvp-system-tabs business-group-sharing-tabs"');
-    expect(managerSource).not.toContain(".business-group-sharing-tabs .arco-radio-button");
-    // 操作按钮统一加大，保持等高、等宽。
-    expect(cssBlock(managerSource, ".business-group-platform-actions .arco-btn")).toContain("min-width: 88px");
-    expect(cssBlock(managerSource, ".business-group-platform-actions .arco-btn")).toContain("height: 40px");
-  });
-});
-
-/**
- * 树节点图标（2026-10-14 老板要求：「把这个设备树优化一下，就是在节点上加上对应的图标」）。
- *
- * ⭐ 判据是 **`node.kind`**（业务根 215 / 虚拟组织 216），不是 Arco `#icon` 插槽给的 `isLeaf`：
- *   两类节点都可能是"有子节点或者没子节点"，靠 isLeaf 会把它们显示成同一个图标
- *   ⇒ 图标只能写在 `#title` 插槽体内，这里既断 DOM（真 a-tree 渲染结果）也断源码（防止被搬回去）。
- */
 describe("business group tree node icons", () => {
   const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade/BusinessGroupManager.vue"), "utf8");
 
@@ -1914,55 +1833,11 @@ describe("business group tree row alignment", () => {
 
   it("gives the search box a magnifier prefix, matching the department tree", () => {
     // 参照对象的搜索框有放大镜前缀（`device-assignment` / `account` 的部门树都是这么写的）
-    expect(source).toContain("<template #prefix><icon-search /></template>");
+    expect(source).toMatch(/<template #prefix>\s*<icon-search \/>\s*<\/template\s*>/);
     expect(source).toMatch(/import \{[^}]*IconSearch[^}]*\} from "@arco-design\/web-vue\/es\/icon"/);
   });
 });
 
-/**
- * 目录模式的批量编排控件**必须在筛选区里**（2026-10-14 老板要求：「第二栏给放到上面那一栏去，然后把这一栏给干掉」）。
- * 上面那条 DOM 用例只能证明"控件此刻在 `#extra` 里"，证明不了"没人又加回一根独立工具条" ——
- * 而多出一根 `s-layout-tools` 正是老板两次否掉的「凭空多一个区域」。
- * ⛔ 这类删除类约束删了不会红（`s-layout-tools` 是个自带背景+边框的卡片组件，删掉只是少一块 DOM），
- *   所以用源码断言兜住：模板里不许再出现它的标签，且筛选区与表格之间不许夹任何动作控件。
- */
-describe("business group batch controls layout", () => {
-  const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade/BusinessGroupManager.vue"), "utf8");
-
-  it("keeps the batch controls in the filter panel and leaves no toolbar between it and the table", () => {
-    // ① 组件里彻底不再引用 `s-layout-tools`（标签 + import 两处，缺一条都会让"第二栏"复活）
-    expect(source).not.toContain("<s-layout-tools");
-    expect(source).not.toContain("SLayoutTools");
-    // ② 三颗控件写在 `#extra` 槽里（取 `s-layout-search` 标签到其闭合标签之间的模板切片）
-    const searchStart = source.indexOf("<s-layout-search");
-    const searchEnd = source.indexOf("</s-layout-search");
-    // 先确认切片真的切到了筛选区，否则下面的 `toContain` 全是空转（indexOf 返回 -1 时 slice 给出无关内容）
-    expect(searchStart).toBeGreaterThan(-1);
-    expect(searchEnd).toBeGreaterThan(searchStart);
-    const searchTemplate = source.slice(searchStart, searchEnd);
-    expect(searchTemplate).toContain(`data-action="move-selected"`);
-    expect(searchTemplate).toContain(`data-action="move-out-selected"`);
-    expect(searchTemplate).toContain(`data-action="request-unshare-selected"`);
-    // ⛔ 「全选筛选结果（跨页）」2026-10-15 老板要求删除，**不许再回来**：
-    //   它和表头勾选框（本页全选）语义重叠，两颗并存让人分不清"这次到底选了多少路"。
-    //   删除类改动的门禁不能只靠 DOM 用例（现在断"它不存在"是恒真的），所以在这里钉死。
-    expect(searchTemplate).not.toContain("select-all-filtered");
-    // ③ 筛选区之后、表格之前**不许**再夹任何动作控件（第二栏就是被这么删掉的）
-    const tableStart = source.indexOf(`data-testid="resource-table"`);
-    expect(tableStart).toBeGreaterThan(searchEnd);
-    expect(source.slice(searchEnd, tableStart)).not.toContain("data-action=");
-  });
-});
-
-/**
- * 「页面内嵌确认条 → confirm 弹窗」的门禁（2026-10-15 老板要求：
- * 截图上那条「有未保存修改」以及同款的黄条全部拆掉，改成 confirm 组件）。
- *
- * ⛔ 这类改动**没有任何编译期信号**：某条内嵌黄条被偷偷加回来、或者某个动作漏接 `Modal.confirm`，
- *   代码照样编译、页面照样能跑，只有用户点到那一步才发现"确认框没弹 / 又横出来一条黄框"。
- * ⇒ ① 源码级：那几组内嵌确认条的类名与 `role="alertdialog"` 必须绝迹；
- *    ② 行为级：逐个入口点一遍，**必须先弹 confirm**；且**取消（含右上角 ×）绝不能动草稿**。
- */
 describe("business group confirm dialogs", () => {
   const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/cascade/BusinessGroupManager.vue"), "utf8");
 
@@ -1996,7 +1871,7 @@ describe("business group confirm dialogs", () => {
     // 造一份脏草稿，后面三个入口都靠它
     await wrapper.get(".channel-row-31 [data-action='request-unshare']").trigger("click");
     await acceptConfirm();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
 
     // ② 返回（带脏草稿）⇒ 弹窗，取消 = 继续编辑，不能顺手关掉面板
     await wrapper.get("[data-action='close-manager']").trigger("click");
@@ -2004,14 +1879,14 @@ describe("business group confirm dialogs", () => {
     expect(lastConfirm().cancelText).toBe("继续编辑");
     await dismissConfirm();
     expect(wrapper.emitted("update:visible")).toBeUndefined();
-    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='change-summary']").exists()).toBe(true);
 
-    // 放弃草稿只在离开确认中提供，页面工具栏仍然不放丢弃按钮。
-    expect(wrapper.find("[data-action='discard-changes']").exists()).toBe(false);
+    expect(wrapper.find('[data-action="discard-changes"]').exists()).toBe(true);
+
     wrapper.unmount();
   });
 
-  it.each(["route", "close", "push"])("discards all draft changes without saving before %s", async action => {
+  it.each(["route", "close"])("discards all draft changes without saving before %s", async action => {
     const wrapper = mountManager();
     await flushPromises();
     wrapper.findComponent({ name: "Tabs" }).vm.$emit("change", "directory");
@@ -2023,7 +1898,7 @@ describe("business group confirm dialogs", () => {
     await flushPromises();
     await wrapper.get(".channel-row-31 [data-action='request-unshare']").trigger("click");
     await acceptConfirm();
-    await wrapper.get("[data-action='add-channels']").trigger("click");
+
     wrapper
       .findComponent({ name: "BusinessChannelPicker" })
       .vm.$emit("apply", [{ ...baseData().channels[0], sourceChannelId: 32, name: "新增通道" }]);
@@ -2047,12 +1922,7 @@ describe("business group confirm dialogs", () => {
     expect(wrapper.text()).not.toContain("未保存名称");
     expect(wrapper.emitted("dirtyChange")?.at(-1)).toEqual([false]);
     if (exit) expect(await exit).toBe(true);
-    else if (action === "close") expect(wrapper.emitted("update:visible")?.at(-1)).toEqual([false]);
-    else {
-      expect(lastConfirm().title).toBe("推送上级平台目录");
-      expect(lastConfirm().content).toContain("业务分组发布已关闭");
-      expect(api.push).not.toHaveBeenCalled();
-    }
+    else expect(wrapper.emitted("update:visible")?.at(-1)).toEqual([false]);
     footer.unmount();
     wrapper.unmount();
   });
