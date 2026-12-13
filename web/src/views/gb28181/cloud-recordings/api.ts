@@ -36,6 +36,10 @@ export interface RecordingFile {
   discoveredAt: string | null;
   lastSeenAt: string | null;
   missingAt: string | null;
+  /** 这条录像生效的保留天数（当前全平台一个值，将来按通道/计划下发）。 */
+  retentionDays?: number;
+  /** 按保留期推算的清理时刻；录像时间未知（元数据 partial）时为 null。 */
+  expiresAt?: string | null;
 }
 
 export interface RecordingFileQuery {

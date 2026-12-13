@@ -58,7 +58,10 @@ const file = (availability = "available", metadataState = "complete") => ({
   recordDate: null,
   discoveredAt: null,
   lastSeenAt: null,
-  missingAt: null
+  missingAt: null,
+  // 后端按「录像结束时间 + 生效保留天数」算出，前端只展示不做二次推算。
+  retentionDays: 7,
+  expiresAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString()
 });
 
 const tableStub = {
@@ -89,6 +92,7 @@ const stubs = {
     template: "<a :data-testid='$attrs[`data-testid`]' @click='$emit(`click`)'><slot name='icon' /><slot /></a>"
   },
   "a-tag": { template: "<span><slot /></span>" },
+  "a-tooltip": { props: ["content"], template: "<span><slot /></span>" },
   // ⛔ 2026-11-04 起删除改成 a-popconfirm 气泡：点按钮只打开气泡，必须再点气泡里的
   //    ok 才算确认（原先走 Modal.warning）。stub 把 ok 暴露成 `.popconfirm-ok`。
   "a-popconfirm": {
@@ -584,5 +588,37 @@ describe("CloudRecordings", () => {
     expect(subs).toContain("34020000001110000001");
     expect(subs).toContain("34020000001320000001");
     expect(subs).not.toContain("归属待补全");
+  });
+
+  it("台账按后端下发的到期时刻显示剩余清理时间（未知时间不许猜）", async () => {
+    api.listRecordingFiles.mockResolvedValue(
+      pageResult([
+        { ...file(), id: "1", expiresAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString() },
+        { ...file(), id: "2", metadataState: "partial", endTime: null, timeLen: null, expiresAt: null }
+      ])
+    );
+    const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("剩余清理");
+    const remaining = wrapper.get('[data-testid="recording-retention-1"]');
+    expect(remaining.text()).toMatch(/^\d+天\d+时$/);
+    expect(remaining.classes()).not.toContain("is-expired");
+    // 元数据不完整 ⇒ expiresAt 为空 ⇒ 显示占位符，不能拿当前时间编一个倒计时
+    expect(wrapper.get('[data-testid="recording-retention-2"]').text()).toBe("--");
+    wrapper.unmount();
+  });
+
+  it("已过保留期的录像标「已到期」并转成危险色", async () => {
+    api.listRecordingFiles.mockResolvedValue(
+      pageResult([{ ...file(), expiresAt: new Date(Date.now() - 60 * 1000).toISOString() }])
+    );
+    const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await flushPromises();
+
+    const cell = wrapper.get('[data-testid="recording-retention-9007199254740993"]');
+    expect(cell.text()).toBe("已到期");
+    expect(cell.classes()).toContain("is-expired");
+    wrapper.unmount();
   });
 });

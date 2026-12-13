@@ -7,6 +7,10 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
 
+// DefaultRetentionDays 是保留天数未配置时的兜底值，与国标服务配置页
+// 「云端录像默认保留天数」的出厂默认值保持一致（controllers/service_config.go）。
+const DefaultRetentionDays = 7
+
 // FileDTO is the public catalog representation of a recording file.
 type FileDTO struct {
 	ID          string `json:"id"`
@@ -33,6 +37,12 @@ type FileDTO struct {
 	DiscoveredAt  *time.Time `json:"discoveredAt"`
 	LastSeenAt    *time.Time `json:"lastSeenAt"`
 	MissingAt     *time.Time `json:"missingAt"`
+	// RetentionDays 是这条录像**生效的**保留天数（当前是全平台一个值，
+	// 将来按通道/计划下发时改这里，前端与清理任务都读它，不要再各自取配置）。
+	RetentionDays int `json:"retentionDays"`
+	// ExpiresAt 是按保留期推算出的清理时刻，仅供台账展示「剩余清理时间」。
+	// 录像起始时间未知（元数据 partial）时为 nil —— 宁可显示「--」也不要猜。
+	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
 // NodeDTO is the public node reference embedded in a file response.
@@ -113,6 +123,35 @@ type CatalogOptionsDTO struct {
 	Channels []CatalogChannelOptionDTO `json:"channels"`
 	Devices  []CatalogDeviceOptionDTO  `json:"devices"`
 	Nodes    []NodeDTO                 `json:"nodes"`
+}
+
+// ApplyRetention 给台账 DTO 补上保留期信息（保留天数 + 推算的清理时刻）。
+//
+// 基准取「录像结束时间」：文件写完那一刻保留期才开始走（与录像缓存
+// recordcache 用 finished_at 的口径一致，避免同一份录像在两张台账里差一天）。
+// 结束时间推导不出来就退回起始时间，再退回平台发现时间；三者都没有
+// （元数据 partial 且从未对账）就是未知，expiresAt 留空、前端显示「--」。
+//
+// ⛔ 不在这里读配置：保留天数由调用方传入。将来「按通道/计划设保留期」时
+// 只换这个入参，展示与清理都跟着走，不要在别处再取一次全局配置。
+func ApplyRetention(dto FileDTO, days int) FileDTO {
+	if days <= 0 {
+		days = DefaultRetentionDays
+	}
+	dto.RetentionDays = days
+	base := dto.EndTime
+	if base == nil {
+		base = dto.StartTime
+	}
+	if base == nil {
+		base = dto.DiscoveredAt
+	}
+	if base == nil {
+		return dto
+	}
+	expires := base.Add(time.Duration(days) * 24 * time.Hour)
+	dto.ExpiresAt = &expires
+	return dto
 }
 
 // NewFileDTO converts the internal GORM model into the public catalog shape.

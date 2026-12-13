@@ -1788,6 +1788,8 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		NewFileClient:    func(n *node.Node) gbrecording.CatalogFileClient { return gbzlm.NewClientForNode(n) },
 		RecordingStopper: recordingSvc,
 		Downloads:        gbrecording.NewDownloadRegistry(gbrecording.DownloadRegistryConfig{}),
+		// 台账「剩余清理时间」与录像缓存共用同一个保留天数配置，不另起一套。
+		RetentionDays: gbcontrollers.CloudRecordingRetentionDays,
 	})
 	recordingCatalogService = catalogService
 	gbroutes.SetCloudRecordingCatalogService(catalogService)

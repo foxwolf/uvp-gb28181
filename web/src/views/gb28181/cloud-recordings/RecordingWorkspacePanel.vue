@@ -265,6 +265,23 @@
                       </a-tag>
                     </template>
                   </a-table-column>
+                  <!--
+                    剩余清理时间：由后端按「录像结束时间 + 生效保留天数」推算后下发，
+                    ⛔ 前端不自己算（配置在哪、按通道还是全局，都是后端的口径，前端重算必然漂移）。
+                  -->
+                  <a-table-column title="剩余清理" :width="FILE_TABLE_COLUMN_WIDTHS.retention">
+                    <template #cell="{ record }">
+                      <a-tooltip :content="retentionTooltip(record)">
+                        <span
+                          :data-testid="`recording-retention-${record.id}`"
+                          class="retention-cell"
+                          :class="retentionClass(record)"
+                        >
+                          {{ remainingRetentionText(record) }}
+                        </span>
+                      </a-tooltip>
+                    </template>
+                  </a-table-column>
                   <a-table-column
                     title="操作"
                     data-testid="recording-actions-column"
@@ -541,6 +558,8 @@ const FILE_TABLE_COLUMN_WIDTHS = {
   node: 150,
   metadata: 106,
   availability: 118,
+  // 剩余清理：最长「365天23时」8 个字/数字 + padding，130 够用且不挤掉状态列。
+  retention: 130,
   // ⛔ 不能收到 240 以下：详情/播放/下载/删除 四个 l-link（各 53px + 4px 间距）实测占 224px，
   // 列宽不够会让行内容溢出（`white-space: nowrap`），把表体滚动宽度撑大到超过 scroll.x ⇒ 表头错位。
   actions: 240
@@ -924,6 +943,41 @@ function formatFileSize(bytes: number | null) {
   return `${bytes} B`;
 }
 
+const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 剩余清理时间：只读后端下发的 expiresAt，不在这里重新推算保留期
+ * （保留天数可能按通道/计划下发，前端重算一定会和清理任务对不上）。
+ */
+function remainingRetentionText(record: Pick<RecordingFile, "expiresAt">) {
+  if (!record.expiresAt) return "--";
+  const expiresAt = new Date(record.expiresAt).getTime();
+  if (!Number.isFinite(expiresAt)) return "--";
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0) return "已到期";
+  const totalMinutes = Math.floor(remaining / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  if (days > 0) return `${days}天${hours}时`;
+  if (hours > 0) return `${hours}时${totalMinutes % 60}分`;
+  return `${totalMinutes % 60}分`;
+}
+
+function retentionClass(record: Pick<RecordingFile, "expiresAt">) {
+  if (!record.expiresAt) return "";
+  const remaining = new Date(record.expiresAt).getTime() - Date.now();
+  if (!Number.isFinite(remaining)) return "";
+  if (remaining <= 0) return "is-expired";
+  if (remaining < RETENTION_DAY_MS) return "is-expiring";
+  return "";
+}
+
+function retentionTooltip(record: Pick<RecordingFile, "expiresAt" | "retentionDays">) {
+  if (!record.expiresAt) return "录像时间未知（元数据不完整），无法推算保留期";
+  const days = record.retentionDays && record.retentionDays > 0 ? record.retentionDays : "-";
+  return `按保留 ${days} 天推算，到期时间 ${formatDateTime(record.expiresAt)}`;
+}
+
 watch(activeView, view => {
   resetAutoRefreshCountdown();
   if (!props.active || !canView.value) return;
@@ -1179,6 +1233,20 @@ defineExpose({ refresh: refreshCurrent });
   font-family: inherit;
   font-size: 11px;
   color: var(--uvp-text-tertiary);
+}
+
+/* 剩余清理：等宽数字，避免倒计时每次刷新宽度跳动把整行抖一下 */
+.retention-cell {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
+}
+.retention-cell.is-expiring {
+  color: var(--uvp-warning);
+}
+.retention-cell.is-expired {
+  color: var(--uvp-danger);
 }
 .recording-entity-cell span,
 .recording-entity-cell small {

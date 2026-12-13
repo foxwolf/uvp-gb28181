@@ -64,6 +64,9 @@ type CatalogServiceConfig struct {
 	RecordingStopper CatalogRecordingStopper
 	Proxy            *ContentProxy
 	Downloads        *DownloadRegistry
+	// RetentionDays 动态返回云端录像保留天数（与服务配置页同一个值）。
+	// 台账的「剩余清理时间」靠它推算，改配置立即生效、不必重启。
+	RetentionDays func() int
 }
 
 type CatalogService struct {
@@ -78,6 +81,7 @@ type CatalogService struct {
 	recordingStopper CatalogRecordingStopper
 	proxy            *ContentProxy
 	downloads        *DownloadRegistry
+	retentionDays    func() int
 }
 
 type FileDTOPage struct {
@@ -99,7 +103,19 @@ func NewCatalogService(config CatalogServiceConfig) *CatalogService {
 		newFileClient:    config.NewFileClient,
 		recordingStopper: config.RecordingStopper,
 		downloads:        config.Downloads,
+		retentionDays:    config.RetentionDays,
 	}
+}
+
+// currentRetentionDays 返回当前生效的云端录像保留天数。
+// 配置缺省/非法时用 DefaultRetentionDays，与配置页的出厂默认值同源。
+func (s *CatalogService) currentRetentionDays() int {
+	if s != nil && s.retentionDays != nil {
+		if days := s.retentionDays(); days > 0 {
+			return days
+		}
+	}
+	return DefaultRetentionDays
 }
 
 type DeleteFileResult struct {
@@ -437,8 +453,12 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 		return FileDTOPage{}, err
 	}
 	list := make([]FileDTO, 0, len(page.Files))
+	retention := s.currentRetentionDays()
 	for _, file := range page.Files {
-		list = append(list, NewFileDTO(file, nodes.dto(file.NodeID), CatalogAvailability(file, nodes.known, nodes.offline, nodes.accessible)))
+		list = append(list, ApplyRetention(
+			NewFileDTO(file, nodes.dto(file.NodeID), CatalogAvailability(file, nodes.known, nodes.offline, nodes.accessible)),
+			retention,
+		))
 	}
 	return FileDTOPage{List: list, Total: page.Total, Page: page.Page, PageSize: page.PageSize}, nil
 }
@@ -477,7 +497,10 @@ func (s *CatalogService) FileDetail(ctx context.Context, userID uint, fileID uin
 		return FileDTO{}, err
 	}
 	nodes := s.nodeSnapshot()
-	return NewFileDTO(*file, nodes.dto(file.NodeID), CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)), nil
+	return ApplyRetention(
+		NewFileDTO(*file, nodes.dto(file.NodeID), CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)),
+		s.currentRetentionDays(),
+	), nil
 }
 
 func (s *CatalogService) IssueAccess(ctx context.Context, userID uint, fileID uint64, mode string) (AccessDTO, error) {
