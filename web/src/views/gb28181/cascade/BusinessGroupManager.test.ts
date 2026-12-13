@@ -320,6 +320,37 @@ describe("cascade business-group manager", () => {
     wrapper.unmount();
   });
 
+  it("requires both directory names without prefilling, expanding IDs or creating partial nodes", async () => {
+    api.get.mockResolvedValue({ ...baseData(), nodes: [] });
+    const wrapper = mountManager();
+    await flushPromises();
+    await wrapper.get('[data-action="directory-tab"]').trigger("click");
+    await flushPromises();
+    const name = dialogEl('[aria-label="分组名称"]');
+    const first = dialogEl('[aria-label="首个子目录"]');
+    const submit = dialogEl('[data-action="confirm-node-dialog"]');
+    const errors = () =>
+      Array.from(document.querySelectorAll(".business-group-node-form .arco-form-item-error"), item => item.textContent);
+    expect((name.element as HTMLInputElement).value).toBe("");
+    expect((first.element as HTMLInputElement).value).toBe("");
+    expect(errors()).toHaveLength(0);
+    await submit.trigger("click");
+    await flushPromises();
+    expect(errors()).toEqual([expect.stringContaining("请输入根目录名称"), expect.stringContaining("请输入首个子目录名称")]);
+    expect(dialogEl(".business-group-node-form details").attributes("open")).toBeUndefined();
+    await name.setValue("  园区  ");
+    await first.setValue("  ");
+    await submit.trigger("click");
+    await flushPromises();
+    expect(errors()).toEqual([expect.stringContaining("请输入首个子目录名称")]);
+    expect(wrapper.find("[data-code]").exists()).toBe(false);
+    await first.setValue("  北门  ");
+    await submit.trigger("click");
+    await flushPromises();
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("targetPath")).toBe("园区 / 北门");
+    wrapper.unmount();
+  });
+
   it("creates a root and first directory together, expands nested additions and locates instead of moving existing shares", async () => {
     api.get.mockResolvedValue({ ...baseData(), nodes: [] });
     const wrapper = mountManager();
@@ -377,6 +408,7 @@ describe("cascade business-group manager", () => {
     expect(input.attributes("readonly")).toBeUndefined();
     await input.setValue("34020000002150000009");
     await dialogEl("[aria-label='分组名称']").setValue("业务根 A");
+    await dialogEl("[aria-label='首个子目录']").setValue("北门");
     await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-code='34020000002150000009']").exists()).toBe(true);
@@ -948,6 +980,7 @@ describe("cascade business-group manager", () => {
     expect(code).toMatch(/^\d{20}$/);
     expect(code.slice(10, 13)).toBe("215");
     await dialogEl("[aria-label='分组名称']").setValue("业务根 A");
+    await dialogEl("[aria-label='首个子目录']").setValue("北门");
     await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-action="create-root"]').exists()).toBe(false);
@@ -983,15 +1016,13 @@ describe("cascade business-group manager", () => {
     const codeInput = () => dialogEl("[aria-label='国标 ID']");
     const nameInput = () => dialogEl("[aria-label='分组名称']");
 
-    // ① 名称不能空
-    await nameInput().setValue("");
-    expect(dialogError()).toContain("分组名称不能为空");
-    expect(submit().attributes("disabled")).toBeDefined();
+    await dialogEl("[aria-label='首个子目录']").setValue("北门");
 
     // ② 编号必须 20 位
     await nameInput().setValue("业务根 A");
     await codeInput().setValue("3402000000215000000"); // 19 位
     expect(dialogError()).toContain("20 位数字");
+    expect(submit().attributes("disabled")).toBeDefined();
 
     // ③ 业务根的类型码必须是 215（填 216 要拦下来）—— 这是最容易写漏、且漏了就会污染上级目录的一条
     await codeInput().setValue("34020000002160000001");
@@ -1564,7 +1595,14 @@ describe("cascade business-group manager", () => {
     expect(wrapper.find("[data-action='add-channels']").exists()).toBe(false);
     expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("targetCode")).toBe("");
     await wrapper.get("[data-action='add-organization']").trigger("click");
-    // 新建改走弹窗：编号已按 216 预填，直接确定即为新建并选中
+    const name = dialogEl("[aria-label='分组名称']");
+    expect((name.element as HTMLInputElement).value).toBe("");
+    await name.setValue("　 ");
+    await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
+    await flushPromises();
+    expect(dialogEl(".arco-form-item-error").text()).toContain("请输入目录名称");
+    expect(wrapper.getComponent({ name: "BusinessChannelPicker" }).props("targetCode")).toBe("");
+    await name.setValue("大厅");
     await dialogEl("[data-action='confirm-node-dialog']").trigger("click");
     await flushPromises();
 

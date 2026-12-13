@@ -508,9 +508,15 @@
       modal-class="uvp-system-dialog business-group-node-dialog"
       unmount-on-close
     >
-      <div class="business-group-node-form">
-        <label>
-          <span>{{ creatingRoot ? "根目录名称" : "目录名称" }} <small>最多 128 个字符</small></span>
+      <a-form
+        id="cascade-node-form"
+        :model="nodeDialog"
+        layout="vertical"
+        class="business-group-node-form"
+        @submit-success="submitNodeDialog"
+      >
+        <a-form-item field="name" :rules="directoryNameRules(nodeNameLabel)" :validate-trigger="['blur', 'input', 'change']">
+          <template #label>{{ nodeNameLabel }} <small>最多 128 个字符</small></template>
           <a-input
             v-model="nodeDialog.name"
             allow-clear
@@ -518,19 +524,24 @@
             aria-label="分组名称"
             :maxlength="128"
             :disabled="!canWrite || saving"
-            placeholder="例如：东区前端点位"
+            :placeholder="`请输入${nodeNameLabel}`"
           />
-        </label>
+        </a-form-item>
         <template v-if="creatingRoot">
-          <label
-            ><span>首个子目录</span
-            ><a-input
+          <a-form-item
+            field="firstName"
+            label="首个子目录名称"
+            :rules="directoryNameRules('首个子目录名称')"
+            :validate-trigger="['blur', 'input', 'change']"
+          >
+            <a-input
               v-model="nodeDialog.firstName"
               allow-clear
               aria-label="首个子目录"
               :maxlength="128"
-              placeholder="例如：出入口"
-          /></label>
+              placeholder="请输入首个子目录名称"
+            />
+          </a-form-item>
           <a-alert v-if="allSharedRows.length">已选的 {{ allSharedRows.length }} 路通道将放入首个子目录。</a-alert>
         </template>
         <details :open="!creatingRoot || !!nodeDialogError">
@@ -571,7 +582,7 @@
           />
         </label>
         <p v-if="nodeDialogError" class="business-group-node-form__error" role="alert">{{ nodeDialogError }}</p>
-      </div>
+      </a-form>
 
       <template #footer>
         <a-button data-action="cancel-node-dialog" :disabled="saving" @click="cancelNodeDialog" class="uvp-btn-neutral"
@@ -581,7 +592,8 @@
           type="primary"
           data-action="confirm-node-dialog"
           :disabled="!canWrite || saving || Boolean(nodeDialogError)"
-          @click="submitNodeDialog"
+          html-type="submit"
+          form="cascade-node-form"
           >{{ nodeDialog.mode === "edit" ? "保存" : creatingRoot ? "创建并继续" : "创建" }}</a-button
         >
       </template>
@@ -646,6 +658,8 @@ import {
 import {
   Badge as ABadge,
   Empty as AEmpty,
+  Form as AForm,
+  FormItem as AFormItem,
   Link as ALink,
   Tag as ATag,
   Tooltip as ATooltip,
@@ -1103,6 +1117,13 @@ const nodeDialog = reactive({
 });
 
 const creatingRoot = computed(() => nodeDialog.kind === "group" && nodeDialog.mode === "create");
+const nodeNameLabel = computed(() => (nodeDialog.kind === "group" ? "根目录名称" : "目录名称"));
+function directoryNameRules(label: string) {
+  return [
+    { required: true, match: /\S/, message: `请输入${label}` },
+    { maxLength: 128, message: `${label}最多 128 个字符` }
+  ];
+}
 const nodeDialogTitle = computed(() =>
   creatingRoot.value ? "建立共享目录" : nodeDialog.mode === "edit" ? "编辑目录" : "新建子目录"
 );
@@ -1113,14 +1134,10 @@ function cancelNodeDialog() {
 /** 弹窗里的实时校验，返回空串即通过。⛔ 提交时必须再走一遍 —— 不能只靠按钮禁用来兜。 */
 const nodeDialogError = computed(() => {
   if (creatingRoot.value) {
-    if (!nodeDialog.firstName.trim()) return "请填写首个子目录名称。";
     const first = nodeDialog.firstCode.trim();
     if (!/^\d{10}216\d{7}$/.test(first)) return "首个子目录国标 ID 必须是 20 位数字，第 11–13 位必须是 216。";
     if (reservedCodes().includes(first) || nodes.value.some(node => node.code === first)) return "首个子目录编号已被占用。";
   }
-  const name = nodeDialog.name.trim();
-  if (!name) return "分组名称不能为空。";
-  if (name.length > 128) return "分组名称最多 128 个字符。";
   const code = nodeDialog.code.trim();
   if (!/^\d{20}$/.test(code)) return "国标 ID 必须是 20 位数字。";
   const expectedType = nodeDialog.kind === "group" ? "215" : "216";
@@ -1191,7 +1208,7 @@ function openNodeDialog(seed: {
   Object.assign(nodeDialog, {
     visible: true,
     returnToChannel: false,
-    firstName: "默认目录",
+    firstName: "",
     firstCode:
       seed.kind === "group" && seed.mode === "create"
         ? createBusinessNodeCode(props.localDeviceId, "organization", nodes.value, reservedCodes())
@@ -1200,7 +1217,7 @@ function openNodeDialog(seed: {
     kind: seed.kind,
     parentCode: seed.parentCode,
     targetCode: seed.targetCode || "",
-    name: seed.name ?? (seed.kind === "group" ? "共享目录" : "新建子目录"),
+    name: seed.name ?? "",
     code: suggested
   });
   validationError.value = "";
@@ -2436,12 +2453,17 @@ defineExpose({ requestExit });
   display: grid;
   gap: 16px;
 }
-.business-group-node-form label {
+.business-group-node-form > .arco-form-item {
+  margin-bottom: 0;
+}
+.business-group-node-form > label,
+.business-group-node-form details label {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
-.business-group-node-form label > span:first-child {
+.business-group-node-form > label > span:first-child,
+.business-group-node-form details label > span:first-child {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
