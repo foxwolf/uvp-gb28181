@@ -1989,7 +1989,7 @@ export interface DeviceTimeSyncStatus {
  * 设备校时配置。
  *
  * ⛔ 它只决定「下发给设备的时间」，不改平台系统时钟。
- * ntpServer 可填多个（逗号分隔，按序主备），留空表示用默认的国家授时中心。
+ * ntpServer 可填多个（逗号分隔，按序主备），留空表示用默认的阿里云。
  */
 export interface DeviceTimeSyncConfig {
   enabled: boolean;

@@ -206,7 +206,7 @@ export function splitTimeSyncServers(raw: string): string[] {
  */
 export function validateTimeSyncServers(raw: string): string | undefined {
   const servers = splitTimeSyncServers(raw);
-  if (servers.length === 0) return undefined; // 留空 = 用默认的国家授时中心
+  if (servers.length === 0) return undefined; // 留空 = 用默认的阿里云
   if (servers.length > MAX_TIME_SYNC_SERVERS) return `最多填写 ${MAX_TIME_SYNC_SERVERS} 个服务器`;
   const seen = new Set<string>();
   for (const server of servers) {

@@ -6,10 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDeviceTimeSyncNTPServersFallsBackToNationalTimeCenter(t *testing.T) {
+func TestDeviceTimeSyncNTPServersFallsBackToAliyun(t *testing.T) {
 	require.Equal(t, []string{DefaultDeviceTimeSyncNTPServer}, DeviceTimeSyncNTPServersFrom(nil),
 		"没有配置源时必须给出默认值，不能让校时静默失效")
-	require.Equal(t, "ntp.ntsc.ac.cn", DefaultDeviceTimeSyncNTPServer, "国家授时中心的公开 NTP 域名")
+	require.Equal(t, "ntp.aliyun.com", DefaultDeviceTimeSyncNTPServer, "默认使用阿里云的公开 NTP 域名")
 
 	source := &playAuthMutableSource{values: map[string]interface{}{}}
 	require.Equal(t, []string{DefaultDeviceTimeSyncNTPServer}, DeviceTimeSyncNTPServersFrom(source))

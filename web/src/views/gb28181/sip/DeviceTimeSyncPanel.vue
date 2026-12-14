@@ -151,8 +151,8 @@ const metrics = computed(() => [
         <li>
           <Info :size="14" />
           <span>
-            默认的 <code>ntp.ntsc.ac.cn</code> 是中国科学院国家授时中心的公开授时服务；现场访问不了公网时改成局域网时钟源（可填
-            IP，如 <code>192.168.1.10</code>）。多个地址按填写顺序尝试。
+            默认的 <code>ntp.aliyun.com</code> 是阿里云的公开授时服务；现场访问不了公网时改成局域网时钟源（可填 IP，如
+            <code>192.168.1.10</code>）。多个地址按填写顺序尝试。
           </span>
         </li>
         <li>

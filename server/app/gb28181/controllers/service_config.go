@@ -186,7 +186,7 @@ func (v *VideoShareConfig) UnmarshalJSON(data []byte) error {
 // currentDeviceTimeSyncConfig 组装响应里的设备校时配置。
 // Status 每次现算：页面上的「平台时间 / 校时时间 / 偏差」必须是最新值。
 //
-// NTPServer 回显的是**实际生效的地址**（没配过就是默认的国家授时中心），
+// NTPServer 回显的是**实际生效的地址**（没配过就是默认的阿里云），
 // 不是配置里的原始字符串。前端输入框直接把它当值显示，不必再用 placeholder
 // 提示默认值 —— 那样用户永远分不清「框里空的」到底是没配还是配错了。
 func currentDeviceTimeSyncConfig() DeviceTimeSyncConfig {

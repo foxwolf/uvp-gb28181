@@ -140,7 +140,7 @@ describe("static service config draft", () => {
       "10.0.0.5",
       "ntp.aliyun.com"
     ]);
-    // 留空 = 用后端默认的国家授时中心，不算错误。
+    // 留空 = 用后端默认的阿里云，不算错误。
     expect(validateTimeSyncServers("")).toBeUndefined();
     expect(validateTimeSyncServers("ntp.ntsc.ac.cn,10.0.0.5:123")).toBeUndefined();
     expect(validateTimeSyncServers("[::1]:123")).toBeUndefined();

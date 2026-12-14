@@ -1119,9 +1119,9 @@ func (c *Config) ValidateRecordRuntime(handlerTimeoutSec int) error {
 // 留空 = 用 DefaultDeviceTimeSyncNTPServer。
 const DeviceTimeSyncNTPServerConfigKey = "gb28181.sip.device_time_sync.ntp_server"
 
-// DefaultDeviceTimeSyncNTPServer 是中国科学院国家授时中心（ntsc.ac.cn）的
+// DefaultDeviceTimeSyncNTPServer 是阿里云（ntp.aliyun.com）的
 // 公开 NTP 服务。现场内网不通公网时，改成局域网里的时钟源 IP 即可。
-const DefaultDeviceTimeSyncNTPServer = "ntp.ntsc.ac.cn"
+const DefaultDeviceTimeSyncNTPServer = "ntp.aliyun.com"
 
 // MaxDeviceTimeSyncNTPServers 限制主备服务器数量：再多也不会更快，
 // 只会让一次失败同步多等几个超时周期。
