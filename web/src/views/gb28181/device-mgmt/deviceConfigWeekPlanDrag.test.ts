@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDrag,
+  drawSegment,
   formatMinutes,
   neighborBounds,
   parseMinutes,
@@ -120,5 +121,22 @@ describe("录像计划拖拽几何", () => {
     expect(percentOfMinutes(0)).toBe(0);
     expect(percentOfMinutes(720)).toBe(50);
     expect(percentOfMinutes(1440)).toBe(100);
+  });
+});
+
+describe("空白拖选时段", () => {
+  it("吸附后保留最短时长和日终秒数", () => {
+    expect(drawSegment([], 484, 486)).toEqual({ start: "08:00:00", stop: "08:15:00" });
+    expect(drawSegment([], 1440, 0)).toEqual({ start: "00:00:00", stop: "23:59:59" });
+  });
+  it("乱序时段按最近邻限制，不覆盖其他段的秒数", () => {
+    const segments = [
+      { start: "12:00:12", stop: "13:00:00" },
+      { start: "09:00:00", stop: "10:00:45" }
+    ];
+    expect(drawSegment(segments, 660, 880)).toEqual({ start: "11:00:00", stop: "12:00:11" });
+    expect(drawSegment(segments, 660, 430)).toEqual({ start: "10:00:46", stop: "11:00:00" });
+    expect(drawSegment(segments, 550, 790)).toBeNull();
+    expect(drawSegment(Array(8).fill(segments[0]), 0, 60)).toBeNull();
   });
 });

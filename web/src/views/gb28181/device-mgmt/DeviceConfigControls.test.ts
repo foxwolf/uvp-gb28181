@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { defineComponent, h, ref } from "vue";
 import { Input } from "@arco-design/web-vue";
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import DeviceConfigOsdBlocks from "./DeviceConfigOsdBlocks.vue";
 import DeviceConfigSlider from "./DeviceConfigSlider.vue";
 import DeviceConfigWeekPlan from "./DeviceConfigWeekPlan.vue";
@@ -70,6 +70,8 @@ const componentStubs = {
   "a-input": ArcoInputStub,
   "a-slider": ArcoSliderStub,
   "a-select": ArcoSelectStub,
+  "a-dropdown": { template: "<div><slot /></div>" },
+  "a-doption": true,
   "a-option": ArcoOptionStub
 };
 
@@ -263,32 +265,63 @@ describe("播放控制台共享设备配置控件", () => {
     expect(osd).toContain("flex: 0 0 12px");
   });
 
-  it("周计划开关仍生成全天时段，而不是零长度时段", async () => {
-    const wrapper = mount(DeviceConfigWeekPlan, {
-      props: { modelValue: [] },
-      global: { stubs: componentStubs }
-    });
-
-    await wrapper.get("[data-testid='dcw-toggle-1']").trigger("click");
-    expect(wrapper.emitted("update:modelValue")).toEqual([
-      [[{ weekDayNum: 1, segments: [{ start: "00:00:00", stop: "23:59:59" }] }]]
-    ]);
-  });
-
-  /**
-   * 2026-11-05 老板以为时间轴能拖选 —— 根源是轴上写着「点这里新增时段」但那行字**没绑点击**，
-   * 手型光标 + 看着能点的空白区，点了什么都不发生。这三条钉住"点了到底有没有反应"。
-   */
-  it("点时间轴空白处真的能新增一段全天时段", async () => {
-    const wrapper = mount(DeviceConfigWeekPlan, {
-      props: { modelValue: [] },
-      global: { stubs: componentStubs }
-    });
-
+  it("空白单击只选择当天，明确添加才建全天时段", async () => {
+    const { wrapper } = mountDraggable([]);
     await wrapper.get("[data-testid='dcw-track-2']").trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    await wrapper.get("[data-testid='dcw-add-2']").trigger("click");
     expect(wrapper.emitted("update:modelValue")).toEqual([
       [[{ weekDayNum: 2, segments: [{ start: "00:00:00", stop: "23:59:59" }] }]]
     ]);
+    wrapper.unmount();
+  });
+
+  it.each([
+    [480, 1080],
+    [1080, 480]
+  ])("空白拖选 %i → %i 实时预览，松手只提交一次", async (from, to) => {
+    const { wrapper } = mountDraggable([]);
+    const track = wrapper.get("[data-testid='dcw-track-1']");
+    track.element.dispatchEvent(new MouseEvent("pointerdown", { clientX: from, bubbles: true }));
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: to }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".dcw-preview").text()).toMatch(/08:00.*18:00/);
+    expect(wrapper.get("[data-testid='dcw-day-1']").text()).toContain("10 h");
+    expect(wrapper.get(".dcw-editor").text()).not.toContain("当天不录像");
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    window.dispatchEvent(new MouseEvent("pointerup", { clientX: to }));
+    await track.trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toEqual([
+      [[{ weekDayNum: 1, segments: [{ start: "08:00:00", stop: "18:00:00" }] }]]
+    ]);
+    wrapper.unmount();
+  });
+
+  it("取消拖动或中途变只读时不修改计划", async () => {
+    const { wrapper } = mountDraggable([]);
+    const track = wrapper.get("[data-testid='dcw-track-1']");
+    for (const event of ["pointercancel", "pointerup"]) {
+      track.element.dispatchEvent(new MouseEvent("pointerdown", { clientX: 80, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 120 }));
+      if (event === "pointerup") await wrapper.setProps({ disabled: true });
+      window.dispatchEvent(new MouseEvent(event, { clientX: 120 }));
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    }
+    wrapper.unmount();
+  });
+
+  it("七天概览只展开选中日秒级编辑，复制保留秒数", async () => {
+    const segments = [{ start: "08:15:11", stop: "18:07:03" }];
+    const { wrapper } = mountDraggable([
+      { weekDayNum: 1, segments },
+      { weekDayNum: 3, segments }
+    ]);
+    expect(wrapper.findAll(".dcw-segment")).toHaveLength(1);
+    await wrapper.get('[data-testid="dcw-copy"]').trigger("click");
+    await wrapper.get('[data-testid="dcw-copy-workdays"]').trigger("click");
+    await wrapper.get('[data-testid="dcw-copy-confirm"]').trigger("click");
+    expect(wrapper.emitted("update:modelValue")).toEqual([[[1, 2, 3, 4, 5].map(weekDayNum => ({ weekDayNum, segments }))]]);
+    wrapper.unmount();
   });
 
   it("点已有色块只定位到输入框，不顺手再新增一段", async () => {
@@ -327,7 +360,7 @@ describe("播放控制台共享设备配置控件", () => {
           model.value = next;
         }
       },
-      global: { stubs: componentStubs }
+      global: { stubs: { ...componentStubs, "a-input": { ...Input } } }
     });
     // happy-dom 里元素没有布局，宽度一律 0；这里按 1px = 1 分钟（全天 1440px）铺出来。
     const track = wrapper.get("[data-testid='dcw-track-1']").element as HTMLElement;
@@ -347,6 +380,30 @@ describe("播放控制台共享设备配置控件", () => {
     });
     return { wrapper };
   }
+
+  it("当天已有八个时段，松手后的 click 不会清除上限提示", async () => {
+    const segments = Array.from({ length: 8 }, (_, i) => ({ start: `0${i}:00:00`, stop: `0${i}:30:00` }));
+    const { wrapper } = mountDraggable([{ weekDayNum: 1, segments }]);
+    const track = wrapper.get("[data-testid='dcw-track-1']");
+    track.element.dispatchEvent(new MouseEvent("pointerdown", { clientX: 600, bubbles: true }));
+    await track.trigger("click");
+    expect(wrapper.text()).toContain("每天最多设置 8 个时段");
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("拖动后浏览器补发的 click 不会抢走焦点，单击仍可定位", async () => {
+    const { wrapper } = mountDraggable([{ weekDayNum: 1, segments: [{ start: "08:00:00", stop: "10:00:00" }] }]);
+    const focus = vi.spyOn(wrapper.get("[data-testid='dcw-start-1-0'] input").element as HTMLInputElement, "focus");
+    const block = wrapper.get("[data-testid='dcw-block-1-0']");
+    block.element.dispatchEvent(new MouseEvent("pointerdown", { clientX: 500, bubbles: true }));
+    window.dispatchEvent(new MouseEvent("pointerup", { clientX: 560 }));
+    await block.trigger("click");
+    expect(focus).not.toHaveBeenCalled();
+    await block.trigger("click");
+    expect(focus).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
 
   it("拖动色块中间：松手才落值，且按 15 分钟吸附", async () => {
     const { wrapper } = mountDraggable([{ weekDayNum: 1, segments: [{ start: "08:00:00", stop: "10:00:00" }] }]);

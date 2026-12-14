@@ -25,6 +25,7 @@ export const SNAP_MINUTES = 15;
 
 /** 一段最短 15 分钟 —— 再短就没有实际录像意义，而且窄段在轴上根本抓不住。 */
 export const MIN_SEGMENT_MINUTES = 15;
+export const MAX_DAY_SEGMENTS = 8;
 
 export type WeekPlanSegment = { start: string; stop: string };
 export type DragMode = "move" | "start" | "stop";
@@ -70,6 +71,30 @@ function clamp(value: number, lower: number, upper: number): number {
   //    直接 clamp 会把值压到 upper，反而越过了下界。
   const ceiling = Math.max(lower, upper);
   return Math.min(ceiling, Math.max(lower, value));
+}
+
+/** 从按下位置所在的空档创建时段，遇到已有时段停在相邻的一秒。 */
+export function drawSegment(segments: WeekPlanSegment[], anchor: number, cursor: number): WeekPlanSegment | null {
+  if (segments.length >= MAX_DAY_SEGMENTS || !Number.isFinite(anchor) || !Number.isFinite(cursor)) return null;
+  let lower = 0;
+  let upper = DAY_MINUTES;
+  for (const segment of segments) {
+    const start = parseMinutes(segment.start);
+    const stop = parseMinutes(segment.stop);
+    if (start === null || stop === null || start >= stop) return null;
+    if (stop < anchor) lower = Math.max(lower, stop + 1 / 60);
+    else if (start > anchor) upper = Math.min(upper, start - 1 / 60);
+    else return null;
+  }
+  if (upper - lower < MIN_SEGMENT_MINUTES - 1 / 60) return null;
+  let start = clamp(snapMinutes(Math.min(anchor, cursor)), lower, upper);
+  let stop = clamp(snapMinutes(Math.max(anchor, cursor)), lower, upper);
+  if (stop - start < MIN_SEGMENT_MINUTES - 1 / 60) {
+    if (cursor < anchor) start = Math.max(lower, stop - MIN_SEGMENT_MINUTES);
+    stop = Math.min(upper, start + MIN_SEGMENT_MINUTES);
+    start = Math.max(lower, stop - MIN_SEGMENT_MINUTES);
+  }
+  return { start: formatMinutes(start), stop: formatMinutes(stop) };
 }
 
 /**

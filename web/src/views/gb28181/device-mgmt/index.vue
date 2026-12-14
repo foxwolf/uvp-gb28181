@@ -319,6 +319,7 @@ const channelOperationTarget = ref<ChannelVO | null>(null);
  *    原来那一页挂在没有画面的抽屉里，等于让人闭眼开云台 —— 转过去看不见、转坏了也发现不了。
  *    判据就一条：**要画面反馈的动作进控制台，不要画面的动作留在这里**。
  */
+const channelOperationTab = ref<string>();
 const channelWorkspace = ref<InstanceType<typeof ChannelConfigWorkspace> | null>(null);
 function beforeChannelConfigCancel() {
   void (channelWorkspace.value?.beforeLeave() ?? Promise.resolve(true)).then(allowed => {
@@ -2840,6 +2841,7 @@ async function openDevice(record: DeviceVO) {
 }
 
 function openChannelOperations(channel: ChannelVO) {
+  channelOperationTab.value = undefined;
   channelOperationTarget.value = channel;
   channelOperationVisible.value = true;
 }
@@ -2852,15 +2854,20 @@ function openChannelOperations(channel: ChannelVO) {
  * ⛔ 顺序取**当前列表的渲染顺序**（`channels`），不另建索引：用户看到的是列表第几行，
  *    翻页就该按那个顺序翻；用后端全量顺序会和眼前对不上。
  */
-async function stepChannelOperation(offset: number) {
+function stepChannelOperation(offset: number) {
   const list = channels.value;
-  if (!list.length) return;
-  const current = channelOperationTarget.value;
-  const index = current ? list.findIndex(item => item.id === current.id) : -1;
-  const next = list[(index === -1 ? 0 : index + offset + list.length) % list.length];
-  if (!next || next.id === current?.id) return;
-  if ((await channelWorkspace.value?.beforeLeave()) === false) return;
-  channelOperationTarget.value = next;
+  const index = channelOperationIndex.value;
+  const next = list[index < 0 ? 0 : (index + offset + list.length) % list.length];
+  if (next) void switchChannelOperation(next.id);
+}
+
+async function switchChannelOperation(id: unknown) {
+  const currentId = channelOperationTarget.value?.id;
+  if (id === currentId || (await channelWorkspace.value?.beforeLeave()) === false) return;
+  // 确认期间列表可能已刷新，按 ID 取最新状态，不带回旧对象。
+  if (!channelOperationVisible.value || currentId !== channelOperationTarget.value?.id) return;
+  const next = channels.value.find(item => item.id === id);
+  if (next) channelOperationTarget.value = next;
 }
 
 async function prepareMaintenance(record: DeviceVO) {
@@ -5722,7 +5729,7 @@ onUnmounted(() => {
     <!--
       通道配置对话框。
       ⛔ 容器从抽屉换成对话框，不是审美偏好，是三条硬约束：
-         ① **底部操作条**：`还原 / 读取 / 下发` 是全局动作，滚到哪儿都得能点。对话框的 footer
+         ① **底部操作条**：`还原 / 下发` 是全局动作，滚到哪儿都得能点。对话框的 footer
             天然固定；抽屉 `:footer="false"`，按钮只能塞在内容里，周计划一滚就没了。
          ② **宽度**：这面板是「左导航 + 时间轴」两栏，抽屉 720px 已经顶格，再宽就不像抽屉了。
          ③ **草稿态**：有「未下发修改」，对话框的关闭拦截是标准套路，抽屉要自己拦、容易漏。
@@ -5743,13 +5750,30 @@ onUnmounted(() => {
         <div v-if="channelOperationTarget" class="channel-config-title">
           <span class="channel-config-title__text">通道配置</span>
           <span class="channel-config-title__sep" />
-          <span class="channel-config-title__name">{{ displayName(channelOperationTarget) }}</span>
+          <a-select
+            data-testid="channel-config-select"
+            class="channel-config-title__select"
+            aria-label="切换通道"
+            size="small"
+            :bordered="false"
+            :model-value="channelOperationTarget.id"
+            :trigger-props="{ autoFitPopupMinWidth: true, autoFitPopupWidth: false }"
+            @change="switchChannelOperation"
+          >
+            <template #prefix><Cctv :size="16" /></template>
+            <template #label>{{ displayName(channelOperationTarget) }}</template>
+            <a-option v-for="item in channels" :key="item.id" :value="item.id">
+              {{ displayName(item) }} · {{ deviceStatusLabel(item.status === 1) }}
+            </a-option>
+          </a-select>
           <span class="channel-config-online" :class="{ 'is-on': channelOperationTarget.status === 1 }">
             <i />
             {{ deviceStatusLabel(channelOperationTarget.status === 1) }}
           </span>
           <div class="channel-config-switch">
-            <span class="channel-config-switch__idx"> 第 {{ channelOperationIndex + 1 }} / {{ channels.length }} 路 </span>
+            <span v-if="channelOperationIndex >= 0" class="channel-config-switch__idx">
+              {{ channelOperationIndex + 1 }} / {{ channels.length }} 路
+            </span>
             <a-button-group size="small" class="channel-config-switch__group">
               <a-button
                 html-type="button"
@@ -5758,7 +5782,7 @@ onUnmounted(() => {
                 title="上一个通道"
                 @click="stepChannelOperation(-1)"
               >
-                <ChevronLeft :size="12" />
+                <ChevronLeft :size="16" />
               </a-button>
               <a-button
                 html-type="button"
@@ -5767,7 +5791,7 @@ onUnmounted(() => {
                 title="下一个通道"
                 @click="stepChannelOperation(1)"
               >
-                <ChevronRight :size="12" />
+                <ChevronRight :size="16" />
               </a-button>
             </a-button-group>
           </div>
@@ -5778,6 +5802,7 @@ onUnmounted(() => {
         <ChannelConfigWorkspace
           :key="channelOperationTarget.id"
           ref="channelWorkspace"
+          v-model:active-key="channelOperationTab"
           :channel-id="channelOperationTarget.id"
           :channel-name="displayName(channelOperationTarget)"
           :device-code="channelOperationTarget.deviceId"
@@ -9153,29 +9178,40 @@ $status-online: #10b981;
  *    （模板侧已写 `:mask-closable="false"`，这里再挡一层是防有人手改模板。） */
 .channel-config-title {
   display: flex;
-  gap: 8px;
+  gap: 12px;
   align-items: center;
   min-width: 0;
   padding-right: 8px;
+  font-weight: 400;
 }
 .channel-config-title__text {
   flex: none;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--uvp-text-primary);
 }
 .channel-config-title__sep {
   flex: none;
   width: 1px;
-  height: 13px;
+  height: 16px;
   background: var(--uvp-panel-border);
 }
-.channel-config-title__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.channel-config-title :deep(.channel-config-title__select.arco-select-view-single) {
+  width: fit-content;
+  min-width: 0;
+  max-width: 50%;
+  min-height: 28px;
+  padding-inline: 6px;
   font-size: 13px;
+  font-weight: 500;
   color: var(--uvp-text-secondary);
-  white-space: nowrap;
+  background: transparent;
+  box-shadow: none;
+
+  &:hover,
+  &:focus-within {
+    background: var(--uvp-brand-soft);
+  }
 }
 .channel-config-online {
   display: inline-flex;
@@ -9204,11 +9240,12 @@ $status-online: #10b981;
   margin-left: auto;
 }
 .channel-config-switch__idx {
-  font-size: 11px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--uvp-text-tertiary);
 }
 .channel-config-switch__group :deep(.arco-btn) {
-  height: 22px;
+  height: 28px;
   padding: 0 7px;
   color: var(--uvp-text-secondary);
   background: var(--uvp-dialog-control-bg);
@@ -9217,6 +9254,31 @@ $status-online: #10b981;
   &:not(:disabled):hover {
     color: var(--uvp-brand);
     border-color: var(--uvp-brand);
+  }
+}
+
+@container channel-dialog (width <= 565px) {
+  .channel-config-title {
+    gap: 6px;
+  }
+  .channel-config-title__sep,
+  .channel-config-switch__idx {
+    display: none;
+  }
+}
+
+@container channel-dialog (width <= 435px) {
+  .channel-config-title {
+    flex-wrap: wrap;
+    padding-right: 0;
+  }
+  .channel-config-title__text {
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .channel-config-title :deep(.channel-config-title__select.arco-select-view-single) {
+    flex: 1;
+    max-width: none;
   }
 }
 
@@ -10215,13 +10277,16 @@ $status-online: #10b981;
  *    看起来像"内容没铺开"。这里选择器写两个类名，权重高于房规那条，不依赖打包顺序。
  */
 .uvp-system-dialog.channel-config-dialog {
+  container: channel-dialog / inline-size;
+
   .arco-modal-body {
     padding: 0 !important;
   }
 
   .arco-modal-header {
-    min-height: 52px;
-    padding: 12px 20px !important;
+    height: auto;
+    min-height: 58px;
+    padding: 12px clamp(12px, 2.5cqw, 20px) !important;
   }
 
   /* title 被撑满整行，通道切换按钮的 `margin-left: auto` 才有地方可推。 */
@@ -10229,6 +10294,16 @@ $status-online: #10b981;
     display: block;
     width: 100%;
     padding-right: 28px;
+  }
+
+  @container channel-dialog (width <= 435px) {
+    .arco-modal-title {
+      padding-right: 0;
+    }
+    .arco-modal-close-btn {
+      top: 12px;
+      transform: none;
+    }
   }
 }
 </style>

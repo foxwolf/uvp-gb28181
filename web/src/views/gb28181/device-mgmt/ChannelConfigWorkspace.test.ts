@@ -18,7 +18,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/api/gb28181", () => api);
 
-function mountWorkspace(props = {}) {
+function mountWorkspace(props = {}, stubs = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: { template: "<div/>" } }] });
   return mount(ChannelConfigWorkspace, {
     props: {
@@ -33,7 +33,7 @@ function mountWorkspace(props = {}) {
       canFormat: true,
       ...props
     },
-    global: { plugins: [createPinia(), router], stubs: { DeviceStatusFactsPanel: true, StorageCardStatusPanel: true } }
+    global: { plugins: [createPinia(), router], stubs: { DeviceStatusFactsPanel: true, StorageCardStatusPanel: true, ...stubs } }
   });
 }
 
@@ -44,6 +44,86 @@ describe("通道配置工作区", () => {
       code: 0,
       data: { list: [{ configType: "BasicParam", payload: { name: "原名称" } }], reconcile: { state: "read_ok" } }
     });
+  });
+
+  it("按原型分三组，范围按真实查询和下发目标标注", async () => {
+    const wrapper = mountWorkspace();
+    await flushPromises();
+    const groups = wrapper.findAll("nav [role='group']");
+    expect(groups.map(group => group.attributes("aria-label"))).toEqual(["录像与抓拍", "报警设置", "设备管理"]);
+    expect(groups.map(group => group.findAll("button").map(button => button.get("span").text()))).toEqual([
+      ["录像计划", "图像抓拍"],
+      ["报警上报", "报警录像"],
+      ["基本参数", "设备状态", "存储卡管理"]
+    ]);
+    for (const key of ["record-plan", "snapshot", "alarm-report", "alarm-record", "basic", "status", "storage"]) {
+      await wrapper.get(`[data-testid='channel-nav-${key}']`).trigger("click");
+      const heading = wrapper.get(".channel-workspace-heading");
+      expect(heading.get(".channel-workspace-scope").text()).toBe(key === "basic" ? "设备级回读 · 通道级下发" : "通道级");
+      const config = !["snapshot", "status", "storage"].includes(key);
+      expect(heading.find("p").exists()).toBe(!config);
+      expect(heading.find("button").exists()).toBe(config);
+      if (key === "status") expect(heading.text()).toContain("报警");
+    }
+    wrapper.unmount();
+  });
+
+  it("导航展示各组读取提示，标题委托当前分组读取，离线禁止读取", async () => {
+    const read = vi.fn();
+    const reading = ref(false);
+    const wrapper = mountWorkspace(
+      {},
+      {
+        DeviceConfigDrawer: {
+          setup: () => ({
+            read,
+            reading,
+            observedAt: "14:32:08",
+            dirtyGroups: ["basic"],
+            groupHints: { basic: "未返回", "alarm-report": "超时" }
+          }),
+          template: "<div/>"
+        }
+      }
+    );
+    await flushPromises();
+    expect(wrapper.get("[data-testid='channel-nav-alarm-report']").text()).toContain("超时");
+    const basic = wrapper.get("[data-testid='channel-nav-basic']");
+    expect(basic.text()).toContain("未返回");
+    expect(basic.find(".channel-workspace-draft").exists()).toBe(true);
+    await basic.trigger("click");
+    const heading = wrapper.get(".channel-workspace-heading");
+    expect(heading.text()).toContain("最近回读 14:32:08");
+    await heading.get("button").trigger("click");
+    expect(read).toHaveBeenCalledTimes(1);
+    reading.value = true;
+    await flushPromises();
+    expect(heading.get("button").attributes("disabled")).toBeDefined();
+    reading.value = false;
+    await wrapper.setProps({ online: false });
+    expect(heading.get("button").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("存储卡提示与配置提示共存，切换功能保留，收到空值时清除", async () => {
+    const wrapper = mountWorkspace();
+    await flushPromises();
+    const storage = wrapper.get("[data-testid='channel-nav-storage']");
+    await storage.trigger("click");
+    const panel = wrapper.getComponent({ name: "StorageCardStatusPanel" });
+    for (const hint of ["未装卡", "超时", "不支持", "只读"]) {
+      panel.vm.$emit("hintChange", hint);
+      await flushPromises();
+      expect(storage.get(".channel-workspace-hint").text()).toBe(hint);
+      expect(wrapper.get("[data-testid='channel-nav-alarm-report']").text()).toContain("未返回");
+    }
+    await wrapper.get("[data-testid='channel-nav-basic']").trigger("click");
+    expect(storage.text()).toContain("只读");
+    await storage.trigger("click");
+    wrapper.getComponent({ name: "StorageCardStatusPanel" }).vm.$emit("hintChange", "");
+    await flushPromises();
+    expect(storage.find(".channel-workspace-hint").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it("只有一套功能导航，切换后保留配置草稿", async () => {

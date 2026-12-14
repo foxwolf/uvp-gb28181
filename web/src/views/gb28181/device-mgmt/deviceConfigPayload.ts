@@ -27,6 +27,7 @@
  *     绝不放进表单 —— 存成独立字段必然出现"计数说 3 个、实际 2 个"的自相矛盾状态。
  */
 import { MAX_MASK_REGIONS, MAX_OSD_TEXT_ITEMS, MAX_OSD_TEXT_LENGTH, MASK_AXES, type FieldValue } from "./deviceConfigGroups";
+import { MAX_DAY_SEGMENTS } from "./deviceConfigWeekPlanDrag";
 
 /** 表单值袋：`{ 字段id: 值 }`。 */
 export type FormValues = Record<string, FieldValue>;
@@ -493,6 +494,8 @@ function buildRecordPlan(values: FormValues): BuildResult {
       return { blocks: {}, error: `录像计划的星期 ${day.weekDayNum} 重复` };
     }
     seen.add(day.weekDayNum);
+    if (day.segments.length > MAX_DAY_SEGMENTS) return { blocks: {}, error: `每天最多可设置 ${MAX_DAY_SEGMENTS} 个录像时段` };
+    const ranges: [number, number][] = [];
     const segments = [];
     for (let index = 0; index < day.segments.length; index += 1) {
       const segment = day.segments[index]!;
@@ -504,6 +507,12 @@ function buildRecordPlan(values: FormValues): BuildResult {
           error: `周${day.weekDayNum} 第 ${index + 1} 个时段的时刻格式不对（应为 HH:MM 或 HH:MM:SS）`
         };
       }
+      const from = start.hour * 3600 + start.min * 60 + start.sec;
+      const to = stop.hour * 3600 + stop.min * 60 + stop.sec;
+      const label = `周${day.weekDayNum} 第 ${index + 1} 个时段`;
+      if (from >= to) return { blocks: {}, error: `${label}的结束时间须晚于开始时间` };
+      if (ranges.some(([left, right]) => from < right && to > left)) return { blocks: {}, error: `${label}与其他时段重叠` };
+      ranges.push([from, to]);
       segments.push({
         startHour: start.hour,
         startMin: start.min,

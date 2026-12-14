@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
-import { ref } from "vue";
+import { ref, type RenderFunction } from "vue";
 import { Input, Modal } from "@arco-design/web-vue";
+import type { ModalMethod } from "@arco-design/web-vue/es/modal/interface";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeviceConfigDrawer from "./DeviceConfigDrawer.vue";
 import { CONFIG_GROUPS } from "./deviceConfigGroups";
@@ -1394,6 +1395,17 @@ describe("通道配置工作区的草稿隔离", () => {
     );
   });
 
+  function mockConfirm() {
+    return vi.spyOn(Modal as ModalMethod, "confirm").mockReturnValue({ close: vi.fn(), update: vi.fn() });
+  }
+
+  function acceptDialogs() {
+    mockConfirm().mockImplementation(options => {
+      options.onOk?.();
+      return { close: vi.fn(), update: vi.fn() };
+    });
+  }
+
   function workspaceDrawer() {
     return mountDrawer({
       embedded: true,
@@ -1411,6 +1423,235 @@ describe("通道配置工作区的草稿隔离", () => {
     expect(wrapper.find(".dcg-nav").exists()).toBe(false);
     expect(wrapper.find(".dcg-params-head").exists()).toBe(false);
     expect(api.getChannelVideoParams).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("工作区使用系统开关，关闭计划后码流不可改，重新开启恢复原值", async () => {
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.setProps({ activeGroupKey: "record-plan" });
+    const toggle = wrapper.get("[data-testid='dcg-field-recordEnable'] .arco-switch");
+    const main = wrapper.get("[data-testid='dcg-field-streamNumber'] button");
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(main.attributes("disabled")).toBeDefined();
+    await toggle.trigger("click");
+    expect(main.attributes("disabled")).toBeUndefined();
+    expect(wrapper.vm.dirtyCount).toBe(0);
+    wrapper.unmount();
+  });
+
+  it("向工作区暴露当前页回读状态和各组提示，底部只留还原和下发", async () => {
+    const wrapper = workspaceDrawer();
+    expect(wrapper.vm.reading).toBe(true);
+    await flushPromises();
+    expect(wrapper.vm.reading).toBe(false);
+    expect(wrapper.vm.observedAt).toBe("2026-09-19T02:10:00Z");
+    expect(wrapper.vm.groupHints).toMatchObject({ "alarm-report": "未返回", basic: "部分可用" });
+    expect(wrapper.find("[data-testid='dcg-read']").exists()).toBe(false);
+    expect(wrapper.get(".dcg-actions").text()).not.toContain("最近回读");
+    expect(wrapper.get(".dcg-actions").findAll("button")).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["type_absent", "accepted", "", "未返回"],
+    ["failed", "timeout", "", "超时"],
+    ["failed", "rejected", "该设备不支持此功能", "不支持"],
+    ["failed", "rejected", "请求失败", "读取失败"],
+    ["failed", "rejected", "不支持的参数格式", "读取失败"],
+    ["type_absent", "accepted", "设备未返回，可能不支持", "未返回"],
+    ["never_read", "", "", "未读取"]
+  ])("区分 %s / %s / %s，仅展示一次空态", async (state, status, deviceError, hint) => {
+    const response = deviceConfigOk([], ["BasicParam"]);
+    Object.assign(response.data.reconcile, { state, status, deviceError });
+    api.getChannelDeviceConfigs.mockResolvedValue(response);
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    expect(wrapper.vm.groupHints.basic).toBe(hint);
+    expect(wrapper.get("[data-testid='dcg-empty']").text()).toContain(hint);
+    expect(wrapper.find(".dcg-reconcile, .dcg-notice, .dcg-row, .dcg-error").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='dcg-apply']").attributes("disabled")).toBeDefined();
+    if (state === "type_absent") expect(wrapper.text()).not.toContain("不支持");
+    wrapper.unmount();
+  });
+
+  it("必填开关未返回时不允许用默认值拼出整块下发", async () => {
+    api.getChannelDeviceConfigs.mockResolvedValue(
+      deviceConfigOk([{ configType: "AlarmReport", payload: { motionDetection: 0 } }])
+    );
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.setProps({ activeGroupKey: "alarm-report" });
+    expect(wrapper.vm.groupHints["alarm-report"]).toBe("未返回");
+    expect(wrapper.find(".dcg-switch").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("重新读取超时即使附带旧快照也不清草稿或允许下发", async () => {
+    acceptDialogs();
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
+    const response = deviceConfigOk([{ configType: "BasicParam", payload: { name: "旧快照" } }]);
+    Object.assign(response.data.reconcile, { state: "failed", errorCode: "PTZ_RESPONSE_TIMEOUT" });
+    api.getChannelDeviceConfigs.mockResolvedValueOnce(response);
+    wrapper.vm.read();
+    await flushPromises();
+    expect(wrapper.vm.dirtyCount).toBe(1);
+    expect(wrapper.vm.groupHints.basic).toBe("超时");
+    expect(wrapper.get("[data-testid='dcg-apply']").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("离线时不允许借助缓存或已打开的确认框下发", async () => {
+    const confirm = mockConfirm();
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
+    await wrapper.get("[data-testid='dcg-apply']").trigger("click");
+    await wrapper.setProps({ online: false });
+    expect(wrapper.vm.groupHints.basic).toBe("离线");
+    expect(wrapper.get("[data-testid='dcg-empty']").text()).toContain("上线");
+    confirm.mock.calls[0][0].onOk?.();
+    wrapper.vm.apply();
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["切页", { activeGroupKey: "record-plan" }, { activeGroupKey: "basic" }],
+    ["离线", { online: false }, { online: true }],
+    ["关窗", { visible: false }, { visible: true }],
+    ["权限撤回", { canApply: false }, { canApply: true }],
+    ["切通道", { channelId: 3540 }, { channelId: 3539 }]
+  ] as const)("确认期间%s后恢复，销毁弹框且旧回调无效", async (_, leave, back) => {
+    const close = vi.fn();
+    const confirm = mockConfirm().mockReturnValue({ close, update: vi.fn() });
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
+    wrapper.vm.apply();
+    const options = confirm.mock.calls[0][0];
+    await wrapper.setProps(leave);
+    await wrapper.setProps(back);
+    await flushPromises();
+    options.onOk?.();
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it("确认框去重，取消或卸载后旧回调不再生效", async () => {
+    const close = vi.fn();
+    const confirm = mockConfirm().mockReturnValue({ close, update: vi.fn() });
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
+    wrapper.vm.apply();
+    wrapper.vm.apply();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(wrapper.vm.busy).toBe(true);
+    confirm.mock.calls[0][0].onCancel?.();
+    expect(wrapper.vm.busy).toBe(false);
+    wrapper.vm.apply();
+    confirm.mock.calls[0][0].onOk?.();
+    wrapper.unmount();
+    confirm.mock.calls[1][0].onOk?.();
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("基本参数先列目标、范围、单位和本页差异，取消保留草稿", async () => {
+    const confirm = mockConfirm();
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
+    const count = wrapper.get("[data-testid='dcg-field-heartBeatCount'] input");
+    await count.setValue("5");
+    await count.trigger("blur");
+    await wrapper.get("[data-testid='dcg-apply']").trigger("click");
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    const options = confirm.mock.calls[0][0];
+    const content = mount({ render: options.content as RenderFunction });
+    for (const text of [
+      "目标设备",
+      "37010301021180000007",
+      "设备级回读",
+      "通道级下发",
+      "前置摄像头",
+      "整台设备",
+      "其他通道",
+      "原名称",
+      "新名称",
+      "3 次",
+      "5 次",
+      "仅下发「基本参数」"
+    ]) {
+      expect(content.text()).toContain(text);
+    }
+    content.unmount();
+    options.onCancel?.();
+    expect(wrapper.vm.dirtyCount).toBe(2);
+    await wrapper.get("[data-testid='dcg-reset']").trigger("click");
+    expect(wrapper.vm.dirtyCount).toBe(2);
+    confirm.mock.calls[1][0].onOk?.();
+    expect(wrapper.vm.dirtyCount).toBe(0);
+    wrapper.unmount();
+  });
+
+  it("缺少可选预录不显示可写控件，零秒是有效值，只下发本页有事实的字段", async () => {
+    const confirm = mockConfirm();
+    api.getChannelDeviceConfigs.mockResolvedValue(
+      deviceConfigOk([
+        { configType: "VideoAlarmRecord", payload: { recordEnable: 1, streamNumber: 0, recordTime: 0 } },
+        { configType: "BasicParam", payload: { name: "原名称" } }
+      ])
+    );
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.get("[data-testid='dcg-field-name'] input").setValue("其他草稿");
+    await wrapper.setProps({ activeGroupKey: "alarm-record" });
+    const missing = wrapper.get("[data-testid='dcg-field-preRecordTime']");
+    expect(missing.text()).toContain("未返回");
+    expect(missing.find("input, button").exists()).toBe(false);
+    const delay = wrapper.get("[data-testid='dcg-field-recordTime'] input");
+    await delay.setValue("10");
+    await delay.trigger("blur");
+    api.applyChannelDeviceConfigs.mockResolvedValue({ code: 0, data: {} });
+    wrapper.vm.apply();
+    const options = confirm.mock.calls[0][0];
+    const content = mount({ render: options.content as RenderFunction });
+    for (const text of ["目标通道", "前置摄像头", "通道级", "0 秒", "10 秒"]) expect(content.text()).toContain(text);
+    expect(content.text()).not.toContain("其他草稿");
+    content.unmount();
+    options.onOk?.();
+    expect(api.applyChannelDeviceConfigs.mock.calls[0][1]).toEqual({
+      videoAlarmRecord: { recordEnable: 1, streamNumber: 0, recordTime: 10 }
+    });
+    wrapper.unmount();
+  });
+
+  it("录像码流分段选择，周计划独占一行，确认按天展示到秒，切页后旧确认失效", async () => {
+    const confirm = mockConfirm();
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.setProps({ activeGroupKey: "record-plan" });
+    const streams = wrapper.get("[data-testid='dcg-field-streamNumber']").findAll("button");
+    expect(streams).toHaveLength(4);
+    await streams[1].trigger("click");
+    expect(wrapper.find(".is-schedules .dcg-row-label").exists()).toBe(false);
+    wrapper
+      .getComponent({ name: "DeviceConfigWeekPlan" })
+      .vm.$emit("update:modelValue", [{ weekDayNum: 2, segments: [{ start: "08:10:02", stop: "16:00:05" }] }]);
+    await wrapper.get("[data-testid='dcg-apply']").trigger("click");
+    const options = confirm.mock.calls[0][0];
+    const content = mount({ render: options.content as RenderFunction });
+    for (const text of ["主码流", "子码流 1", "周二", "08:10:02", "16:00:05"]) expect(content.text()).toContain(text);
+    content.unmount();
+    await wrapper.setProps({ activeGroupKey: "basic" });
+    options.onOk?.();
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -1480,7 +1721,7 @@ describe("通道配置工作区的草稿隔离", () => {
     await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新名称");
     expect((wrapper.vm as any).dirtyCount).toBe(1);
     await wrapper.setProps({ activeGroupKey: "record-plan" });
-    await wrapper.get("[data-testid='dcg-read']").trigger("click");
+    wrapper.vm.read();
     await flushPromises();
     expect((wrapper.vm as any).dirtyCount).toBe(1);
     await wrapper.setProps({ activeGroupKey: "basic" });
@@ -1500,6 +1741,7 @@ describe("通道配置工作区的草稿隔离", () => {
   });
 
   it("下发后的新编辑不会被自动回读覆盖", async () => {
+    acceptDialogs();
     vi.useFakeTimers();
     const wrapper = workspaceDrawer();
     try {
@@ -1525,6 +1767,7 @@ describe("通道配置工作区的草稿隔离", () => {
   });
 
   it("连续下发不同分组时，自动回读同时跟踪尚未完成的分组", async () => {
+    acceptDialogs();
     vi.useFakeTimers();
     const wrapper = workspaceDrawer();
     try {
@@ -1566,6 +1809,7 @@ describe("通道配置工作区的草稿隔离", () => {
   });
 
   it("关闭工作区后才收到下发应答，不再启动后台回读", async () => {
+    acceptDialogs();
     vi.useFakeTimers();
     const wrapper = workspaceDrawer();
     try {
@@ -1596,12 +1840,12 @@ describe("通道配置工作区的草稿隔离", () => {
     await flushPromises();
     api.getChannelDeviceConfigs.mockClear();
     await wrapper.get("[data-testid='dcg-field-name'] input").setValue("本地草稿");
-    await wrapper.get("[data-testid='dcg-read']").trigger("click");
+    wrapper.vm.read();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(api.getChannelDeviceConfigs).not.toHaveBeenCalled();
     (confirm.mock.calls[0][0] as any).onCancel?.();
     expect((wrapper.get("[data-testid='dcg-field-name'] input").element as HTMLInputElement).value).toBe("本地草稿");
-    await wrapper.get("[data-testid='dcg-read']").trigger("click");
+    wrapper.vm.read();
     await (confirm.mock.calls[1][0] as any).onOk();
     await flushPromises();
     expect(api.getChannelDeviceConfigs).toHaveBeenCalledTimes(1);

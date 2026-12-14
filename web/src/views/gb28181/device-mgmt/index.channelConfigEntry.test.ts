@@ -36,15 +36,17 @@ describe("通道配置入口契约", () => {
     expect(source).not.toContain("channel-config-tabs");
   });
 
-  it("标题保留当前列表顺序的上下一路切换，切换前检查草稿", () => {
+  it("标题下拉框受控，前后切换和直选使用同一入口", () => {
     expect(source).toContain('data-testid="channel-config-prev"');
     expect(source).toContain('data-testid="channel-config-next"');
     expect(squash(source)).toContain("channels.value.findIndex(item=>item.id===current.id)");
-    const step = source.slice(
-      source.indexOf("async function stepChannelOperation"),
-      source.indexOf("async function prepareMaintenance")
+    const picker = source.slice(
+      source.indexOf('data-testid="channel-config-select"'),
+      source.indexOf('data-testid="channel-config-prev"')
     );
-    expect(step.indexOf("beforeLeave()")).toBeLessThan(step.indexOf("channelOperationTarget.value = next"));
+    expect(picker).toContain(':model-value="channelOperationTarget.id"');
+    expect(picker).toContain('@change="switchChannelOperation"');
+    expect(source).toContain("switchChannelOperation(next.id)");
   });
 
   it("让播放码流下拉框与卡片上的其他配置下拉框保持一致宽度", () => {

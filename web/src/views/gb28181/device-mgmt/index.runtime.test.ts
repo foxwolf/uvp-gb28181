@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
+import { Modal } from "@arco-design/web-vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as maplibreMock from "maplibre-gl";
 import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
@@ -443,12 +444,22 @@ const passthroughStub = {
  *   teleport 摊成一对注释，内容根本不渲染）。视频小窗是 Teleport 进 MapLibre popup 的，
  *   要断言里面的按钮就必须打开真实 teleport。
  */
-function mountPage(options: { teleport?: boolean } = {}) {
+function mountPage(options: { teleport?: boolean; workspace?: boolean } = {}) {
   return mount(DeviceMgmt, {
     shallow: true,
     global: {
       stubs: {
         ...(options.teleport ? { teleport: false } : {}),
+        ...(options.workspace
+          ? {
+              ChannelConfigWorkspace: false,
+              DeviceConfigDrawer: {
+                setup: () => ({ dirtyCount: 1, dirtyGroups: ["basic"] }),
+                template: "<div/>"
+              },
+              "a-button-group": passthroughStub
+            }
+          : {}),
         DirectoryPanel: {
           name: "DirectoryPanel",
           props: ["modelValue", "resourceFilter", "selectedDeviceId"],
@@ -749,6 +760,48 @@ describe("device-mgmt round-2 修复回归", () => {
     expect(channel.alias).toBe("原别名");
     expect(modal.attributes("visible")).toBe("true");
     expect(modal.get<HTMLInputElement>('[label="通道别名"] input').element.value).toBe("新别名");
+    wrapper.unmount();
+  });
+
+  it("直选、前后翻页共用草稿确认，取消保留通道，放弃后仍在原功能", async () => {
+    user.account.permissions = ["gb28181:device:view", "gb28181:ptz:view", "gb28181:ptz:control"];
+    const list = [31, 12, 20].map(id => ({ ...coordinatedChannel, id, deviceId: `device-${id}`, name: `通道${id}` }));
+    api.listChannels.mockResolvedValue(okList(3, list));
+    const wrapper = mountPage({ workspace: true });
+    await flushPromises();
+    await wrapper.get('[data-asset-kind="channel"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="通道操作"]').trigger("click");
+    await flushPromises();
+    const picker = () => wrapper.get(".channel-config-title").getComponent({ name: "ASelect" });
+    const workspace = () => wrapper.getComponent({ name: "ChannelConfigWorkspace" });
+    await wrapper.get('[data-testid="channel-nav-basic"]').trigger("click");
+    const original = workspace().element;
+    const confirm = vi.mocked(Modal.confirm);
+    picker().vm.$emit("change", 31);
+    expect(confirm).not.toHaveBeenCalled();
+    picker().vm.$emit("change", 20);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    confirm.mock.calls[0][0].onCancel?.();
+    await flushPromises();
+    expect(workspace().element).toBe(original);
+    expect(picker().props("modelValue")).toBe(31);
+    for (const [action, id] of [
+      ["select", 20],
+      ["next", 31],
+      ["prev", 20]
+    ] as const) {
+      confirm.mockClear();
+      if (action === "select") picker().vm.$emit("change", id);
+      else await wrapper.get(`[data-testid="channel-config-${action}"]`).trigger("click");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(workspace().props("channelId")).not.toBe(id);
+      confirm.mock.calls[0][0].onOk?.();
+      await flushPromises();
+      expect(workspace().props("channelId")).toBe(id);
+      expect(picker().props("modelValue")).toBe(id);
+      expect(wrapper.get('[data-testid="channel-nav-basic"]').attributes("aria-current")).toBe("page");
+    }
     wrapper.unmount();
   });
 

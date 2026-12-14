@@ -17,8 +17,8 @@
  *      ⛔ 不要让模板里出现 `activeGroup.key === 'video-param' ? a : b` 的判断散落各处 ——
  *         漏一处就会出现"读到的是 A 通道、下发的是 B 通道"这种最难查的错。
  */
-import { computed, onBeforeUnmount, reactive, ref, watch, type Component } from "vue";
-import { Modal } from "@arco-design/web-vue";
+import { computed, h, onBeforeUnmount, reactive, ref, watch, type Component } from "vue";
+import { Modal, Switch as ASwitch } from "@arco-design/web-vue";
 import {
   Camera,
   ChevronRight,
@@ -70,6 +70,7 @@ import {
   MAX_MASK_REGIONS,
   MAX_OSD_TEXT_ITEMS,
   MAX_OSD_TEXT_LENGTH,
+  WEEKDAY_LABELS,
   configGroupDefaults,
   findConfigGroup,
   type ConfigField,
@@ -951,7 +952,13 @@ let familyPollingTypes: string[] = [];
 let disposed = false;
 const dirtyGroups = computed(() => configGroups.value.filter(group => dirtyFieldCount(group.key) > 0).map(group => group.key));
 const dirtyCount = computed(() => configGroups.value.reduce((count, group) => count + dirtyFieldCount(group.key), 0));
-const busy = computed(() => familyApplying.value || videoApplying.value);
+const dismissApply = ref<() => void>();
+const busy = computed(() => !!dismissApply.value || familyApplying.value || videoApplying.value);
+watch(
+  [activeGroupKey, () => props.channelId, () => props.deviceCode, () => props.visible, () => props.online, () => props.canApply],
+  () => dismissApply.value?.(),
+  { flush: "sync" }
+);
 const familyEntries = ref<DeviceConfigEntry[]>([]);
 const familyAbsent = ref<string[]>([]);
 const familyReconcile = ref<VideoParamReconcile | null>(null);
@@ -961,6 +968,90 @@ const familyRegisteredVersion = ref("");
 const familyLoading = ref(false);
 const familyApplying = ref(false);
 const familyError = ref("");
+
+// 通道工作区每页对应一块。先看原始字段，避免解码时补出的 0 / false 被当成设备事实。
+function missingFields(group: ConfigGroup) {
+  const payload = familyEntries.value.find(entry => group.configTypes.includes(entry.configType))?.payload;
+  return group.fields.filter(field => {
+    const value = payload?.[field.key];
+    // Go 的空时段切片可序列化为 null，和没有返回录像计划块含义不同。
+    if (field.kind === "schedules") return value !== null && !Array.isArray(value);
+    return value == null || String(value).trim() === "";
+  });
+}
+
+function groupHint(group: ConfigGroup) {
+  const status = familyGroupStatus[group.key];
+  if (!status) return familyLoading.value ? "读取中" : "未读取";
+  const result = status.reconcile;
+  if (result?.state === "pending" && !result.derivedFromApply) return "读取中";
+  if (result?.state === "failed" || result?.state === "type_absent") {
+    const reason = [result.status, result.errorCode, result.deviceError, result.errorMessage, status.error].join(" ");
+    if (/timeout|timed[ _-]?out|超时/i.test(reason)) return "超时";
+    // 未携带配置块、参数格式错误都不能证明设备不支持整项功能。
+    const unsupportedCode = /^(?:DEVICE_|COMMAND_|FEATURE_)?(?:UNSUPPORTED|NOT_SUPPORTED)$/i;
+    const unsupportedReply = /^(?:(?:该|当前|本)?设备)?(?:暂)?不支持(?:该功能|此功能|该配置|该命令|该配置类型)?[。！!]?$/;
+    const reply = result.deviceError?.trim() ?? "";
+    if (
+      unsupportedCode.test(result.errorCode ?? "") ||
+      unsupportedCode.test(reply) ||
+      unsupportedReply.test(reply) ||
+      reply === `不支持${group.label}`
+    )
+      return "不支持";
+    if (result.state === "failed") return "读取失败";
+    return "未返回";
+  }
+  if (result?.state === "never_read") return "未读取";
+  const missing = missingFields(group);
+  if (!missing.length) return "";
+  if (missing.length === group.fields.length || missing.some(field => group.key !== "basic" && field.kind !== "slider")) {
+    return "未返回";
+  }
+  return "部分可用";
+}
+
+const groupHints = computed<Record<string, string>>(() => {
+  const hints: Record<string, string> = {};
+  if (props.externalNavigation) {
+    for (const group of configGroups.value) {
+      const hint = props.online ? groupHint(group) : "离线";
+      if (hint) hints[group.key] = hint;
+    }
+  }
+  return hints;
+});
+const workspaceMissing = computed(() =>
+  props.externalNavigation ? missingFields(activeGroup.value).map(field => field.key) : []
+);
+const workspaceEmpty = computed(() => {
+  const label = activeGroup.value.label;
+  switch (groupHints.value[activeGroupKey.value]) {
+    case "离线":
+      return ["当前通道离线", "通道上线后再试，或切换到在线通道。"];
+    case "读取中":
+      return ["正在读取设备配置…"];
+    case "未读取":
+      return [`尚未读取「${label}」`, "请从页头读取设备配置后再编辑。"];
+    case "超时":
+      return [`读取${label}超时`, "请重新读取，若仍超时，请检查设备连接。"];
+    case "不支持":
+      return [`当前设备明确不支持${label}`, "请切换通道或选择其他配置。"];
+    case "未返回":
+      return [`设备未返回完整的${label}配置`, "暂时无法确认设备是否支持该配置。请重新读取，或查看设备功能说明。"];
+    case "读取失败":
+      return [`${label}读取失败`, activeError.value || activeReconcile.value?.deviceError || "请检查设备连接后重新读取。"];
+    default:
+      return null;
+  }
+});
+const reading = computed(() => activeLoading.value || groupHints.value[activeGroupKey.value] === "读取中");
+const recordingDisabled = computed(
+  () =>
+    props.externalNavigation &&
+    ["record-plan", "alarm-record"].includes(activeGroupKey.value) &&
+    !boolValue(activeGroupKey.value, "recordEnable")
+);
 /**
  * `familyError` 归属的分组 key。
  *
@@ -1008,6 +1099,7 @@ function applyFamilyEntries(entries: DeviceConfigEntry[]) {
       dirtyFieldCount(group.key) &&
       replaceableDrafts[group.key] !== JSON.stringify(familyValues[group.key]);
     if (!preserveDraft) familyValues[group.key] = merged;
+    else for (const field of missingFields(group)) familyValues[group.key][field.key] = merged[field.key];
     familyBaseline[group.key] = { ...merged };
   }
 }
@@ -1123,6 +1215,7 @@ async function loadDeviceConfigs(refresh: boolean, configTypes: string[] = initi
     if (requestVersion !== familyRequestVersion) return;
     if (response.code !== 0 || !response.data) throw new Error(response.message || "读取设备配置失败");
     const data = response.data;
+    if (props.externalNavigation && data.refreshError) throw new Error(data.refreshError);
     const requested = new Set(requestedTypes);
     const entries = (data.list ?? []).filter(entry => requested.has(entry.configType));
     if (!props.externalNavigation || data.reconcile?.state !== "pending") {
@@ -1145,8 +1238,12 @@ async function loadDeviceConfigs(refresh: boolean, configTypes: string[] = initi
         freshness: String(data.freshness ?? "")
       };
     }
-    if (!props.externalNavigation || data.reconcile?.state !== "pending") applyFamilyEntries(entries);
-    if (data.refreshOperationId && !polling) scheduleFamilyPoll(requestedTypes);
+    if (!props.externalNavigation || requestedGroups.every(group => ["", "部分可用"].includes(groupHint(group)))) {
+      applyFamilyEntries(entries);
+    }
+    if (!polling && (data.refreshOperationId || (props.externalNavigation && data.reconcile?.state === "pending"))) {
+      scheduleFamilyPoll(requestedTypes);
+    }
   } catch (error) {
     if (requestVersion !== familyRequestVersion) return;
     familyError.value = readErrorMessage(error, "读取设备配置失败");
@@ -1186,7 +1283,17 @@ function scheduleFamilyPoll(configTypes: string[] = FAMILY_CONFIG_TYPES) {
       state => state === "read_ok" || state === "type_absent" || state === "mismatch" || state === "failed"
     );
     if (!settled && familyPollCount < 10) familyPollTimer = window.setTimeout(tick, 1500);
-    else clearFamilyPoll();
+    else {
+      if (props.externalNavigation && !settled) {
+        for (const group of configGroups.value) {
+          const status = familyGroupStatus[group.key];
+          if (group.configTypes.some(type => requestedTypes.includes(type)) && status?.reconcile?.state === "pending") {
+            status.reconcile = { state: "failed", status: "timeout" };
+          }
+        }
+      }
+      clearFamilyPoll();
+    }
   };
   familyPollTimer = window.setTimeout(tick, 1200);
 }
@@ -1288,18 +1395,48 @@ async function applyActiveGroupConfig() {
 /* ─────────────────────── 活动分组的读写入口 ─────────────────────── */
 
 function resetActiveGroup() {
-  if (activeIsVideo.value) resetVideoDraft();
+  if (props.externalNavigation) {
+    if (!activeDirtyCount.value || activeApplying.value || activeLoading.value) return;
+    const { key, label } = activeGroup.value;
+    const channelId = props.channelId;
+    Modal.confirm({
+      title: "还原本页修改？",
+      content: `「${label}」将恢复到最近一次回读值，其他页面的草稿不受影响。`,
+      okText: "确认还原",
+      cancelText: "继续编辑",
+      onOk: () => {
+        if (disposed || !props.visible || channelId !== props.channelId || key !== activeGroupKey.value) return;
+        resetGroup(key);
+        if (familyGroupStatus[key]) familyGroupStatus[key].error = "";
+      }
+    });
+  } else if (activeIsVideo.value) resetVideoDraft();
   else resetGroup(activeGroupKey.value);
 }
 
 function readActiveGroup() {
   const group = activeGroup.value;
   const isVideo = activeIsVideo.value;
-  const read = () => (isVideo ? loadVideoParams(true) : loadDeviceConfigs(true, group.configTypes));
+  const channelId = props.channelId;
+  const read = () => {
+    if (
+      props.externalNavigation &&
+      (disposed ||
+        !props.visible ||
+        channelId !== props.channelId ||
+        group.key !== activeGroupKey.value ||
+        !props.online ||
+        !props.canRead ||
+        reading.value ||
+        activeApplying.value)
+    )
+      return;
+    return isVideo ? loadVideoParams(true) : loadDeviceConfigs(true, group.configTypes);
+  };
   if (props.externalNavigation && activeDirtyCount.value) {
     Modal.confirm({
-      title: "重新读取并覆盖本组修改？",
-      content: `「${group.label}」有未下发的修改，成功读取后将用设备值替换。`,
+      title: "重新读取本页配置？",
+      content: `「${group.label}」有未下发的修改，成功读取后将用设备值替换。其他页面的草稿不受影响。`,
       okText: "重新读取",
       cancelText: "继续编辑",
       onOk: read
@@ -1309,8 +1446,97 @@ function readActiveGroup() {
   void read();
 }
 
+function workspaceChanges() {
+  const key = activeGroupKey.value;
+  return activePendingChanges.value.flatMap(change => {
+    if (change.key === "schedules") {
+      const describeDay = (days: ConfigScheduleDay[], day: number) =>
+        days
+          .find(item => item.weekDayNum === day)
+          ?.segments.map(segment => `${segment.start}–${segment.stop}`)
+          .join("、") || "不录像";
+      const old = familyBaseline[key].schedules as ConfigScheduleDay[];
+      const current = schedulesValue(key, "schedules");
+      return WEEKDAY_LABELS.map((label, index) => ({
+        label: `周${label}`,
+        from: describeDay(old, index + 1),
+        to: describeDay(current, index + 1)
+      })).filter(day => day.from !== day.to);
+    }
+    const unit = activeFields.value.find(field => field.key === change.key)?.unit;
+    const suffix = unit ? ` ${unit}` : "";
+    return [
+      {
+        label: change.label,
+        from: change.from + suffix,
+        to: String(sv(key, change.key)).trim() ? change.to.trim() + suffix : "保留原值（不下发）"
+      }
+    ];
+  });
+}
+
+function confirmWorkspaceApply() {
+  const { key, label } = activeGroup.value;
+  const channelId = props.channelId;
+  const canSend = () =>
+    !disposed &&
+    props.visible &&
+    channelId &&
+    props.channelId === channelId &&
+    activeGroupKey.value === key &&
+    props.online &&
+    !workspaceEmpty.value &&
+    !familyFieldsDisabled.value &&
+    activeDirtyCount.value > 0;
+  if (dismissApply.value || !canSend()) return;
+  const device = key === "basic";
+  const channel = props.channelName || `通道 ${channelId}`;
+  const target = device
+    ? `目标设备　${[props.deviceName, props.deviceCode].filter(Boolean).join(" · ")}（设备级回读） · 目标通道　${channel}（通道级下发）`
+    : `目标通道　${channel}（通道级）`;
+  const snapshot = () => JSON.stringify([familyBaseline[key], familyValues[key]]);
+  const original = snapshot();
+  const changes = workspaceChanges();
+  // 每次确认只可消费一次。即便离线后恢复或切回原通道，旧回调也不能提交。
+  const release = () => {
+    if (dismissApply.value !== dismiss) return false;
+    dismissApply.value = undefined;
+    return true;
+  };
+  const dismiss = () => {
+    if (release()) dialog.close();
+  };
+  dismissApply.value = dismiss;
+  const dialog = Modal.confirm({
+    title: `下发${label}`,
+    width: 500,
+    bodyStyle: { maxHeight: "60vh", overflowY: "auto", overflowWrap: "anywhere" },
+    content: () =>
+      h("div", { style: { textAlign: "left", lineHeight: 1.8 } }, [
+        h("strong", target),
+        device && h("p", { style: { color: "rgb(var(--warning-6))" } }, "修改注册或心跳参数可能影响整台设备及其下的其他通道。"),
+        ...changes.map(item =>
+          h("div", { style: { padding: "8px 0", borderBottom: "1px solid var(--color-border-2)" } }, [
+            h("strong", item.label),
+            `　${item.from} → `,
+            h("strong", { style: { color: "rgb(var(--primary-6))" } }, item.to)
+          ])
+        ),
+        h("p", `仅下发「${label}」，其他页面的修改保留为草稿。`)
+      ]),
+    okText: "确认下发",
+    cancelText: "继续编辑",
+    onCancel: release,
+    onClose: release,
+    onOk: () => {
+      if (release() && canSend() && original === snapshot()) return applyGroupConfig(key);
+    }
+  });
+}
+
 function applyActiveGroup() {
-  if (activeIsVideo.value) void applyVideoParams();
+  if (props.externalNavigation) confirmWorkspaceApply();
+  else if (activeIsVideo.value) void applyVideoParams();
   else void applyActiveGroupConfig();
 }
 
@@ -1967,6 +2193,9 @@ defineExpose({
   dirtyCount,
   dirtyGroups,
   busy,
+  reading,
+  observedAt: activeObservedAt,
+  groupHints,
   selectGroup,
   selectStream,
   // 这三个入口按**当前分组**走对应通道：外部（播放控制台标签页的按钮）不需要知道
@@ -2040,6 +2269,7 @@ defineExpose({
 
 onBeforeUnmount(() => {
   disposed = true;
+  dismissApply.value?.();
   familyRequestVersion += 1;
   clearVideoPoll();
   clearFamilyPoll();
@@ -2666,8 +2896,18 @@ onBeforeUnmount(() => {
               </div>
             </template>
 
+            <div v-else-if="workspaceEmpty" class="dcg-workspace-empty" data-testid="dcg-empty" role="status">
+              <WifiOff v-if="!online" :size="30" />
+              <Info v-else :size="30" />
+              <strong>{{ workspaceEmpty[0] }}</strong>
+              <span v-if="workspaceEmpty[1]">{{ workspaceEmpty[1] }}</span>
+            </div>
             <template v-else>
-              <template v-if="activeIsReady">
+              <template v-if="externalNavigation">
+                <p v-if="activeError" class="dcg-error" data-testid="dcg-error">{{ activeError }}</p>
+                <p v-else-if="activeReconcile?.state === 'mismatch'" class="dcg-notice">{{ reconcileText }}</p>
+              </template>
+              <template v-else-if="activeIsReady">
                 <div class="dcg-reconcile" :class="`is-${reconcileTone}`" data-testid="dcg-reconcile">
                   <span class="dcg-reconcile-dot" />
                   <span>{{ reconcileText }}</span>
@@ -2737,17 +2977,42 @@ onBeforeUnmount(() => {
                   v-for="field in primaryFields"
                   :key="field.key"
                   class="dcg-row"
-                  :class="{ 'is-schedules': field.kind === 'schedules', 'is-switch': field.kind === 'switch' }"
+                  :class="{
+                    'is-schedules': field.kind === 'schedules',
+                    'is-switch': field.kind === 'switch',
+                    'is-record-control': externalNavigation && ['recordEnable', 'streamNumber'].includes(field.key)
+                  }"
                   :data-testid="`dcg-field-${field.key}`"
                 >
-                  <span class="dcg-row-label">{{ field.label }}</span>
+                  <span v-if="!externalNavigation || field.kind !== 'schedules'" class="dcg-row-label">{{ field.label }}</span>
                   <!-- ⛔ 没有设备事实时不给控件：空白模板上的数字会被当成设备值，改一下还能下发 -->
-                  <div v-if="activeGroupFactsMissing" class="dcg-row-control">
+                  <span v-if="workspaceMissing.includes(field.key)" class="dcg-missing-field"
+                    >设备未返回，暂不可编辑，下发时保留原值</span
+                  >
+                  <div v-else-if="activeGroupFactsMissing" class="dcg-row-control">
                     <span class="dcg-row-unknown" :data-testid="`dcg-field-unknown-${field.key}`">—</span>
                   </div>
                   <div v-else class="dcg-row-control">
+                    <div
+                      v-if="externalNavigation && field.key === 'streamNumber'"
+                      class="dcg-segment"
+                      role="group"
+                      :aria-label="field.label"
+                    >
+                      <a-button
+                        v-for="option in field.options"
+                        :key="option.value"
+                        html-type="button"
+                        type="text"
+                        :class="{ 'is-on': textValue(activeGroup.key, field.key) === option.value }"
+                        :aria-pressed="textValue(activeGroup.key, field.key) === option.value"
+                        :disabled="familyFieldsDisabled || recordingDisabled"
+                        @click="setSv(activeGroup.key, field.key, option.value)"
+                        >{{ option.label }}</a-button
+                      >
+                    </div>
                     <a-select
-                      v-if="field.kind === 'select'"
+                      v-else-if="field.kind === 'select'"
                       class="dcg-select"
                       :model-value="textValue(activeGroup.key, field.key)"
                       size="small"
@@ -2789,10 +3054,18 @@ onBeforeUnmount(() => {
                       :unit="field.unit"
                       :label="field.label"
                       :placeholder="field.optional ? '未设置' : ''"
-                      :disabled="familyFieldsDisabled"
+                      :disabled="familyFieldsDisabled || recordingDisabled"
                       @update:model-value="setSv(activeGroup.key, field.key, $event)"
                     />
 
+                    <a-switch
+                      v-else-if="externalNavigation && field.kind === 'switch'"
+                      size="small"
+                      :aria-label="field.label"
+                      :model-value="boolValue(activeGroup.key, field.key)"
+                      :disabled="familyFieldsDisabled"
+                      @update:model-value="setSv(activeGroup.key, field.key, $event)"
+                    />
                     <a-button
                       v-else-if="field.kind === 'switch'"
                       html-type="button"
@@ -2833,7 +3106,7 @@ onBeforeUnmount(() => {
                     <DeviceConfigWeekPlan
                       v-else-if="field.kind === 'schedules'"
                       :model-value="schedulesValue(activeGroup.key, field.key)"
-                      :disabled="familyFieldsDisabled"
+                      :disabled="familyFieldsDisabled || recordingDisabled"
                       @update:model-value="setSchedules(activeGroup.key, field.key, $event)"
                     />
 
@@ -3029,7 +3302,18 @@ onBeforeUnmount(() => {
            两套 testid 会让所有既有用例都得写两遍。
       -->
       <footer v-if="navSide" class="dcg-actions" data-testid="dcg-actions">
-        <span class="dcg-actions__meta">
+        <span v-if="externalNavigation" class="dcg-actions__meta" aria-live="polite">
+          <template v-if="activeApplying">正在下发…</template>
+          <template v-else-if="activeReconcile?.state === 'pending' && !workspaceEmpty">等待设备回读…</template>
+          <span v-else-if="activeDirtyCount" class="dcg-actions__dirty">{{ activeDirtyCount }} 项未下发</span>
+          <template v-else-if="!workspaceEmpty && !activeError && activeReconcile?.state !== 'mismatch'"
+            >当前配置与回读一致</template
+          >
+          <span v-if="dirtyGroups.length > Number(!!activeDirtyCount)"
+            >另有 {{ dirtyGroups.length - Number(!!activeDirtyCount) }} 页未下发</span
+          >
+        </span>
+        <span v-else class="dcg-actions__meta">
           <template v-if="activeObservedAt">最近回读 {{ activeObservedAt }}</template>
           <template v-else>尚未从设备回读</template>
           <span v-if="activeDirtyCount > 0" class="dcg-actions__dirty">{{ activeDirtyCount }} 项未下发</span>
@@ -3056,9 +3340,10 @@ onBeforeUnmount(() => {
             @click="resetActiveGroup"
           >
             <template #icon><RotateCcw :size="13" /></template>
-            还原
+            {{ externalNavigation ? "还原本页" : "还原" }}
           </a-button>
           <a-button
+            v-if="!externalNavigation"
             html-type="button"
             type="outline"
             class="dcg-btn is-read"
@@ -3078,7 +3363,7 @@ onBeforeUnmount(() => {
             data-testid="dcg-apply"
             :title="footerHint('apply')"
             :loading="activeApplying"
-            :disabled="activeLoading || !activeDirtyCount || !canApply"
+            :disabled="activeLoading || !activeDirtyCount || !canApply || !!workspaceEmpty"
             @click="applyActiveGroup"
           >
             <template #icon><Send :size="13" /></template>
@@ -3505,11 +3790,6 @@ onBeforeUnmount(() => {
  *    数值框 76px），嵌入态只微调间距。 */
 .dcg-window--embedded :deep(.cfg-slider) {
   gap: 7px;
-  max-width: 360px;
-}
-
-/* 文本类字段（设备名称等）与滑杆组取同一右边界，避免一行短一行长。 */
-.dcg-window--embedded .dcg-row-control > .dcg-input {
   max-width: 360px;
 }
 
@@ -4971,13 +5251,46 @@ body[arco-theme="dark"] .dcg-segment button.arco-btn[type="button"]:not(.is-on, 
   grid-template-columns: minmax(0, 1fr);
 }
 .dcg-window--external .dcg-params-body {
-  padding: 18px 22px;
+  padding: 6px 22px 12px;
+}
+.dcg-workspace-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--uvp-text-secondary);
+  text-align: center;
+
+  strong {
+    font-size: 16px;
+    color: var(--uvp-text-primary);
+  }
+}
+.dcg-missing-field {
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
+}
+.dcg-window--external .dcg-row.is-record-control {
+  display: inline-flex;
+  gap: 10px;
+  margin: 0 24px 6px 0;
+  vertical-align: middle;
+}
+.dcg-window--external .dcg-segment button.arco-btn[type="button"] {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
 }
 .dcg-window--external .dcg-row.is-schedules {
   grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 480px;
 
-  .dcg-row-label {
-    text-align: left;
+  .dcg-row-control {
+    display: block;
+    width: 100%;
   }
 }
 </style>

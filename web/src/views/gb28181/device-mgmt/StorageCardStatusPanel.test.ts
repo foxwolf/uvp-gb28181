@@ -259,7 +259,17 @@ describe("StorageCardStatusPanel", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("设备未安装存储卡");
+    expect(wrapper.emitted("hintChange")?.at(-1)).toEqual(["未装卡"]);
     expect(wrapper.find("[data-testid='storage-error']").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("通道工作区无卡时说明如何恢复，仍可重新查询", async () => {
+    api.getChannelStorageCards.mockResolvedValue(cardsResponse({ freshness: "fresh" }));
+    const wrapper = mountPanel({ showPicker: false });
+    await flushPromises();
+    expect(wrapper.get("[data-testid='storage-card-empty']").text()).toContain("安装存储卡后");
+    expect(wrapper.get("[data-testid='storage-refresh']").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -269,6 +279,41 @@ describe("StorageCardStatusPanel", () => {
     await flushPromises();
     expect(wrapper.get("[data-testid='storage-card-empty']").text()).toContain("尚未读取");
     expect(wrapper.text()).not.toContain("设备未安装存储卡");
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["timeout", "", "超时"],
+    ["pending", "", "超时"],
+    ["rejected", "DEVICE_UNSUPPORTED", "不支持"],
+    ["rejected", "PROTOCOL_INVALID_RESPONSE", "查询失败"]
+  ])("操作 %s %s 时不把缓存的空列表当成未装卡", async (status, errorCode, hint) => {
+    vi.useFakeTimers();
+    api.getChannelStorageCards
+      .mockResolvedValueOnce(cardsResponse())
+      .mockResolvedValueOnce(cardsResponse({ refreshOperationId: "sc-op-1" }))
+      .mockResolvedValue(cardsResponse({ freshness: "fresh" }));
+    api.getPtzOperation.mockResolvedValue({ code: 0, data: { status, errorCode } });
+    const wrapper = mountPanel({ showPicker: false });
+    await flushPromises();
+    await wrapper.get("[data-testid='storage-refresh']").trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(13000);
+    await flushPromises();
+    expect(wrapper.text()).toContain(hint);
+    expect(wrapper.text()).not.toContain("设备未安装存储卡");
+    expect(wrapper.emitted("hintChange")?.at(-1)).toEqual([hint]);
+    wrapper.unmount();
+  });
+
+  it("离线时仍能看缓存，说明格式化权限并禁止主动查询", async () => {
+    const wrapper = await mountWithCard(
+      {},
+      { showPicker: false, canFormat: false, channelOptions: [{ ...option(1), online: false }] }
+    );
+    expect(wrapper.get("[data-testid='storage-refresh']").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("没有存储卡格式化权限");
+    expect(wrapper.text()).toContain("离线");
     wrapper.unmount();
   });
 

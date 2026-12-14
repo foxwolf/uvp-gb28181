@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { Empty as AEmpty } from "@arco-design/web-vue";
 import { Eraser, HardDrive, RefreshCcw } from "@lucide/vue";
 import { getChannelStorageCards, getPtzOperation, type PTZResourceFreshness, type StorageCard } from "@/api/gb28181";
 import FactChannelPicker from "./FactChannelPicker.vue";
@@ -46,7 +47,10 @@ const props = defineProps<{
   showPicker?: boolean;
 }>();
 
-const emit = defineEmits<{ (event: "update:channelId", value: number | null): void }>();
+const emit = defineEmits<{
+  (event: "update:channelId", value: number | null): void;
+  (event: "hintChange", value: string): void;
+}>();
 
 const cards = ref<StorageCard[]>([]);
 const freshness = ref<PTZResourceFreshness>("unknown");
@@ -123,12 +127,12 @@ function operationSettled(status: string | undefined) {
  * ⛔ 不带 refresh 时是「静默重读」（打开本页 / 轮询收尾），不点亮按钮转圈 ——
  *    否则切个通道就闪一下「查询中」，看起来像用户在等一件没发生的事。
  */
-async function load(channelId = props.channelId, refresh = false) {
-  if (!props.canView || !channelId) return;
+async function load(channelId = props.channelId, refresh = false, operationError = "") {
+  if (!props.canView || !channelId || (refresh && !channelOnline.value)) return;
   clearPolling();
   const currentGeneration = generation;
-  if (refresh) pending.value = true;
-  error.value = "";
+  pending.value = refresh || !!operationError;
+  error.value = operationError;
   try {
     const response = await getChannelStorageCards(channelId, refresh);
     if (isStale(channelId, currentGeneration)) return;
@@ -136,7 +140,7 @@ async function load(channelId = props.channelId, refresh = false) {
     cards.value = response.data.list || [];
     freshness.value = response.data.freshness || "unknown";
     loaded.value = true;
-    if (response.data.refreshError) error.value = response.data.refreshError;
+    if (response.data.refreshError) error.value = [operationError, response.data.refreshError].filter(Boolean).join("；");
     const operationId = response.data.refreshOperationId;
     if (refresh && operationId) {
       schedulePoll(channelId, operationId, 0, currentGeneration);
@@ -144,7 +148,7 @@ async function load(channelId = props.channelId, refresh = false) {
     }
   } catch (loadError: any) {
     if (isStale(channelId, currentGeneration)) return;
-    error.value = loadError?.message || "查询存储卡状态失败";
+    error.value = [operationError, loadError?.message || "查询存储卡状态失败"].filter(Boolean).join("；");
   }
   pending.value = false;
 }
@@ -161,7 +165,11 @@ function schedulePoll(channelId: number, operationId: string, attempt: number, c
       const response = await getPtzOperation(channelId, operationId);
       settled = operationSettled(response.data?.status);
       if (settled && response.data?.status !== "accepted") {
-        operationError = response.data?.errorMessage || response.data?.errorCode || "存储卡状态查询失败";
+        const { status, errorCode, errorMessage } = response.data;
+        if (status === "timeout") operationError = "查询存储卡超时，请重新查询。";
+        else if (status === "rejected" && /^(?:DEVICE_|COMMAND_)?(?:UNSUPPORTED|NOT_SUPPORTED)$/i.test(errorCode || "")) {
+          operationError = "当前设备不支持存储卡查询。";
+        } else operationError = errorMessage || errorCode || "存储卡状态查询失败";
       }
     } catch {
       // 读 operation 失败按「未终态」处理，继续退避重试；
@@ -169,11 +177,11 @@ function schedulePoll(channelId: number, operationId: string, attempt: number, c
     }
     if (isStale(channelId, currentGeneration)) return;
     if (settled || attempt >= STORAGE_CARD_POLL_DELAYS_MS.length - 1) {
-      const read = load(channelId, false);
+      if (!settled) operationError = "等待查询结果超时，请重新查询。";
+      const read = load(channelId, false, operationError);
       const readGeneration = generation;
       await read;
       if (isStale(channelId, readGeneration)) return;
-      error.value = [error.value, operationError].filter(Boolean).join("；");
       // ⛔ 只在**重读完列表之后**再决定要不要继续跟踪：那一步才拿到"设备刚报上来的
       //    卡状态"，在此之前 cards 里还是上一轮的事实，按它判断会过早收工。
       continueFormatWatch(channelId);
@@ -299,15 +307,24 @@ const hasChannel = computed(() => typeof props.channelId === "number" && props.c
  *    失败是可见的，误禁是不可见的。
  */
 const channelOnline = computed(() => props.channelOptions.find(option => option.value === props.channelId)?.online ?? true);
+const hint = computed(() => {
+  if (pending.value || !props.canView || !hasChannel.value) return "";
+  if (/超时|timeout|timed out/i.test(error.value)) return "超时";
+  if (/设备不支持存储卡查询|^DEVICE_UNSUPPORTED$/i.test(error.value)) return "不支持";
+  if (error.value) return "查询失败";
+  return loaded.value && freshness.value === "fresh" && !cards.value.length ? "未装卡" : "";
+});
+watch(hint, value => emit("hintChange", value), { immediate: true });
 const emptyText = computed(() => {
   if (pending.value) return "正在查询存储卡…";
+  if (hint.value === "未装卡") return "设备未安装存储卡。";
+  if (!channelOnline.value) return "通道离线，暂无可用的存储卡信息。";
   if (!loaded.value) return "尚未读取存储卡状态。";
   if (freshness.value === "unknown") return "尚未读取到存储卡状态，请向设备查询。";
-  if (freshness.value === "stale") return "暂无有效的存储卡状态，请重新向设备查询。";
-  return "设备未安装存储卡。";
+  return "暂无有效的存储卡状态，请重新向设备查询。";
 });
 const freshnessText = computed(() => {
-  if (error.value) return "查询失败";
+  if (error.value && !pending.value) return hint.value;
   // ⛔ 跟踪态排在 pending 之前：跟踪的每一轮本来就是一次查询，
   //    先报「正在查询存储卡」的话，整段观察窗里用户只会看到它在反复查询，
   //    看不出"这是在盯格式化进度"。
@@ -531,11 +548,19 @@ function formatCapacity(mb: number | null | undefined) {
           <p v-else class="storage-empty" data-testid="storage-capacity-unknown">设备未上报容量，无法判断已用空间。</p>
         </div>
       </div>
-      <p v-else class="storage-empty" data-testid="storage-card-empty">{{ emptyText }}</p>
+      <a-empty v-else-if="showPicker === false && !error" class="storage-blank" data-testid="storage-card-empty">
+        <template #image><HardDrive :size="30" /></template>
+        <template #default>
+          <strong>{{ emptyText }}</strong>
+          <p v-if="hint === '未装卡'">安装存储卡后，请重新查询容量和运行状态。</p>
+        </template>
+      </a-empty>
+      <p v-else-if="!error" class="storage-empty" data-testid="storage-card-empty">{{ emptyText }}</p>
+      <p v-if="cards.length && !canFormat && showPicker === false" class="storage-empty">当前账号没有存储卡格式化权限。</p>
 
       <p v-if="error" class="storage-error" data-testid="storage-error">{{ error }}</p>
 
-      <div class="storage-actions">
+      <div class="storage-actions" :class="{ 'is-empty': showPicker === false && !cards.length && !error }">
         <!--
           ⛔ 跟踪期间这个按钮**不能禁用**：观察窗的每一轮之间 pending 基本都是 true，
             禁用等于让用户在长达几十秒里既看不到进度、也停不掉跟踪、也没法自己查一次。
@@ -546,7 +571,9 @@ function formatCapacity(mb: number | null | undefined) {
           size="small"
           type="primary"
           :loading="pending && !formatWatching"
-          :disabled="!props.canView || !hasChannel || props.channelOptions.length === 0 || (pending && !formatWatching)"
+          :disabled="
+            !props.canView || !channelOnline || !hasChannel || props.channelOptions.length === 0 || (pending && !formatWatching)
+          "
           :title="!hasChannel ? '该设备下暂无通道，无法查询' : '向设备查询存储卡状态（A.2.4.14）'"
           data-testid="storage-refresh"
           @click="refreshManually"
@@ -554,7 +581,8 @@ function formatCapacity(mb: number | null | undefined) {
           <template #icon><RefreshCcw :size="13" /></template>
           {{ formatWatching ? "立即查询一次" : pending ? "查询中" : "向设备查询" }}
         </a-button>
-        <span class="storage-actions-hint">
+        <span v-if="!channelOnline" class="storage-actions-hint">通道离线，上线后可重新查询。</span>
+        <span v-else-if="cards.length || showPicker !== false || error" class="storage-actions-hint">
           {{
             formatWatching
               ? "正在自动跟踪格式化进度（每轮都是一次真实查询），手动查询会打断它"
@@ -597,6 +625,21 @@ function formatCapacity(mb: number | null | undefined) {
   background: var(--uvp-panel-bg);
   border: 1px solid var(--uvp-panel-border);
   border-radius: 12px;
+}
+.storage-blank {
+  padding: 36px 0 12px;
+  color: var(--uvp-text-secondary);
+}
+.storage-blank strong {
+  font-size: 15px;
+  color: var(--uvp-text-primary);
+}
+.storage-blank p {
+  margin: 8px 0 0;
+}
+.storage-actions.is-empty {
+  justify-content: center;
+  padding-bottom: 28px;
 }
 .storage-group-head {
   display: flex;

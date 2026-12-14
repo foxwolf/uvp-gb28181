@@ -248,6 +248,19 @@ describe("deviceConfigPayload 表单键 ↔ 协议块翻译", () => {
       expect(plan.schedules.map(day => day.weekDayNum)).toEqual([4]);
     });
 
+    it("拒绝起止颠倒、重叠和每日超过 8 段", () => {
+      const check = (segments: { start: string; stop: string }[]) =>
+        errorFor("record-plan", { recordEnable: true, streamNumber: "0", schedules: [{ weekDayNum: 1, segments }] });
+      expect(check([{ start: "10:00", stop: "08:00" }])).toContain("结束");
+      expect(
+        check([
+          { start: "10:00", stop: "12:00" },
+          { start: "09:00", stop: "10:05" }
+        ])
+      ).toContain("重叠");
+      expect(check(Array(9).fill({ start: "00:00", stop: "01:00" }))).toContain("8");
+    });
+
     it("星期重复 / 越界 / 时段格式错 一律拒发", () => {
       const base = { recordEnable: true, streamNumber: "0" };
       expect(

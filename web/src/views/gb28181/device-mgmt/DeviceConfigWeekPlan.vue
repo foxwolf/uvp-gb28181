@@ -1,835 +1,594 @@
 <script setup lang="ts">
-/**
- * DeviceConfigWeekPlan - 录像计划的「周几 → 时段」编辑器（`VideoRecordPlan/Schedule`）
- *
- * 形态：7 行（周一 ~ 周日），每行一条 0~24 小时时间轴 + 该天的时段编辑条。
- *
- * ## 三条不能"顺手简化"的口径
- *
- * 1. ⛔ **关掉一天 = 该天整条不发**，不是发一条"0 秒时段"。标准原文
- *    「如当天无录像计划可缺少」——两者的线格式与对端行为都不同。
- *    所以这里的关 = 把该天的 `segments` 清空（构建侧见到空就跳过整天）。
- * 2. ⛔ 时段保留到**秒**。协议里 `StartSec` / `StopSec` 都是必选整数；
- *    界面只让填到分钟，就等于每次下发把设备上原有的秒清零 ——
- *    静默改写，而且回读对账还会显示"一致"（因为比的是平台发出去的值）。
- *    ⚠️ 唯一的例外是**用户亲手拖过的那一段**：拖拽吸附 15 分钟，秒会归零。
- *    没被拖的段必须原样保留 —— 不许在任何批量路径里顺手 normalize 秒。
- * 3. 新建时段给 `00:00:00 ~ 23:59:59`（全天）：这是安防场景最常见的计划，
- *    而不是随手的 `00:00~00:00` 空区间 —— 那种默认值一发出去就是"零长时段"。
- *
- * ## 为什么从「纯输入框」改成「时间轴 + 输入条」
- *
- * ⛔ 原来 7 行 × 每段两个输入框，只能"读数字"：一眼看不出哪天没排、哪天压了两段、
- *    现在这一刻在不在录。轴是**给人扫的**，输入框是**给人改的**，两者都要，不是二选一。
- * ⛔ **时间轴是可拖的**（2026-11-05 老板要求）：拖色块中间 = 平移，拖左右两端 = 改起止，
- *    吸附 15 分钟；点空白 = 新增一段全天；单击（没有位移）= 把焦点送到对应的起止输入框。
- *    几何算法全部在 `deviceConfigWeekPlanDrag.ts`（纯函数、可单测），组件只负责把 clientX
- *    换算成"位移了多少分钟"—— 拖拽里最容易错的吸附/边界/最短时长一律不写在组件里。
- *
- * ⛔⛔ 三件事必须同时成立，少一件就又变成"看起来能拖、拖了没反应"：
- *    ① 点空白真的能新增（原来只有一行「点这里新增时段」的小字，**没绑 click**，纯说谎）；
- *    ② 拖动真的改值（松手才 commit，拖动中只更新预览；`origin` 是按下那刻的快照，不许叠加）；
- *    ③ 页脚把"吸附 15 分钟、秒级回输入框改"讲明白，别让人自己试出来。
- */
-import { computed, onBeforeUnmount, ref } from "vue";
-import { CalendarPlus, Plus, Trash2 } from "@lucide/vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { ChevronDown, Copy, Info, Plus, Trash2 } from "@lucide/vue";
 import { WEEKDAY_LABELS, type ConfigScheduleDay } from "./deviceConfigGroups";
 import {
   DAY_MINUTES,
+  MAX_DAY_SEGMENTS,
   applyDrag,
+  drawSegment,
   parseMinutes,
   percentOfMinutes,
   type DragMode,
   type WeekPlanSegment
 } from "./deviceConfigWeekPlanDrag";
 
-const props = withDefaults(
-  defineProps<{
-    modelValue: ConfigScheduleDay[];
-    disabled?: boolean;
-  }>(),
-  { disabled: false }
-);
-
+const props = defineProps<{ modelValue: ConfigScheduleDay[]; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: ConfigScheduleDay[]] }>();
-
-/** 全天的起止，作为新增时段的默认值。 */
-const FULL_DAY_START = "00:00:00";
-const FULL_DAY_STOP = "23:59:59";
-
-/**
- * 把 props 折成"7 天都在"的完整视图。
- *
- * ⛔ 补齐缺的天而不是只渲染回读到的天：设备只回了周三时，界面上必须还能看到
- *    周一/周二那两行（且是"未启用"），否则用户根本没法给那两天加计划 ——
- *    缺行看起来像"这个界面不支持"。
- */
-const viewDays = computed<ConfigScheduleDay[]>(() => {
-  const source = Array.isArray(props.modelValue) ? props.modelValue : [];
-  return WEEKDAY_LABELS.map((_, index) => {
-    const weekDayNum = index + 1;
-    const matched = source.find(day => Number(day?.weekDayNum) === weekDayNum);
-    return {
-      weekDayNum,
-      segments: (matched?.segments ?? []).map(segment => ({ ...segment }))
-    };
-  });
-});
-
-/**
- * 今天是周几（1=周一 … 7=周日）。
- *
- * ⛔ `getDay()` 里周日是 0，协议里是 7，这个换算漏了就会把"今天"标到周一那一行，
- *    而周计划恰恰是拿来判断"此刻在不在录"的，标错等于给错答案。
- */
-const todayWeekDay = computed(() => {
-  const day = new Date().getDay();
-  return day === 0 ? 7 : day;
-});
-
-/** 当前时刻在一天里的百分比位置（画"现在"竖线用）。 */
-const nowPercent = computed(() => {
-  const now = new Date();
-  return ((now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86400) * 100;
-});
-
-/** `HH:MM:SS` → 一天里的百分比。格式不认识时按 0 处理，让色块退化成一个点而不是崩掉。 */
-function percentOf(time: string | undefined): number {
-  const minutes = parseMinutes(time);
-  return minutes === null ? 0 : percentOfMinutes(minutes);
+const days = computed<ConfigScheduleDay[]>(() =>
+  WEEKDAY_LABELS.map((_, i) => ({
+    weekDayNum: i + 1,
+    segments: props.modelValue.find(day => day.weekDayNum === i + 1)?.segments ?? []
+  }))
+);
+const selected = ref<number>();
+const current = computed(() => days.value[(selected.value ?? props.modelValue[0]?.weekDayNum ?? 1) - 1] ?? days.value[0]!);
+const summaryText = computed(
+  () => `${days.value.filter(d => d.segments.length).length} 天 · ${days.value.reduce((n, d) => n + d.segments.length, 0)} 个时段`
+);
+const editor = ref<HTMLElement>();
+const copying = ref(false);
+const targets = ref<number[]>([]);
+const error = ref("");
+const fullDay = { start: "00:00:00", stop: "23:59:59" };
+const today = new Date().getDay() || 7;
+const now = new Date();
+const nowPercent = percentOfMinutes(now.getHours() * 60 + now.getMinutes());
+function selectDay(day: number) {
+  selected.value = day;
+  copying.value = false;
+  error.value = "";
 }
-
-/**
- * 一段的几何（left / width 百分比）。
- *
- * ⛔ 宽度给一个 0.4% 的下限：一整段被删到只剩几秒时，按比例算出来不足 1px，
- *    看起来像"这段没了"，实际还在、还会下发。留一条头发丝，人才知道要回去改。
- * ⛔ 结束早于开始（填反了）时不画成负宽：取 0 宽，靠下面的输入框红边提示，不在这里假装正常。
- */
-function segmentStyle(segment: { start: string; stop: string }) {
-  const start = percentOf(segment.start);
-  const stop = percentOf(segment.stop);
-  const width = Math.max(stop > start ? stop - start : 0, 0.4);
-  return { left: `${start}%`, width: `${width}%` };
-}
-
-/** 段内标签只在色块够宽时才显示，窄段显示时间反而糊成一团。 */
-function segmentLabel(segment: { start: string; stop: string }) {
-  return `${(segment.start || "--").slice(0, 5)}-${(segment.stop || "--").slice(0, 5)}`;
-}
-
+// 空日整条省略，复制与快捷设置不能让不同日期共用可变的时段对象。
 function commit(next: ConfigScheduleDay[]) {
-  // 只发"有时段的天"：空天留在数组里会让脏值统计和下发报文都多出无意义条目。
+  if (props.disabled) return;
+  error.value = "";
+  copying.value = false;
   emit(
     "update:modelValue",
-    next.filter(day => day.segments.length > 0)
+    next.filter(d => d.segments.length)
   );
 }
-
-function toggleDay(weekDayNum: number, enabled: boolean) {
-  const next = viewDays.value.map(day => ({ ...day, segments: [...day.segments] }));
-  const target = next.find(day => day.weekDayNum === weekDayNum);
-  if (!target) return;
-  target.segments = enabled ? [{ start: FULL_DAY_START, stop: FULL_DAY_STOP }] : [];
-  commit(next);
+function commitDay(day: number, segments: WeekPlanSegment[]) {
+  commit(days.value.map(d => (d.weekDayNum === day ? { weekDayNum: day, segments } : d)));
 }
-
-/**
- * 给这天加一段（全天）。轴上的空白点击与「+时段」按钮都走这里。
- *
- * ⛔ 空白区必须**真的能点**。上一版这块只有一行「点这里新增时段」的静态文字，
- *    鼠标变手型、看着像按钮，点了什么都不会发生 —— 这比不写这行字更糟。
- * ⛔ 点色块定位时要 `stop`，否则"定位 + 新加一段"会一起发生。
- */
-function addSegment(weekDayNum: number) {
-  if (props.disabled) return;
-  const next = viewDays.value.map(day => ({ ...day, segments: [...day.segments] }));
-  const target = next.find(day => day.weekDayNum === weekDayNum);
-  if (!target) return;
-  target.segments = [...target.segments, { start: FULL_DAY_START, stop: FULL_DAY_STOP }];
-  commit(next);
+function edit(index: number, edge: "start" | "stop", raw: string) {
+  commitDay(
+    current.value.weekDayNum,
+    current.value.segments.map((s, i) => (i === index ? { ...s, [edge]: raw } : s))
+  );
 }
-
-function removeSegment(weekDayNum: number, index: number) {
-  const next = viewDays.value.map(day => ({ ...day, segments: [...day.segments] }));
-  const target = next.find(day => day.weekDayNum === weekDayNum);
-  if (!target) return;
-  target.segments = target.segments.filter((_, position) => position !== index);
-  commit(next);
+function add() {
+  const { weekDayNum, segments } = current.value;
+  if (!segments.length) {
+    commitDay(weekDayNum, [{ ...fullDay }]);
+    return;
+  }
+  // 已有计划时只在空档增加一段，不叠加全天录像。
+  const starts = [0, ...segments.map(s => (parseMinutes(s.stop) ?? DAY_MINUTES) + 1 / 60)].sort((a, b) => a - b);
+  for (const start of starts) {
+    const segment = drawSegment(segments, start, start + 60);
+    if (segment) {
+      commitDay(weekDayNum, [...segments, segment]);
+      return;
+    }
+  }
+  error.value = "没有足够的空闲时间，请先调整现有时段。";
 }
-
-function setSegment(weekDayNum: number, index: number, edge: "start" | "stop", raw: string) {
-  const next = viewDays.value.map(day => ({ ...day, segments: [...day.segments] }));
-  const target = next.find(day => day.weekDayNum === weekDayNum);
-  const segment = target?.segments[index];
-  if (!target || !segment) return;
-  segment[edge] = raw;
-  commit(next);
-}
-
-/* ─────────────────────── 拖拽（粗调）─────────────────────── */
-
-/**
- * 拖拽进行中的状态。
- *
- * ⛔ `origin` 必须是**按下那一刻的整天快照**：位移始终相对它算。若每帧拿"当前值 + 本次位移"
- *    叠加，吸附会把位移越抹越大，松手时能偏出好几个小时（典型"拖 10 分钟跳到 2 小时"）。
- */
-type DragState = {
-  weekDayNum: number;
-  index: number;
-  mode: DragMode;
-  origin: WeekPlanSegment[];
-  startX: number;
-  trackWidth: number;
-  moved: boolean;
-};
-
-/** 起手到松手之间小于这个像素数，算"没拖"，仍是一次点击。 */
-const DRAG_THRESHOLD_PX = 3;
-
-const drag = ref<DragState | null>(null);
-/** 拖动中的预览，按周几存；松手才落成正式值。 */
-const preview = ref<Record<number, WeekPlanSegment[]>>({});
-/** 松手那一下浏览器还会补一个 click，要吞掉，否则焦点被抢进输入框。 */
-let suppressClickUntil = 0;
-
-/** 渲染用的段：拖动中的那一段走预览值，其余照旧。 */
-function segmentsFor(day: ConfigScheduleDay): WeekPlanSegment[] {
-  return preview.value[day.weekDayNum] ?? day.segments;
-}
-
-function startDrag(event: MouseEvent, weekDayNum: number, index: number, mode: DragMode) {
-  if (props.disabled) return;
-  const element = event.currentTarget as HTMLElement | null;
-  const track = element?.closest(".dcw-track") as HTMLElement | null;
-  const trackWidth = track?.getBoundingClientRect().width ?? 0;
-  // 拿不到宽度（元素还没布局 / 测试环境）就只能当点击处理，不能瞎算比例。
-  if (!trackWidth) return;
-  const day = viewDays.value.find(item => item.weekDayNum === weekDayNum);
-  if (!day) return;
-
-  drag.value = {
-    weekDayNum,
-    index,
-    mode,
-    origin: day.segments.map(segment => ({ ...segment })),
-    startX: event.clientX,
-    trackWidth,
-    moved: false
-  };
-  element?.setPointerCapture?.((event as PointerEvent).pointerId);
-  window.addEventListener("pointermove", onDragMove);
-  window.addEventListener("pointerup", endDrag);
-  window.addEventListener("pointercancel", endDrag);
-  event.preventDefault();
-}
-
-function onDragMove(event: PointerEvent) {
-  const state = drag.value;
-  if (!state) return;
-  const deltaX = event.clientX - state.startX;
-  if (!state.moved && Math.abs(deltaX) < DRAG_THRESHOLD_PX) return;
-  state.moved = true;
-  preview.value = {
-    ...preview.value,
-    [state.weekDayNum]: applyDrag(state.origin, state.index, state.mode, (deltaX / state.trackWidth) * DAY_MINUTES)
-  };
-}
-
-function endDrag() {
-  const state = drag.value;
-  drag.value = null;
-  window.removeEventListener("pointermove", onDragMove);
-  window.removeEventListener("pointerup", endDrag);
-  window.removeEventListener("pointercancel", endDrag);
-  if (!state) return;
-
-  const next = preview.value[state.weekDayNum];
-  const rest = { ...preview.value };
-  delete rest[state.weekDayNum];
-  preview.value = rest;
-
-  // 没动过（纯点击）不提交：否则"点色块定位"会被记成一次改动，平白点亮下发按钮。
-  if (!state.moved || !next) return;
-  suppressClickUntil = Date.now() + 250;
-  commitDay(state.weekDayNum, next);
-}
-
-/** 把某一天的段合并回整周并提交（其余 6 天原样带走）。 */
-function commitDay(weekDayNum: number, segments: WeekPlanSegment[]) {
+function preset(key: string | number | Record<string, unknown> | undefined) {
+  if (key !== "all" && key !== "work" && key !== "clear") return;
   commit(
-    viewDays.value.map(day => ({
-      weekDayNum: day.weekDayNum,
-      segments: (day.weekDayNum === weekDayNum ? segments : day.segments).map(segment => ({ ...segment }))
+    days.value.map(({ weekDayNum }) => ({
+      weekDayNum,
+      segments:
+        key === "all" ? [{ ...fullDay }] : key === "work" && weekDayNum <= 5 ? [{ start: "08:00:00", stop: "18:00:00" }] : []
     }))
   );
 }
-
-/** 色块点击：拖动刚结束时忽略，平时把焦点送到起止输入框。 */
-function onBlockClick(weekDayNum: number, index: number) {
-  if (Date.now() < suppressClickUntil) return;
-  focusSegment(weekDayNum, index);
+function chooseTargets(from: number, to: number) {
+  targets.value = days.value.map(d => d.weekDayNum).filter(n => n !== current.value.weekDayNum && n >= from && n <= to);
+}
+function copyDays() {
+  if (!targets.value.length) return;
+  commit(
+    days.value.map(d =>
+      targets.value.includes(d.weekDayNum)
+        ? { weekDayNum: d.weekDayNum, segments: current.value.segments.map(s => ({ ...s })) }
+        : d
+    )
+  );
+}
+function segmentStyle(s: WeekPlanSegment) {
+  const left = percentOfMinutes(parseMinutes(s.start) ?? 0);
+  const right = percentOfMinutes(parseMinutes(s.stop) ?? 0);
+  return { left: `${left}%`, width: `${Math.max(0.3, right - left)}%` };
+}
+function duration(segments: WeekPlanSegment[]) {
+  if (!segments.length) return "未排";
+  const minutes = segments.reduce((n, s) => n + Math.max(0, (parseMinutes(s.stop) ?? 0) - (parseMinutes(s.start) ?? 0)), 0);
+  return `${Number((minutes / 60).toFixed(2))} h`;
+}
+function segmentLabel(s: WeekPlanSegment) {
+  return `${s.start.slice(0, 5)} – ${s.stop === "23:59:59" ? "24:00" : s.stop.slice(0, 5)}`;
+}
+// 浏览器在拖动松手后也会派发 click，不能让它抢焦点或抹掉拖选错误。
+let dragged = false;
+async function clickTrack(day: number, index?: number) {
+  if (dragged) {
+    dragged = false;
+    return;
+  }
+  selectDay(day);
+  if (index === undefined || props.disabled) return;
+  await nextTick();
+  const input = editor.value?.querySelector<HTMLInputElement>(`[data-testid="dcw-start-${day}-${index}"] input`);
+  input?.focus();
+  input?.select();
 }
 
-/** 空白点击：拖动刚结束时忽略，平时加一段全天。 */
-function onTrackClick(weekDayNum: number) {
-  if (Date.now() < suppressClickUntil) return;
-  addSegment(weekDayNum);
+// 始终基于按下时的快照计算，预览不写入父级草稿。
+const drag = ref<{
+  id: number;
+  day: number;
+  index: number;
+  mode: DragMode | "draw";
+  origin: WeekPlanSegment[];
+  x: number;
+  width: number;
+  anchor: number;
+  preview?: WeekPlanSegment[];
+}>();
+function displayedSegments(day: ConfigScheduleDay) {
+  return drag.value?.day === day.weekDayNum && drag.value.preview ? drag.value.preview : day.segments;
 }
-
-onBeforeUnmount(() => {
-  window.removeEventListener("pointermove", onDragMove);
-  window.removeEventListener("pointerup", endDrag);
-  window.removeEventListener("pointercancel", endDrag);
+const tip = computed(() => {
+  const d = drag.value;
+  const segment = d?.preview?.[d.index];
+  if (!segment) return;
+  const midpoint = ((parseMinutes(segment.start) ?? 0) + (parseMinutes(segment.stop) ?? 0)) / 2;
+  return { left: `clamp(54px, ${percentOfMinutes(midpoint)}%, 100% - 54px)`, text: segmentLabel(segment) };
 });
-
-/**
- * 单击色块（**没有位移**）→ 把焦点送到该段的"开始"输入框。
- *
- * ⛔ 同一个色块上现在并存两种手势：位移超过 3px 算拖动（见 `startDrag`），
- *    没超过才算单击。所以这里必须先看 `suppressClickUntil` —— 拖完那一下浏览器还会补个
- *    click，不吞掉就会"刚拖完，光标被抢进输入框"。
- */
-function focusSegment(weekDayNum: number, index: number) {
-  const node = document.querySelector<HTMLInputElement>(`[data-testid="dcw-start-${weekDayNum}-${index}"] input`);
-  node?.focus();
-  node?.select?.();
-}
-
-/** 一天里有几段（行右侧的计数）。 */
-function daySummary(day: ConfigScheduleDay) {
-  return day.segments.length ? `${day.segments.length} 段` : "不录像";
-}
-
-/** 汇总：已配置几天、共几个时段（页脚用）。 */
-const summaryText = computed(() => {
-  const configured = viewDays.value.filter(day => day.segments.length > 0);
-  const segments = configured.reduce((total, day) => total + day.segments.length, 0);
-  return `${configured.length} 天 · ${segments} 个时段`;
-});
-
-/** 整套计划里最早的一段开始 / 最晚的一段结束，页脚拿去当"覆盖时段"的概括。 */
-const coverageText = computed(() => {
-  const all = viewDays.value.flatMap(day => day.segments);
-  if (!all.length) return "未排班";
-  const starts = all.map(segment => percentOf(segment.start));
-  const stops = all.map(segment => percentOf(segment.stop));
-  const fmt = (percent: number) => {
-    const total = Math.round((percent / 100) * 86400);
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${pad(Math.floor(total / 3600) % 24)}:${pad(Math.floor((total % 3600) / 60))}`;
+function startDrag(event: PointerEvent, day: ConfigScheduleDay, index: number, mode: DragMode | "draw") {
+  if (props.disabled || drag.value || event.button !== 0 || (event.isPrimary === false && event.pointerType === "touch")) return;
+  const element = event.currentTarget as HTMLElement;
+  const rect = element.closest(".dcw-track")?.getBoundingClientRect();
+  if (!rect?.width) return;
+  dragged = false;
+  selectDay(day.weekDayNum);
+  if (mode === "draw" && day.segments.length >= MAX_DAY_SEGMENTS) {
+    dragged = true;
+    error.value = `每天最多设置 ${MAX_DAY_SEGMENTS} 个时段`;
+    return;
+  }
+  drag.value = {
+    id: event.pointerId,
+    day: day.weekDayNum,
+    index,
+    mode,
+    origin: day.segments,
+    x: event.clientX,
+    width: rect.width,
+    anchor: ((event.clientX - rect.left) / rect.width) * DAY_MINUTES
   };
-  return `${fmt(Math.min(...starts))} – ${fmt(Math.max(...stops))}`;
+  element.setPointerCapture?.(event.pointerId);
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", cancel);
+  window.addEventListener("blur", cancel);
+  window.addEventListener("keydown", escapeDrag, true);
+  event.preventDefault();
+}
+function move(event: PointerEvent) {
+  const d = drag.value;
+  if (!d || event.pointerId !== d.id) return;
+  const dx = event.clientX - d.x;
+  if (!d.preview && Math.abs(dx) < Math.min(3, d.width / 120)) return;
+  dragged = true;
+  const delta = (dx / d.width) * DAY_MINUTES;
+  if (d.mode === "draw") {
+    const segment = drawSegment(d.origin, d.anchor, d.anchor + delta);
+    if (segment) d.preview = [...d.origin, segment];
+    else error.value = "请从至少 15 分钟的空白时段开始拖选，并检查已有时段。";
+  } else d.preview = applyDrag(d.origin, d.index, d.mode, delta);
+}
+function finish(event: PointerEvent) {
+  const d = drag.value;
+  if (!d || d.id !== event.pointerId) return;
+  move(event);
+  cancel();
+  if (!d.preview || props.disabled) return;
+  if (d.mode === "draw") d.preview.sort((a, b) => parseMinutes(a.start)! - parseMinutes(b.start)!);
+  commitDay(d.day, d.preview);
+}
+function escapeDrag(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  }
+}
+function cancel(event?: Event) {
+  if (event && "pointerId" in event && event.pointerId !== drag.value?.id) return;
+  drag.value = undefined;
+  window.removeEventListener("pointermove", move);
+  window.removeEventListener("pointerup", finish);
+  window.removeEventListener("pointercancel", cancel);
+  window.removeEventListener("blur", cancel);
+  window.removeEventListener("keydown", escapeDrag, true);
+}
+watch([() => props.disabled, () => props.modelValue], () => {
+  cancel();
+  copying.value = false;
 });
+onBeforeUnmount(cancel);
 </script>
 
 <template>
-  <div class="dcw" :class="{ 'is-disabled': disabled }">
-    <div class="dcw-scale" aria-hidden="true">
-      <span class="dcw-scale-gutter" />
-      <span class="dcw-scale-track">
-        <span>00</span>
-        <span>06</span>
-        <span>12</span>
-        <span>18</span>
-        <span>24</span>
-      </span>
-      <span class="dcw-scale-tail" />
+  <div class="dcw">
+    <div class="dcw-heading">
+      <strong>每周录像时段</strong><span data-testid="dcw-summary">{{ summaryText }}</span>
+      <a-dropdown trigger="click" :disabled="disabled" @select="preset">
+        <a-button html-type="button" type="outline" size="small" :disabled="disabled" data-testid="dcw-presets"
+          >快速设置 <ChevronDown :size="13"
+        /></a-button>
+        <template #content>
+          <a-doption value="all">每天全天</a-doption>
+          <a-doption value="work">周一至周五 08:00–18:00，周末不录</a-doption>
+          <a-doption value="clear">清空本周时段</a-doption>
+        </template>
+      </a-dropdown>
     </div>
-
+    <div class="dcw-row dcw-scale" aria-hidden="true">
+      <span /><span class="dcw-ticks"
+        ><span v-for="h in 9" :key="h" :style="{ left: `${(h - 1) * 12.5}%` }">{{
+          String((h - 1) * 3).padStart(2, "0")
+        }}</span></span
+      ><span>时长</span>
+    </div>
     <div
-      v-for="day in viewDays"
+      v-for="day in days"
       :key="day.weekDayNum"
-      class="dcw-day"
-      :class="{ 'is-today': day.weekDayNum === todayWeekDay, 'is-off': !day.segments.length }"
+      class="dcw-row dcw-day"
+      :class="{ 'is-selected': day === current }"
       :data-testid="`dcw-day-${day.weekDayNum}`"
     >
-      <div class="dcw-row">
+      <a-link :aria-current="day === current ? 'date' : undefined" @click="selectDay(day.weekDayNum)"
+        >周{{ WEEKDAY_LABELS[day.weekDayNum - 1] }}</a-link
+      >
+      <div
+        class="dcw-track"
+        :class="{ 'is-readonly': disabled }"
+        :data-testid="`dcw-track-${day.weekDayNum}`"
+        @pointerdown="startDrag($event, day, day.segments.length, 'draw')"
+        @click="clickTrack(day.weekDayNum)"
+      >
+        <span v-if="!displayedSegments(day).length" class="dcw-empty">{{ disabled ? "未排时段" : "按住拖动，选择时段" }}</span>
+        <span
+          v-for="(s, i) in displayedSegments(day)"
+          :key="i"
+          class="dcw-block"
+          :style="segmentStyle(s)"
+          :data-testid="`dcw-block-${day.weekDayNum}-${i}`"
+          :title="`${s.start} – ${s.stop}`"
+          @pointerdown.stop="startDrag($event, day, i, 'move')"
+          @click.stop="clickTrack(day.weekDayNum, i)"
+        >
+          <span
+            class="dcw-handle start"
+            :data-testid="`dcw-handle-start-${day.weekDayNum}-${i}`"
+            @pointerdown.stop="startDrag($event, day, i, 'start')"
+          />
+          <span class="dcw-label">{{ segmentLabel(s) }}</span>
+          <span
+            class="dcw-handle stop"
+            :data-testid="`dcw-handle-stop-${day.weekDayNum}-${i}`"
+            @pointerdown.stop="startDrag($event, day, i, 'stop')"
+          />
+        </span>
+        <span v-if="day.weekDayNum === today" class="dcw-now" :style="{ left: `${nowPercent}%` }" title="当前时刻" />
+        <output v-if="drag?.day === day.weekDayNum && tip" class="dcw-preview" :style="{ left: tip.left }">{{ tip.text }}</output>
+      </div>
+      <span>{{ duration(displayedSegments(day)) }}</span>
+    </div>
+    <div ref="editor" class="dcw-editor">
+      <div class="dcw-heading">
+        <strong>周{{ WEEKDAY_LABELS[current.weekDayNum - 1] }}时段</strong>
+        <a-link
+          :disabled="disabled || current.segments.length >= MAX_DAY_SEGMENTS"
+          :data-testid="`dcw-add-${current.weekDayNum}`"
+          @click="add"
+          ><Plus :size="13" />添加时段</a-link
+        >
+        <a-link
+          :disabled="disabled"
+          data-testid="dcw-copy"
+          @click="
+            targets = [];
+            copying = !copying;
+          "
+          ><Copy :size="13" />复制到…</a-link
+        >
+      </div>
+      <div v-if="copying" class="dcw-copy">
+        <div class="dcw-line">
+          替换所选日期的时段<a-link data-testid="dcw-copy-workdays" @click="chooseTargets(1, 5)">工作日</a-link
+          ><a-link @click="chooseTargets(6, 7)">周末</a-link><a-link @click="chooseTargets(1, 7)">其余六天</a-link>
+        </div>
+        <a-checkbox-group v-model="targets"
+          ><a-checkbox v-for="d in days.filter(d => d !== current)" :key="d.weekDayNum" :value="d.weekDayNum"
+            >周{{ WEEKDAY_LABELS[d.weekDayNum - 1] }}</a-checkbox
+          ></a-checkbox-group
+        >
+        <div class="dcw-line">
+          <a-button html-type="button" type="secondary" size="small" @click="copying = false">取消</a-button
+          ><a-button
+            html-type="button"
+            type="primary"
+            size="small"
+            :disabled="!targets.length || disabled"
+            data-testid="dcw-copy-confirm"
+            @click="copyDays"
+            >确认复制到 {{ targets.length }} 天</a-button
+          >
+        </div>
+      </div>
+      <span v-if="drag?.mode === 'draw' && tip" class="dcw-note">{{ tip.text }} · 松开添加时段</span>
+      <span v-else-if="!current.segments.length" class="dcw-note">当天不录像</span>
+      <div v-for="(s, i) in current.segments" :key="`${current.weekDayNum}-${i}`" class="dcw-line dcw-segment">
+        <span>时段 {{ i + 1 }}</span>
+        <template v-for="edge in ['start', 'stop'] as const" :key="edge">
+          <span v-if="edge === 'stop'">至</span>
+          <a-input
+            class="dcw-time"
+            size="small"
+            :disabled="disabled"
+            :model-value="s[edge]"
+            allow-clear
+            placeholder="HH:MM:SS"
+            :aria-label="`时段 ${i + 1} ${edge === 'start' ? '开始' : '结束'}`"
+            :data-testid="`dcw-${edge}-${current.weekDayNum}-${i}`"
+            @update:model-value="edit(i, edge, $event)"
+          />
+        </template>
         <a-button
           html-type="button"
           type="text"
-          class="dcw-switch"
-          :class="{ 'is-on': day.segments.length > 0 }"
+          size="small"
           :disabled="disabled"
-          :aria-label="`周${WEEKDAY_LABELS[day.weekDayNum - 1]}录像计划`"
-          :data-testid="`dcw-toggle-${day.weekDayNum}`"
-          @click="toggleDay(day.weekDayNum, day.segments.length === 0)"
-        >
-          <i />
-        </a-button>
-        <span class="dcw-label">周{{ WEEKDAY_LABELS[day.weekDayNum - 1] }}</span>
-
-        <div
-          class="dcw-track"
-          :class="{ 'is-readonly': disabled }"
-          :title="disabled ? '' : '点空白处新增一段；拖动色块中间平移、拖两端改起止（吸附 15 分钟）'"
-          :data-testid="`dcw-track-${day.weekDayNum}`"
-          @click="onTrackClick(day.weekDayNum)"
-        >
-          <span
-            v-for="(segment, index) in segmentsFor(day)"
-            :key="index"
-            class="dcw-block"
-            :class="{ 'is-dragging': drag?.weekDayNum === day.weekDayNum && drag?.index === index }"
-            :style="segmentStyle(segment)"
-            :title="`${segmentLabel(segment)}：拖中间平移，拖两端改起止，单击定位到输入框`"
-            :data-testid="`dcw-block-${day.weekDayNum}-${index}`"
-            @pointerdown.stop="startDrag($event, day.weekDayNum, index, 'move')"
-            @click.stop="onBlockClick(day.weekDayNum, index)"
-          >
-            <span
-              class="dcw-handle is-start"
-              aria-hidden="true"
-              :data-testid="`dcw-handle-start-${day.weekDayNum}-${index}`"
-              @pointerdown.stop="startDrag($event, day.weekDayNum, index, 'start')"
-            />
-            <em>{{ segmentLabel(segment) }}</em>
-            <span
-              class="dcw-handle is-stop"
-              aria-hidden="true"
-              :data-testid="`dcw-handle-stop-${day.weekDayNum}-${index}`"
-              @pointerdown.stop="startDrag($event, day.weekDayNum, index, 'stop')"
-            />
-          </span>
-          <span v-if="!day.segments.length" class="dcw-track-empty">点这里新增时段</span>
-          <span v-if="day.weekDayNum === todayWeekDay" class="dcw-now" :style="{ left: `${nowPercent}%` }" title="当前时刻" />
-        </div>
-
-        <span class="dcw-count">{{ daySummary(day) }}</span>
-      </div>
-
-      <div class="dcw-segments" :class="{ 'is-empty': !day.segments.length }">
-        <div v-for="(segment, index) in day.segments" :key="index" class="dcw-segment">
-          <a-input
-            class="dcw-time"
-            :model-value="segment.start"
-            allow-clear
-            :disabled="disabled"
-            placeholder="HH:MM:SS"
-            :aria-label="`周${WEEKDAY_LABELS[day.weekDayNum - 1]}第 ${index + 1} 段开始`"
-            :data-testid="`dcw-start-${day.weekDayNum}-${index}`"
-            @update:model-value="setSegment(day.weekDayNum, index, 'start', $event)"
-          />
-          <span class="dcw-dash">→</span>
-          <a-input
-            class="dcw-time"
-            :model-value="segment.stop"
-            allow-clear
-            :disabled="disabled"
-            placeholder="HH:MM:SS"
-            :aria-label="`周${WEEKDAY_LABELS[day.weekDayNum - 1]}第 ${index + 1} 段结束`"
-            :data-testid="`dcw-stop-${day.weekDayNum}-${index}`"
-            @update:model-value="setSegment(day.weekDayNum, index, 'stop', $event)"
-          />
-          <a-button
-            html-type="button"
-            type="text"
-            class="dcw-icon"
-            :disabled="disabled"
-            :aria-label="`删除周${WEEKDAY_LABELS[day.weekDayNum - 1]}第 ${index + 1} 段`"
-            @click="removeSegment(day.weekDayNum, index)"
-          >
-            <Trash2 :size="11" />
-          </a-button>
-        </div>
-        <a-button
-          html-type="button"
-          type="outline"
-          class="dcw-add"
-          :disabled="disabled"
-          :aria-label="`为周${WEEKDAY_LABELS[day.weekDayNum - 1]}添加时段`"
-          :data-testid="`dcw-add-${day.weekDayNum}`"
-          @click="addSegment(day.weekDayNum)"
-        >
-          <Plus :size="10" />时段
-        </a-button>
+          :aria-label="`删除时段 ${i + 1}`"
+          @click="
+            commitDay(
+              current.weekDayNum,
+              current.segments.filter((_, j) => i !== j)
+            )
+          "
+          ><template #icon><Trash2 :size="14" /></template
+        ></a-button>
       </div>
     </div>
-
-    <p class="dcw-foot">
-      <CalendarPlus :size="10" />
-      <span data-testid="dcw-summary">{{ summaryText }}</span>
-      <span class="dcw-foot-sep">·</span>
-      <span>{{ coverageText }}</span>
-      <span class="dcw-foot-sep">·</span>
-      <span>拖色块中间平移、拖两端改起止（吸附 15 分钟）</span>
-      <span class="dcw-foot-sep">·</span>
-      <span>秒级时间在下方起止框里按 HH:MM:SS 填写</span>
-      <span class="dcw-foot-sep">·</span>
-      <span>关掉某天表示该天没有录像计划（整条不下发）</span>
-    </p>
+    <div v-if="error" role="alert" class="dcw-error">{{ error }}</div>
+    <div v-else-if="!disabled" class="dcw-note">
+      <Info :size="13" /> 在空白处拖选时段，拖动色块平移，拖两端调整起止时间（按 15 分钟吸附）。
+    </div>
   </div>
 </template>
 
 <style scoped lang="scss">
 .dcw {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
+  width: 100%;
   min-width: 0;
-
-  &.is-disabled {
-    color: var(--uvp-text-disabled);
-
-    :deep(.dcw-time.arco-input-disabled) {
-      color: var(--uvp-text-disabled);
-      background: var(--uvp-shell-muted);
-      border-color: var(--uvp-panel-border, #dbe4f0);
-    }
-
-    .dcw-icon.arco-btn[type="button"],
-    .dcw-add.arco-btn[type="button"] {
-      color: var(--uvp-text-disabled);
-      background: var(--uvp-shell-muted);
-      border-color: var(--uvp-panel-border, #dbe4f0);
-    }
-  }
-}
-
-/* 顶部刻度：与下面的轨道共用同一套栅格（开关 26 + 标签 34 + 轨道 1fr + 计数 44），
-   否则刻度会和色块错位 —— 错位以后"这块是不是压到 12 点"就没法判断了。 */
-.dcw-scale {
-  display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 44px;
-  gap: 8px;
-  align-items: center;
-  padding-bottom: 2px;
-}
-.dcw-scale-track {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--uvp-text-tertiary);
-}
-
-.dcw-day {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 3px 0;
-  border-top: 1px solid var(--uvp-border-subtle);
-
-  &.is-off .dcw-label {
-    color: var(--uvp-text-tertiary);
-  }
-}
-
-.dcw-row {
-  display: grid;
-  grid-template-columns: 26px 34px minmax(0, 1fr) 44px;
-  gap: 8px;
-  align-items: center;
-}
-
-.dcw-switch.arco-btn[type="button"] {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  width: 26px;
-  height: 14px;
-  min-height: 0;
-  padding: 0 2px;
-  cursor: pointer;
-  background: var(--uvp-panel-border, #d5dfee);
-  border: none;
-  border-radius: 7px;
-  transition: background 0.15s;
-
-  i {
-    width: 10px;
-    height: 10px;
-    background: var(--uvp-solid-text, #ffffff);
-    border-radius: 50%;
-    transition: transform 0.15s;
-  }
-
-  &.is-on {
-    /* ⛔ 实心面用 --uvp-solid-bg：--uvp-brand 是文字色，暗色下是浅蓝，
-       白滑块压上去几乎看不见（对比度约 2:1）。 */
-    background: var(--uvp-solid-bg);
-
-    i {
-      transform: translateX(12px);
-    }
-  }
-
-  &:disabled {
-    color: var(--uvp-text-disabled);
-    cursor: not-allowed;
-    background: var(--uvp-dialog-control-bg);
-    opacity: 1;
-  }
-}
-
-.dcw-label {
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
   color: var(--uvp-text-secondary);
-
-  .is-today & {
-    font-weight: 600;
+  container-type: inline-size;
+}
+.dcw-heading,
+.dcw-line,
+.dcw-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+}
+.dcw-heading {
+  margin-bottom: 6px;
+  strong {
+    font-size: 14px;
     color: var(--uvp-text-primary);
   }
+  > :nth-child(3) {
+    margin-left: auto;
+  }
 }
-
-.dcw-track {
-  position: relative;
-  height: 20px;
-  overflow: hidden;
-
-  /* ⛔ 两种光标是两件事：空白区的手型 =「点一下加一段」（见 addSegment），
-     色块自己的 grab / ew-resize =「能拖」。混着用就又回到"看着能拖其实不能"。
-     ⛔ 触摸拖动要自己吃掉手势，否则浏览器先滚页面，色块跟到一半就丢事件。 */
-  touch-action: none;
-  cursor: pointer;
+.dcw-heading :deep(.arco-link),
+.dcw-line :deep(.arco-link) {
+  font-size: 12px;
+}
+.dcw-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 48px;
+  gap: 10px;
+  align-items: center;
+  padding: 0 6px;
   user-select: none;
-  background: var(--uvp-shell-muted);
-  border-radius: 4px;
-  transition: background 0.12s;
-
-  &:hover {
-    background: var(--uvp-brand-soft, rgb(59 130 246 / 10%));
-  }
-
-  &.is-readonly {
-    cursor: not-allowed;
-
-    &:hover {
-      background: var(--uvp-shell-muted);
-    }
+  > :last-child {
+    text-align: right;
   }
 }
-
-.dcw-block {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  touch-action: none;
-
-  /* 整块 = 平移（grab）。左右两端另有 ew-resize 手柄，见 `.dcw-handle`。 */
-  cursor: grab;
-
-  /* 实心块 + 白字：两套主题下都用 --uvp-solid-*，别拿 --uvp-brand 当底色。 */
-  background: var(--uvp-solid-bg);
-  transition: filter 0.12s;
-
-  em {
-    padding: 0 3px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 9px;
-    font-style: normal;
-    color: var(--uvp-solid-text);
-    white-space: nowrap;
-    pointer-events: none;
-  }
-
-  &:hover {
-    filter: brightness(1.12);
-  }
-
-  &.is-dragging {
-    z-index: 2;
-    cursor: grabbing;
-
-    /* 拖动中要压在"现在"那条红线上，否则红线会从色块中间穿过去，看着像断成两段。 */
-    outline: 1px solid var(--uvp-solid-text);
-    outline-offset: -1px;
-  }
-}
-
-/**
- * 左右调边手柄。
- *
- * ⛔ 手柄平时**不显形**（只占 6px 的热区 + 一个 ew-resize 光标）：段很窄时两条白杠会把
- *    `08:00-18:00` 这类标签挤没。hover 时才亮出两条细杠，告诉人这里能拖。
- */
-.dcw-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  touch-action: none;
-  cursor: ew-resize;
-
-  &.is-start {
-    left: 0;
-  }
-
-  &.is-stop {
-    right: 0;
-  }
-
-  &::after {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    width: 2px;
-    content: "";
-    background: var(--uvp-solid-text);
-    border-radius: 1px;
-    opacity: 0;
-    transition: opacity 0.12s;
-  }
-
-  &.is-start::after {
-    left: 2px;
-  }
-
-  &.is-stop::after {
-    right: 2px;
-  }
-}
-
-.dcw-block:hover .dcw-handle::after,
-.dcw-block.is-dragging .dcw-handle::after {
-  opacity: 0.6;
-}
-
-.dcw-track-empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
+.dcw-scale {
+  font-size: 11px;
   color: var(--uvp-text-tertiary);
 }
-
+.dcw-ticks {
+  position: relative;
+  > span {
+    position: absolute;
+    transform: translate(-50%, -50%);
+  }
+}
+.dcw-day {
+  min-height: 34px;
+  border-radius: 6px;
+  :deep(.arco-link) {
+    padding-inline: 0;
+    font-size: 13px;
+    color: inherit;
+    white-space: nowrap;
+  }
+}
+.dcw-day.is-selected {
+  color: var(--uvp-brand);
+  background: var(--uvp-brand-soft);
+}
+.dcw-track,
+.dcw-block,
+.dcw-handle {
+  touch-action: none;
+}
+.dcw-track {
+  position: relative;
+  height: 23px;
+  cursor: crosshair;
+  background-color: var(--uvp-shell-muted);
+  background-image: linear-gradient(to right, transparent calc(100% - 1px), var(--uvp-panel-border) 0);
+  background-size: 12.5% 100%;
+  border-radius: 4px;
+}
+.dcw-empty,
+.dcw-block {
+  position: absolute;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+.dcw-empty {
+  inset-inline: 0;
+  color: var(--uvp-text-tertiary);
+  pointer-events: none;
+}
+.is-selected .dcw-empty {
+  color: var(--uvp-brand);
+  border: 1px dashed color-mix(in srgb, var(--uvp-brand) 45%, transparent);
+}
+.dcw-block {
+  color: var(--uvp-text-primary);
+  cursor: grab;
+  background: color-mix(in srgb, var(--uvp-brand) 24%, var(--uvp-panel-bg));
+  container-type: inline-size;
+}
+.is-selected .dcw-block,
+.dcw-block:hover {
+  color: var(--uvp-solid-text);
+  background: var(--uvp-solid-bg);
+}
+.dcw-label {
+  pointer-events: none;
+}
+.dcw-handle {
+  position: absolute;
+  inset-block: 0;
+  width: min(9px, 33%);
+  cursor: ew-resize;
+  &.start {
+    left: 0;
+  }
+  &.stop {
+    right: 0;
+  }
+}
+.is-selected .dcw-handle::after,
+.dcw-block:hover .dcw-handle::after {
+  position: absolute;
+  inset: 5px auto 5px 40%;
+  width: 2px;
+  content: "";
+  background: currentColor;
+  border-radius: 2px;
+  opacity: 0.7;
+}
 .dcw-now {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset-block: -2px;
   width: 1px;
   pointer-events: none;
   background: var(--uvp-danger);
-
-  &::before {
-    position: absolute;
-    top: -2px;
-    left: -2px;
-    width: 5px;
-    height: 5px;
-    content: "";
-    background: var(--uvp-danger);
-    border-radius: 50%;
+}
+.dcw-preview {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  z-index: 3;
+  padding: 3px 10px;
+  color: var(--uvp-solid-text);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--uvp-solid-bg);
+  border-radius: 5px;
+  transform: translateX(-50%);
+}
+.is-readonly,
+.is-readonly * {
+  cursor: not-allowed;
+}
+.dcw-editor {
+  padding: 9px 12px;
+  margin: 9px 0 7px;
+  background: var(--uvp-shell-muted);
+  border: 1px solid var(--uvp-panel-border);
+  border-radius: 8px;
+  .dcw-heading > :nth-child(2) {
+    margin-left: auto;
+  }
+  .dcw-heading > :nth-child(3) {
+    margin-left: 0;
   }
 }
-
-.dcw-count {
-  font-size: 10px;
-  color: var(--uvp-text-tertiary);
-  text-align: right;
+.dcw-time {
+  width: 112px;
+  max-width: 35%;
 }
-
-.dcw-segments {
-  display: flex;
-  flex-wrap: wrap;
+.dcw-segment + .dcw-segment {
+  margin-top: 5px;
+}
+.dcw-note {
   gap: 5px;
-  align-items: center;
+  color: var(--uvp-text-tertiary);
+  white-space: normal;
+}
+.dcw-copy {
+  display: grid;
+  gap: 9px;
+  padding-block: 6px 12px;
+}
+.dcw-error {
+  color: var(--uvp-danger);
+}
 
-  /* ⛔ 预留一个固定高度：没排班的天也要占位，否则开关一开一关整张表会上下跳一行。 */
-  min-height: 24px;
-  padding-left: 76px;
-
-  &.is-empty {
-    min-height: 6px;
+@container (max-width: 99px) {
+  .dcw-label {
+    display: none;
   }
 }
 
-.dcw-segment {
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-}
-
-.dcw .dcw-time.arco-input-wrapper {
-  width: 110px;
-  height: 28px;
-  padding: 0 6px;
-  font-size: 11px;
-  color: var(--uvp-text-primary);
-  background: var(--uvp-dialog-control-bg, #ffffff);
-  border: 1px solid var(--uvp-panel-border, #dbe4f0);
-  border-radius: 4px;
-
-  &:focus-within {
-    border-color: var(--uvp-brand);
+@container (max-width: 419px) {
+  .dcw-ticks span:nth-child(even),
+  .dcw-segment > span:first-child {
+    display: none;
   }
-
-  :deep(.arco-input.arco-input-size-medium) {
+  .dcw-row {
+    grid-template-columns: 32px minmax(0, 1fr) 42px;
+    gap: 4px;
     padding: 0;
-    font-size: 11px;
-    color: var(--uvp-text-primary);
-    text-align: center;
   }
-}
-
-.dcw-dash {
-  font-size: 10px;
-  color: var(--uvp-text-tertiary);
-}
-
-.dcw-icon.arco-btn[type="button"],
-.dcw-add.arco-btn[type="button"] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-  color: var(--uvp-text-secondary);
-  cursor: pointer;
-  background: var(--uvp-dialog-control-bg, #f8fbff);
-  border: 1px solid var(--uvp-panel-border, #dbe4f0);
-  border-radius: 4px;
-
-  &:hover:not(:disabled) {
-    color: var(--uvp-brand);
-    border-color: var(--uvp-brand);
+  .dcw-editor {
+    padding: 6px;
   }
-
-  &:disabled {
-    color: var(--uvp-text-disabled);
-    cursor: not-allowed;
-    background: var(--uvp-shell-muted);
-    opacity: 1;
+  .dcw-line {
+    gap: 4px;
   }
-}
-
-.dcw-icon.arco-btn[type="button"] {
-  width: 22px;
-  height: auto;
-  min-height: 0;
-  padding: 0;
-}
-
-.dcw-add.arco-btn[type="button"] {
-  gap: 2px;
-  height: auto;
-  min-height: 0;
-  padding: 0 7px;
-  font-size: 10px;
-}
-
-.dcw-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  align-items: center;
-  margin: 4px 0 0;
-  font-size: 10px;
-  color: var(--uvp-text-tertiary);
-}
-
-.dcw-foot-sep {
-  opacity: 0.6;
-}
-
-.dcw-time :deep(.arco-input:disabled) {
-  color: var(--uvp-text-secondary);
 }
 </style>

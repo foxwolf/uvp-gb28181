@@ -1,7 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
-import { Activity, Bell, CalendarDays, Camera, HardDrive, Settings2, Siren } from "@lucide/vue";
+import {
+  Activity,
+  Bell,
+  CalendarDays,
+  Camera,
+  CircleQuestionMark,
+  CircleSlash,
+  Clock3,
+  HardDrive,
+  LockKeyhole,
+  RefreshCw,
+  Settings2,
+  Siren
+} from "@lucide/vue";
 import DeviceConfigDrawer from "./DeviceConfigDrawer.vue";
 import DeviceStatusFactsPanel from "./DeviceStatusFactsPanel.vue";
 import SnapshotConfigPanel from "./SnapshotConfigPanel.vue";
@@ -23,47 +36,40 @@ const props = defineProps<{
 const CONFIG_GROUPS = ["record-plan", "alarm-record", "alarm-report", "basic"];
 const sections = [
   {
-    label: "录像",
+    label: "录像与抓拍",
     items: [
-      {
-        key: "record-plan",
-        label: "录像计划",
-        icon: CalendarDays,
-        description: "设置录像码流与每周录像时段。修改后需下发，结果以设备回读为准。"
-      },
-      { key: "alarm-record", label: "报警录像", icon: Siren, description: "设置报警触发后的录像规则与时间安排。" }
-    ]
-  },
-  {
-    label: "报警",
-    items: [{ key: "alarm-report", label: "报警上报", icon: Bell, description: "设置设备向平台上报报警的规则。" }]
-  },
-  {
-    label: "抓拍",
-    items: [
+      { key: "record-plan", label: "录像计划", icon: CalendarDays },
       { key: "snapshot", label: "图像抓拍", icon: Camera, description: "发起一次抓拍任务，按设定张数与间隔接收设备上传的图片。" }
     ]
   },
   {
-    label: "状态与维护",
+    label: "报警设置",
     items: [
-      {
-        key: "status",
-        label: "设备状态",
-        icon: Activity,
-        description: "查看设备最近上报的运行状态与报警事实，可主动向设备查询。"
-      },
-      { key: "storage", label: "存储卡", icon: HardDrive, description: "查询存储容量与运行状态，按需维护存储卡。" },
-      { key: "basic", label: "基本参数", icon: Settings2, description: "查看与修改设备返回的基本参数。" }
+      { key: "alarm-report", label: "报警上报", icon: Bell },
+      { key: "alarm-record", label: "报警录像", icon: Siren }
+    ]
+  },
+  {
+    label: "设备管理",
+    items: [
+      { key: "basic", label: "基本参数", icon: Settings2 },
+      { key: "status", label: "设备状态", icon: Activity, description: "录像状态按当前通道查询，报警状态由所属设备返回。" },
+      { key: "storage", label: "存储卡管理", icon: HardDrive, description: "查询存储容量与运行状态，按需维护存储卡。" }
     ]
   }
 ];
-const activeKey = ref(props.canRead ? "record-plan" : props.canSnapshot ? "snapshot" : "status");
+const selectedKey = defineModel<string>("activeKey");
+const activeKey = computed(
+  () => selectedKey.value ?? (props.canRead ? "record-plan" : props.canSnapshot ? "snapshot" : "status")
+);
 const activeItem = computed(() => sections.flatMap(section => section.items).find(item => item.key === activeKey.value)!);
 const isConfig = computed(() => CONFIG_GROUPS.includes(activeKey.value));
 const configKey = ref("record-plan");
 const snapshotVisited = ref(false);
 const drawer = ref<InstanceType<typeof DeviceConfigDrawer> | null>(null);
+const storageHint = ref<string>("");
+const hints = computed<Record<string, string>>(() => ({ ...drawer.value?.groupHints, storage: storageHint.value }));
+const hintIcons: Record<string, typeof Clock3> = { 超时: Clock3, 不支持: CircleSlash, 未装卡: HardDrive, 只读: LockKeyhole };
 watch(
   activeKey,
   key => {
@@ -73,6 +79,12 @@ watch(
   { immediate: true }
 );
 
+const observedTime = computed(() => {
+  const value = drawer.value?.observedAt;
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString("zh-CN", { hour12: false });
+});
 const dirtyCount = computed(() => drawer.value?.dirtyCount ?? 0);
 const busy = computed(() => drawer.value?.busy ?? false);
 let leaveConfirmation: Promise<boolean> | null = null;
@@ -105,38 +117,74 @@ defineExpose({ beforeLeave, dirtyCount, busy });
 <template>
   <div class="channel-workspace">
     <nav class="channel-workspace-nav" aria-label="通道配置功能">
-      <div v-for="section in sections" :key="section.label" class="channel-workspace-section">
+      <div
+        v-for="section in sections"
+        :key="section.label"
+        class="channel-workspace-section"
+        role="group"
+        :aria-label="section.label"
+      >
         <span class="channel-workspace-section-label">{{ section.label }}</span>
-        <button
+        <a-button
           v-for="item in section.items"
           :key="item.key"
-          type="button"
+          type="text"
+          html-type="button"
           class="channel-workspace-link"
           :class="{ 'is-active': activeKey === item.key }"
           :aria-current="activeKey === item.key ? 'page' : undefined"
           :disabled="item.key === 'snapshot' ? !canSnapshot : !canRead"
           :data-testid="`channel-nav-${item.key}`"
-          @click="activeKey = item.key"
+          @click="selectedKey = item.key"
         >
-          <component :is="item.icon" :size="15" />
+          <component :is="item.icon" class="channel-workspace-icon" :size="16" aria-hidden="true" />
           <span>{{ item.label }}</span>
           <span
-            v-if="drawer?.dirtyGroups.includes(item.key)"
+            v-if="hints[item.key]"
+            class="channel-workspace-hint"
+            :class="{ 'is-timeout': hints[item.key] === '超时' }"
+            :title="hints[item.key]"
+            :aria-label="hints[item.key]"
+          >
+            <component :is="hintIcons[hints[item.key]] ?? CircleQuestionMark" :size="13" aria-hidden="true" />
+            <span>{{ hints[item.key] }}</span>
+          </span>
+          <span
+            v-if="drawer?.dirtyGroups?.includes(item.key)"
             class="channel-workspace-draft"
             title="有未下发的修改"
             aria-label="有未下发的修改"
           />
-        </button>
+        </a-button>
       </div>
-      <p class="channel-workspace-nav-note">{{ dirtyCount ? `${dirtyCount} 项修改未下发` : "配置以设备回读结果为准" }}</p>
     </nav>
     <section class="channel-workspace-main" :aria-label="activeItem.label">
       <header class="channel-workspace-heading">
         <div class="channel-workspace-heading-title">
           <h3>{{ activeItem.label }}</h3>
-          <span v-if="isConfig && !canApply" class="channel-workspace-readonly">{{ online ? "只读" : "通道离线" }}</span>
+          <!-- BasicParam 单组读取使用设备编码，ApplyDeviceConfig 下发使用通道编码。 -->
+          <a-tag class="channel-workspace-scope" :color="activeKey === 'basic' ? 'orange' : 'blue'">
+            {{ activeKey === "basic" ? "设备级回读 · 通道级下发" : "通道级" }}
+          </a-tag>
+          <span v-if="isConfig && (!canApply || !online)">{{ online ? "只读" : "通道离线" }}</span>
         </div>
-        <p>{{ activeItem.description }}</p>
+        <div v-if="isConfig && canRead" class="channel-workspace-read">
+          <span v-if="observedTime" :title="drawer?.observedAt">最近回读 {{ observedTime }}</span>
+          <a-button
+            size="small"
+            type="outline"
+            status="success"
+            html-type="button"
+            data-testid="channel-config-read"
+            :loading="drawer?.reading"
+            :disabled="!online || busy || drawer?.reading"
+            @click="drawer?.read()"
+          >
+            <template #icon><RefreshCw :size="14" /></template>
+            {{ drawer?.reading ? "读取中…" : "重新读取" }}
+          </a-button>
+        </div>
+        <p v-else-if="activeItem.description">{{ activeItem.description }}</p>
       </header>
       <div v-if="canRead" v-show="isConfig" class="channel-workspace-editor">
         <DeviceConfigDrawer
@@ -182,6 +230,7 @@ defineExpose({ beforeLeave, dirtyCount, busy });
           :can-view="canRead"
           :can-format="canFormat"
           :device-label="deviceCode"
+          @hint-change="storageHint = $event"
         />
       </div>
     </section>
@@ -192,43 +241,44 @@ defineExpose({ beforeLeave, dirtyCount, busy });
 .channel-workspace {
   display: grid;
   flex: 1;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: clamp(176px, 22cqw, 194px) minmax(0, 1fr);
   min-height: 0;
   color: var(--uvp-text-primary);
 }
 .channel-workspace-nav {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 18px 12px 12px;
+  padding: 18px 10px;
   overflow-y: auto;
-  background: var(--uvp-panel-bg);
+  background: var(--color-fill-1);
   border-right: 1px solid var(--uvp-panel-border);
 }
 .channel-workspace-section {
   display: grid;
   gap: 4px;
 }
+.channel-workspace-section + .channel-workspace-section {
+  padding-top: 17px;
+  margin-top: 17px;
+  border-top: 1px solid var(--uvp-panel-border);
+}
 .channel-workspace-section-label {
   padding: 0 10px 4px;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--uvp-text-tertiary);
 }
-.channel-workspace-link {
+.channel-workspace-link.arco-btn {
   display: flex;
-  gap: 9px;
+  gap: 7px;
   align-items: center;
-  min-height: 38px;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 12.5px;
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 0 9px;
+  font-size: 13px;
   color: var(--uvp-text-secondary);
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
   border-radius: 6px;
-  transition: background-color 120ms ease;
 }
 .channel-workspace-link:hover:not(:disabled),
 .channel-workspace-link.is-active {
@@ -246,19 +296,34 @@ defineExpose({ beforeLeave, dirtyCount, busy });
   cursor: not-allowed;
   opacity: 0.45;
 }
+.channel-workspace-hint {
+  display: inline-flex;
+  padding: 0 4px;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--uvp-text-secondary);
+  background: var(--color-fill-3);
+  border-radius: 4px;
+
+  &.is-timeout {
+    color: var(--uvp-warning);
+    background: var(--uvp-warning-soft);
+  }
+  svg {
+    display: none;
+  }
+}
+.channel-workspace-hint + .channel-workspace-draft {
+  margin-left: 0;
+}
 .channel-workspace-draft {
   width: 5px;
   height: 5px;
   margin-left: auto;
   background: var(--uvp-warning);
   border-radius: 50%;
-}
-.channel-workspace-nav-note {
-  padding-top: 16px;
-  margin: auto 6px 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--uvp-text-tertiary);
 }
 .channel-workspace-main {
   display: flex;
@@ -267,29 +332,38 @@ defineExpose({ beforeLeave, dirtyCount, busy });
   min-height: 0;
 }
 .channel-workspace-heading {
-  flex: none;
-  padding: 20px 24px 18px;
-  border-bottom: 1px solid var(--uvp-panel-border);
-}
-.channel-workspace-heading-title {
   display: flex;
-  gap: 10px;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
+  justify-content: space-between;
+  padding: 18px 22px 0;
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
+}
+.channel-workspace-heading-title,
+.channel-workspace-read {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.channel-workspace-read {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 .channel-workspace-heading h3 {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+  line-height: 28px;
+  color: var(--uvp-text-primary);
 }
 .channel-workspace-heading p {
-  margin: 8px 0 0;
-  font-size: 12.5px;
+  flex-basis: 100%;
+  margin: 0;
   line-height: 1.6;
-  color: var(--uvp-text-tertiary);
-}
-.channel-workspace-readonly {
-  font-size: 11px;
-  color: var(--uvp-text-tertiary);
 }
 
 /* ⛔⛔ 编辑区必须把高度**传到** DeviceConfigDrawer 里，否则底栏会浮在半截。
@@ -320,18 +394,93 @@ defineExpose({ beforeLeave, dirtyCount, busy });
   overflow-y: auto;
 }
 
-@media (width <= 700px) {
+@container channel-dialog (width <= 684px) {
   .channel-workspace {
-    grid-template-columns: 136px minmax(0, 1fr);
+    grid-template-columns: 144px minmax(0, 1fr);
   }
   .channel-workspace-nav {
-    padding: 12px 8px;
+    padding-inline: 8px;
+  }
+  .channel-workspace-link.arco-btn {
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  .channel-workspace-hint {
+    padding: 0;
+    background: transparent;
+    svg {
+      display: block;
+    }
+  }
+  .channel-workspace-hint span,
+  .channel-workspace-read > span {
+    display: none;
   }
   .channel-workspace-heading {
-    padding: 14px;
+    padding: 14px 14px 0;
   }
   .channel-workspace-facts {
     padding: 14px;
+  }
+}
+
+@container channel-dialog (width <= 565px) {
+  .channel-workspace {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .channel-workspace-nav {
+    gap: 4px;
+    padding: 9px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--uvp-panel-border);
+  }
+  .channel-workspace-section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    & + & {
+      padding: 0;
+      margin: 0;
+      border: 0;
+    }
+  }
+  .channel-workspace-section-label {
+    min-width: 66px;
+    padding: 0;
+    font-size: 11px;
+  }
+  .channel-workspace-link.arco-btn {
+    gap: 3px;
+    min-height: 31px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .channel-workspace-icon {
+    width: 14px;
+  }
+}
+
+@container channel-dialog (width <= 444px) {
+  .channel-workspace-icon {
+    display: none;
+  }
+  .channel-workspace-nav {
+    padding-inline: 7px;
+  }
+  .channel-workspace-section {
+    gap: 2px;
+  }
+  .channel-workspace-section-label {
+    min-width: 60px;
+  }
+  .channel-workspace-link.arco-btn {
+    gap: 2px;
+    padding-inline: 3px;
+    font-size: clamp(11px, 3.2cqw, 12px);
+  }
+  .channel-workspace-heading h3 {
+    font-size: 15px;
   }
 }
 </style>
