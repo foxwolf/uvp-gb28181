@@ -112,10 +112,10 @@ func newCascadeAdvancedControlHandlerWithExecutor(store *repository.GormReposito
 			}
 			switch resolution.Status {
 			case catalog.AlarmTargetResolved:
-				if resolution.Target == nil || strings.TrimSpace(resolution.Target.AlarmCode) == "" {
+				if resolution.Target == nil || strings.TrimSpace(resolution.Target.ChannelID) == "" {
 					return reject(403, "Alarm target unavailable")
 				}
-				targetCode = strings.TrimSpace(resolution.Target.AlarmCode)
+				targetCode = strings.TrimSpace(resolution.Target.ChannelID)
 			case catalog.AlarmTargetAmbiguous:
 				return reject(403, "Alarm target is ambiguous")
 			case catalog.AlarmTargetUnavailable:

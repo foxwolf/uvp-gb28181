@@ -132,6 +132,7 @@ func upsertChannel(
 	item CatalogItem,
 	cls Classification,
 	parentNode *gbmodels.GbCatalogNode,
+	nodeType gbmodels.NodeType,
 ) (*gbmodels.GbCatalogNode, *gbmodels.GbChannel, error) {
 	// 1. 物理通道 upsert
 	status := gbmodels.ChannelStatusOffline
@@ -168,6 +169,7 @@ func upsertChannel(
 			positionAt = &now
 		}
 		ch = gbmodels.GbChannel{
+			ChannelType:     cls.TypeCode,
 			ChannelID:       item.DeviceID,
 			DeviceID:        sourceDeviceID,
 			Name:            fallbackName(item.Name, item.DeviceID),
@@ -240,6 +242,7 @@ func upsertChannel(
 	} else {
 		updates := map[string]any{
 			"catalog_present": true,
+			"channel_type":    cls.TypeCode,
 			"name":            fallbackName(item.Name, ch.Name),
 			"manufacturer":    item.Manufacturer,
 			"model":           item.Model,
@@ -321,7 +324,7 @@ func upsertChannel(
 		pid = &parentNode.ID
 		parentPath = parentNode.Path
 	}
-	node, err := findOrCreateSourceNode(db.WithContext(ctx), ch.OwnerDeptID, sourceDeviceID, gbmodels.NodeTypeChannel, item.DeviceID, pid, parentPath, item.Name)
+	node, err := findOrCreateSourceNode(db.WithContext(ctx), ch.OwnerDeptID, sourceDeviceID, nodeType, item.DeviceID, pid, parentPath, item.Name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,7 +361,7 @@ func upsertChannel(
 func collapseDuplicateSourceChannelNodes(db *gorm.DB, keep *gbmodels.GbCatalogNode, sourceDeviceID string) error {
 	var duplicates []gbmodels.GbCatalogNode
 	if err := db.Where("owner_dept_id = ? AND source_device_id = ? AND node_type = ? AND code = ? AND id <> ?",
-		keep.OwnerDeptID, strings.TrimSpace(sourceDeviceID), gbmodels.NodeTypeChannel, keep.Code, keep.ID).
+		keep.OwnerDeptID, strings.TrimSpace(sourceDeviceID), keep.NodeType, keep.Code, keep.ID).
 		Where("(source = ? OR source = ?)", gbmodels.NodeSourceCatalog, "").
 		Find(&duplicates).Error; err != nil {
 		return err

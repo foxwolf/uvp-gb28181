@@ -700,6 +700,11 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		like := "%" + kw + "%"
 		q = q.Where("name LIKE ? OR alias LIKE ? OR channel_id LIKE ?", like, like, like)
 	}
+	// 全局过滤通道类型对查询侧同样生效：勾选后已入库的历史同类型通道立即
+	// 从列表消失，不必等到下一次目录同步。入库路径另有一道同样的丢弃。
+	if dropped := gbconfig.ChannelTypeFilter(); len(dropped) > 0 {
+		q = q.Where("channel_type NOT IN ?", dropped)
+	}
 
 	var total int64
 	if err := q.Count(&total).Error; err != nil {

@@ -53,6 +53,9 @@ const (
 	SIPTraceEnabledConfigKey                  = "gb28181.trace.enabled"
 	SIPTraceRetentionDaysConfigKey            = "gb28181.trace.retention_days"
 	RecordCacheTailToleranceSecConfigKey      = "gb28181.record_cache.tail_tolerance_sec"
+	// ChannelTypeFilterConfigKey 全局过滤通道类型：列出的类型码在 Catalog 入库时
+	// 直接丢弃（不建通道、不建目录节点）。缺省空列表 = 全部入库。
+	ChannelTypeFilterConfigKey = "gb28181.catalog.channel_type_filter"
 
 	DefaultRecordQueryTimezone           = "Asia/Shanghai"
 	DefaultRecordQueryTimeoutSec         = 15
@@ -107,6 +110,84 @@ const (
 )
 
 var supportedGlobalSubscriptionItems = []string{"catalog", "mobile_position", "alarm", "ptz_precise_position"}
+
+// supportedChannelTypeFilterCodes 是「全局过滤通道类型」允许勾选的范围。
+//
+// ⛔ 只开放非视频资源类型：131/132 与 111-121 系列是视频通道，
+// 放进过滤列表等于让平台静默丢掉监控点位，风险不可接受。
+// 200(中心信令) 是设备级类型，勾选后整台设备都不入库 —— 与 LiveGBS 行为一致。
+var supportedChannelTypeFilterCodes = []string{"134", "135", "136", "137", "140", "200", "215", "216"}
+
+// ChannelTypeFilterFrom 返回「入库时直接丢弃」的国标类型码列表。
+// 缺省空列表 = 全部入库；非法/重复项忽略，保证配置永远不会误伤视频通道。
+func ChannelTypeFilterFrom(c valueSource) []string {
+	if c == nil || c.Get(ChannelTypeFilterConfigKey) == nil {
+		return []string{}
+	}
+	allowed := make(map[string]struct{}, len(supportedChannelTypeFilterCodes))
+	for _, code := range supportedChannelTypeFilterCodes {
+		allowed[code] = struct{}{}
+	}
+	seen := make(map[string]struct{})
+	codes := make([]string, 0, len(supportedChannelTypeFilterCodes))
+	for _, code := range c.GetStringSlice(ChannelTypeFilterConfigKey) {
+		code = strings.TrimSpace(code)
+		if _, ok := allowed[code]; !ok {
+			continue
+		}
+		if _, seenBefore := seen[code]; seenBefore {
+			continue
+		}
+		seen[code] = struct{}{}
+		codes = append(codes, code)
+	}
+	return codes
+}
+
+// ChannelTypeFilter 返回当前生效的过滤类型码。
+func ChannelTypeFilter() []string {
+	return ChannelTypeFilterFrom(app.ConfigYml)
+}
+
+// ChannelTypeDropped 判某个类型码是否在全局过滤列表里。
+//
+// ⛔ 这是入库路径的唯一判据：返回 true 时 Catalog 管道连目录节点都不创建，
+// 不是"入库后隐藏"。历史已入库存量不受影响，需重新同步目录才会消失。
+func ChannelTypeDropped(typeCode string) bool {
+	typeCode = strings.TrimSpace(typeCode)
+	if typeCode == "" {
+		return false
+	}
+	for _, code := range ChannelTypeFilter() {
+		if code == typeCode {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSupportedChannelTypeFilterCode 判类型码是否允许出现在过滤配置里。
+func IsSupportedChannelTypeFilterCode(code string) bool {
+	for _, supported := range supportedChannelTypeFilterCodes {
+		if code == supported {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateChannelTypeFilter 校验 service-config 提交的过滤列表。
+func ValidateChannelTypeFilter(codes []string) error {
+	if len(codes) == 0 {
+		return nil
+	}
+	for _, code := range codes {
+		if !IsSupportedChannelTypeFilterCode(strings.TrimSpace(code)) {
+			return invalid(ChannelTypeFilterConfigKey, code, "unsupported channel type code")
+		}
+	}
+	return nil
+}
 
 var fixedAddressPlaybackMu sync.RWMutex
 

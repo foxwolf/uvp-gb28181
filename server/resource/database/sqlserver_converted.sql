@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
+-- Schema fingerprint: merge_alarm_channels_into_gb_channel_2026_12_13
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -22,7 +22,7 @@ BEGIN
     [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
     [device_id] BIGINT NOT NULL,
     [channel_code] NVARCHAR(20) NOT NULL,
-    [alarm_resource_id] BIGINT NOT NULL,
+    [alarm_channel_id] BIGINT NOT NULL,
     [source] NVARCHAR(16) NOT NULL DEFAULT N'manual',
     [created_at] DATETIME2(3) NOT NULL,
     [updated_at] DATETIME2(3) NOT NULL,
@@ -31,8 +31,8 @@ BEGIN
 END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_binding') AND name=N'idx_alarm_binding_device')
   CREATE INDEX [idx_alarm_binding_device] ON [gb_alarm_binding] ([device_id]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_binding') AND name=N'idx_alarm_binding_resource')
-  CREATE INDEX [idx_alarm_binding_resource] ON [gb_alarm_binding] ([alarm_resource_id]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_binding') AND name=N'idx_alarm_binding_channel')
+  CREATE INDEX [idx_alarm_binding_channel] ON [gb_alarm_binding] ([alarm_channel_id]);
 
 IF OBJECT_ID(N'gb_alarm_event', N'U') IS NOT NULL DROP TABLE [gb_alarm_event];
 IF OBJECT_ID(N'gb_alarm_event', N'U') IS NULL
@@ -70,53 +70,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_ev
   CREATE INDEX [idx_channel_id] ON [gb_alarm_event] ([channel_id]);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_event') AND name=N'idx_received_at')
   CREATE INDEX [idx_received_at] ON [gb_alarm_event] ([received_at]);
-
-IF OBJECT_ID(N'gb_alarm_resource', N'U') IS NOT NULL DROP TABLE [gb_alarm_resource];
-IF OBJECT_ID(N'gb_alarm_resource', N'U') IS NULL
-BEGIN
-  CREATE TABLE [gb_alarm_resource] (
-    [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-    [owner_dept_id] BIGINT NOT NULL,
-    [device_id] BIGINT NOT NULL DEFAULT 0,
-    [device_code] NVARCHAR(20) NOT NULL,
-    [alarm_code] NVARCHAR(20) NOT NULL,
-    [resource_type] NVARCHAR(16) NOT NULL,
-    [type_code] NVARCHAR(3) NOT NULL,
-    [name] NVARCHAR(255) NOT NULL,
-    [raw_parent_ids] NVARCHAR(512) NOT NULL DEFAULT N'',
-    [status] TINYINT NOT NULL DEFAULT 0,
-    [created_at] DATETIME2(3) NOT NULL,
-    [updated_at] DATETIME2(3) NOT NULL,
-    [deleted_at] DATETIME2(3),
-    CONSTRAINT [uk_alarm_resource_code] UNIQUE ([owner_dept_id], [device_code], [alarm_code])
-  );
-END;
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource') AND name=N'idx_alarm_resource_alarm_code')
-  CREATE INDEX [idx_alarm_resource_alarm_code] ON [gb_alarm_resource] ([alarm_code]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource') AND name=N'idx_alarm_resource_deleted_at')
-  CREATE INDEX [idx_alarm_resource_deleted_at] ON [gb_alarm_resource] ([deleted_at]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource') AND name=N'idx_alarm_resource_device')
-  CREATE INDEX [idx_alarm_resource_device] ON [gb_alarm_resource] ([owner_dept_id], [device_code]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource') AND name=N'idx_alarm_resource_device_id')
-  CREATE INDEX [idx_alarm_resource_device_id] ON [gb_alarm_resource] ([device_id]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource') AND name=N'idx_alarm_resource_type')
-  CREATE INDEX [idx_alarm_resource_type] ON [gb_alarm_resource] ([resource_type]);
-
-IF OBJECT_ID(N'gb_alarm_resource_parent', N'U') IS NOT NULL DROP TABLE [gb_alarm_resource_parent];
-IF OBJECT_ID(N'gb_alarm_resource_parent', N'U') IS NULL
-BEGIN
-  CREATE TABLE [gb_alarm_resource_parent] (
-    [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-    [alarm_resource_id] BIGINT NOT NULL,
-    [parent_code] NVARCHAR(20) NOT NULL,
-    [created_at] DATETIME2(3) NOT NULL,
-    CONSTRAINT [uk_alarm_resource_parent] UNIQUE ([alarm_resource_id], [parent_code])
-  );
-END;
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource_parent') AND name=N'idx_alarm_parent_code')
-  CREATE INDEX [idx_alarm_parent_code] ON [gb_alarm_resource_parent] ([parent_code]);
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_alarm_resource_parent') AND name=N'idx_alarm_parent_resource')
-  CREATE INDEX [idx_alarm_parent_resource] ON [gb_alarm_resource_parent] ([alarm_resource_id]);
 
 IF OBJECT_ID(N'gb_anomaly_record', N'U') IS NOT NULL DROP TABLE [gb_anomaly_record];
 IF OBJECT_ID(N'gb_anomaly_record', N'U') IS NULL
@@ -426,12 +379,9 @@ BEGIN
     [created_at] DATETIME2(3),
     [updated_at] DATETIME2(3),
     [deleted_at] DATETIME2(3),
-    [owner_dept_id] INT NOT NULL DEFAULT 0,
-    [alarm_resource_id] BIGINT
+    [owner_dept_id] INT NOT NULL DEFAULT 0
   );
 END;
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_catalog_node') AND name=N'idx_catalog_alarm_resource')
-  CREATE INDEX [idx_catalog_alarm_resource] ON [gb_catalog_node] ([alarm_resource_id]);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_catalog_node') AND name=N'idx_code')
   CREATE INDEX [idx_code] ON [gb_catalog_node] ([code]);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_catalog_node') AND name=N'idx_deleted_at')
@@ -455,6 +405,7 @@ IF OBJECT_ID(N'gb_channel', N'U') IS NULL
 BEGIN
   CREATE TABLE [gb_channel] (
     [id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    [channel_type] NVARCHAR(3) NOT NULL DEFAULT N'',
     [channel_id] NVARCHAR(20) NOT NULL DEFAULT N'',
     [device_id] NVARCHAR(20) NOT NULL DEFAULT N'',
     [name] NVARCHAR(255) NOT NULL DEFAULT N'',
@@ -480,7 +431,7 @@ BEGIN
     [latitude] DECIMAL(10,6) DEFAULT 0.000000,
     [position_source] NVARCHAR(16) NOT NULL DEFAULT N'',
     [position_updated_at] DATETIME2(3),
-    [catalog_present] TINYINT NOT NULL DEFAULT 1,
+    [catalog_present] BIT NOT NULL DEFAULT 1,
     [status] TINYINT DEFAULT 0,
     [stream_id] NVARCHAR(64) NOT NULL DEFAULT N'',
     [current_ssrc] NVARCHAR(10) NOT NULL DEFAULT N'',
@@ -516,6 +467,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_channel'
   CREATE INDEX [idx_stream_id] ON [gb_channel] ([stream_id]);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_channel') AND name=N'idx_stream_transport')
   CREATE INDEX [idx_stream_transport] ON [gb_channel] ([stream_transport]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_channel') AND name=N'idx_channel_type')
+  CREATE INDEX [idx_channel_type] ON [gb_channel] ([channel_type]);
 
 IF OBJECT_ID(N'gb_channel_favorite_group', N'U') IS NOT NULL DROP TABLE [gb_channel_favorite_group];
 IF OBJECT_ID(N'gb_channel_favorite_group', N'U') IS NULL

@@ -116,7 +116,7 @@ func TestDirectoryLoad(t *testing.T) {
 			defer sqlDB.Close()
 			sqlDB.SetMaxOpenConns(50)
 			require.NoError(t, db.Exec("PRAGMA journal_mode=WAL").Error)
-			require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbAlarmResource{}, &gbmodels.GbCustomGroup{}, &gbmodels.GbCustomGroupDevice{}, &civilcode.SysCivilCode{}, &basemodels.SysDepartment{}))
+			require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbCustomGroup{}, &gbmodels.GbCustomGroupDevice{}, &civilcode.SysCivilCode{}, &basemodels.SysDepartment{}))
 			require.NoError(t, db.Create(&basemodels.SysDepartment{BaseModel: basemodels.BaseModel{ID: 10}, Name: "压测部门"}).Error)
 			require.NoError(t, db.Create(&[]civilcode.SysCivilCode{{Code: "370000", Name: "山东省", ShortName: "山东省", Level: 1}, {Code: "370100", Name: "济南市", ShortName: "济南市", ParentCode: "370000", Level: 2}, {Code: "370103", Name: "市中区", ShortName: "市中区", ParentCode: "370100", Level: 3}}).Error)
 			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {

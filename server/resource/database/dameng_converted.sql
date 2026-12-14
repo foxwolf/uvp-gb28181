@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
+-- Schema fingerprint: merge_alarm_channels_into_gb_channel_2026_12_13
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -24,15 +24,16 @@ CREATE TABLE "gb_alarm_binding" (
   "id" BIGINT IDENTITY(1,1) NOT NULL,
   "device_id" BIGINT NOT NULL,
   "channel_code" VARCHAR(60) NOT NULL,
-  "alarm_resource_id" BIGINT NOT NULL,
+  "alarm_channel_id" BIGINT NOT NULL,
   "source" VARCHAR(48) NOT NULL DEFAULT 'manual',
   "created_at" TIMESTAMP(3) NOT NULL,
   "updated_at" TIMESTAMP(3) NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "gb_alarm_binding__uk_alarm_binding_channel" UNIQUE ("device_id", "channel_code")
 );
+COMMENT ON COLUMN "gb_alarm_binding"."alarm_channel_id" IS '指向 gb_channel.id(channel_type=134 的报警输入)';
 CREATE INDEX "gb_alarm_binding__idx_alarm_binding_device" ON "gb_alarm_binding" ("device_id");
-CREATE INDEX "gb_alarm_binding__idx_alarm_binding_resource" ON "gb_alarm_binding" ("alarm_resource_id");
+CREATE INDEX "gb_alarm_binding__idx_alarm_binding_channel" ON "gb_alarm_binding" ("alarm_channel_id");
 
 DROP TABLE IF EXISTS "gb_alarm_event";
 CREATE TABLE "gb_alarm_event" (
@@ -64,42 +65,6 @@ CREATE INDEX "gb_alarm_event__idx_alarm_device_time" ON "gb_alarm_event" ("devic
 CREATE INDEX "gb_alarm_event__idx_alarm_time" ON "gb_alarm_event" ("alarm_time");
 CREATE INDEX "gb_alarm_event__idx_channel_id" ON "gb_alarm_event" ("channel_id");
 CREATE INDEX "gb_alarm_event__idx_received_at" ON "gb_alarm_event" ("received_at");
-
-DROP TABLE IF EXISTS "gb_alarm_resource";
-CREATE TABLE "gb_alarm_resource" (
-  "id" BIGINT IDENTITY(1,1) NOT NULL,
-  "owner_dept_id" BIGINT NOT NULL,
-  "device_id" BIGINT NOT NULL DEFAULT 0,
-  "device_code" VARCHAR(60) NOT NULL,
-  "alarm_code" VARCHAR(60) NOT NULL,
-  "resource_type" VARCHAR(48) NOT NULL,
-  "type_code" VARCHAR(9) NOT NULL,
-  "name" VARCHAR(765) NOT NULL,
-  "raw_parent_ids" VARCHAR(1536) NOT NULL DEFAULT '',
-  "status" TINYINT NOT NULL DEFAULT 0,
-  "created_at" TIMESTAMP(3) NOT NULL,
-  "updated_at" TIMESTAMP(3) NOT NULL,
-  "deleted_at" TIMESTAMP(3),
-  PRIMARY KEY ("id"),
-  CONSTRAINT "gb_alarm_resource__uk_alarm_resource_code" UNIQUE ("owner_dept_id", "device_code", "alarm_code")
-);
-CREATE INDEX "gb_alarm_resource__idx_alarm_resource_alarm_code" ON "gb_alarm_resource" ("alarm_code");
-CREATE INDEX "gb_alarm_resource__idx_alarm_resource_deleted_at" ON "gb_alarm_resource" ("deleted_at");
-CREATE INDEX "gb_alarm_resource__idx_alarm_resource_device" ON "gb_alarm_resource" ("owner_dept_id", "device_code");
-CREATE INDEX "gb_alarm_resource__idx_alarm_resource_device_id" ON "gb_alarm_resource" ("device_id");
-CREATE INDEX "gb_alarm_resource__idx_alarm_resource_type" ON "gb_alarm_resource" ("resource_type");
-
-DROP TABLE IF EXISTS "gb_alarm_resource_parent";
-CREATE TABLE "gb_alarm_resource_parent" (
-  "id" BIGINT IDENTITY(1,1) NOT NULL,
-  "alarm_resource_id" BIGINT NOT NULL,
-  "parent_code" VARCHAR(60) NOT NULL,
-  "created_at" TIMESTAMP(3) NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "gb_alarm_resource_parent__uk_alarm_resource_parent" UNIQUE ("alarm_resource_id", "parent_code")
-);
-CREATE INDEX "gb_alarm_resource_parent__idx_alarm_parent_code" ON "gb_alarm_resource_parent" ("parent_code");
-CREATE INDEX "gb_alarm_resource_parent__idx_alarm_parent_resource" ON "gb_alarm_resource_parent" ("alarm_resource_id");
 
 DROP TABLE IF EXISTS "gb_anomaly_record";
 CREATE TABLE "gb_anomaly_record" (
@@ -382,7 +347,6 @@ CREATE TABLE "gb_catalog_node" (
   "updated_at" TIMESTAMP(6),
   "deleted_at" TIMESTAMP(6),
   "owner_dept_id" INT NOT NULL DEFAULT 0,
-  "alarm_resource_id" BIGINT,
   PRIMARY KEY ("id")
 );
 COMMENT ON TABLE "gb_catalog_node" IS '国标多级目录树节点(思路 B+ 核心)';
@@ -402,7 +366,6 @@ COMMENT ON COLUMN "gb_catalog_node"."anomaly" IS 'Q1:1=识别失败被兜底';
 COMMENT ON COLUMN "gb_catalog_node"."anomaly_reason" IS '兜底原因';
 COMMENT ON COLUMN "gb_catalog_node"."raw_code" IS '兜底前原始编码';
 COMMENT ON COLUMN "gb_catalog_node"."owner_dept_id" IS '所属部门ID';
-CREATE INDEX "gb_catalog_node__idx_catalog_alarm_resource" ON "gb_catalog_node" ("alarm_resource_id");
 CREATE INDEX "gb_catalog_node__idx_code" ON "gb_catalog_node" ("code");
 CREATE INDEX "gb_catalog_node__idx_deleted_at" ON "gb_catalog_node" ("deleted_at");
 CREATE INDEX "gb_catalog_node__idx_owner_dept_anomaly" ON "gb_catalog_node" ("owner_dept_id", "anomaly");
@@ -416,6 +379,7 @@ CREATE INDEX "gb_catalog_node__idx_owner_source_type_code" ON "gb_catalog_node" 
 DROP TABLE IF EXISTS "gb_channel";
 CREATE TABLE "gb_channel" (
   "id" INT IDENTITY(1,1) NOT NULL,
+  "channel_type" VARCHAR(9) NOT NULL DEFAULT '',
   "channel_id" VARCHAR(60) NOT NULL DEFAULT '',
   "device_id" VARCHAR(60) NOT NULL DEFAULT '',
   "name" VARCHAR(765) NOT NULL DEFAULT '',
@@ -467,6 +431,7 @@ CREATE TABLE "gb_channel" (
   CONSTRAINT "gb_channel__uk_device_channel" UNIQUE ("device_id", "channel_id")
 );
 COMMENT ON TABLE "gb_channel" IS 'GB28181国标通道表';
+COMMENT ON COLUMN "gb_channel"."channel_type" IS '国标类型码 131/132 视频,134/135/140 报警,136/137 语音';
 COMMENT ON COLUMN "gb_channel"."channel_id" IS '通道国标编码';
 COMMENT ON COLUMN "gb_channel"."device_id" IS '所属设备国标编码';
 COMMENT ON COLUMN "gb_channel"."name" IS '通道名称';
@@ -492,6 +457,7 @@ COMMENT ON COLUMN "gb_channel"."longitude" IS '经度';
 COMMENT ON COLUMN "gb_channel"."latitude" IS '纬度';
 COMMENT ON COLUMN "gb_channel"."position_source" IS 'é€šé“åæ ‡æ¥æº catalog/mobile/manual,ç©º=æ— åæ ‡';
 COMMENT ON COLUMN "gb_channel"."position_updated_at" IS 'é€šé“åæ ‡æœ€è¿‘æ›´æ–°æ—¶é—´';
+COMMENT ON COLUMN "gb_channel"."catalog_present" IS '设备当前目录是否包含此通道';
 COMMENT ON COLUMN "gb_channel"."status" IS '通道在线 0离线 1在线';
 COMMENT ON COLUMN "gb_channel"."stream_id" IS '当前播放流ID(ZLM app/stream),空=未点播';
 COMMENT ON COLUMN "gb_channel"."current_ssrc" IS '当前实时媒体会话SSRC';
@@ -512,6 +478,7 @@ CREATE INDEX "gb_channel__idx_device_id" ON "gb_channel" ("device_id");
 CREATE INDEX "gb_channel__idx_owner_dept_deleted" ON "gb_channel" ("owner_dept_id", "deleted_at");
 CREATE INDEX "gb_channel__idx_stream_id" ON "gb_channel" ("stream_id");
 CREATE INDEX "gb_channel__idx_stream_transport" ON "gb_channel" ("stream_transport");
+CREATE INDEX "gb_channel__idx_channel_type" ON "gb_channel" ("channel_type");
 
 DROP TABLE IF EXISTS "gb_channel_favorite_group";
 CREATE TABLE "gb_channel_favorite_group" (

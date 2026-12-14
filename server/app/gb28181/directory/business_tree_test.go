@@ -26,7 +26,6 @@ func newBusinessDB(t *testing.T) *gorm.DB {
 		&gbmodels.GbDevice{},
 		&gbmodels.GbCatalogNode{},
 		&gbmodels.GbChannel{},
-		&gbmodels.GbAlarmResource{},
 	))
 	return db
 }

@@ -41,7 +41,7 @@ func newCatalogUpsertDB(t *testing.T) *gorm.DB {
 func upsertTestChannel(t *testing.T, db *gorm.DB, item CatalogItem) gbmodels.GbChannel {
 	t.Helper()
 	_, ch, err := upsertChannel(
-		context.Background(), db, 0, testCatalogDeviceID, item, Classification{}, nil,
+		context.Background(), db, 0, testCatalogDeviceID, item, Classification{}, nil, gbmodels.NodeTypeChannel,
 	)
 	require.NoError(t, err)
 

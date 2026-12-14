@@ -27,15 +27,18 @@ const (
 )
 
 type AlarmTargetResolution struct {
-	Status     AlarmTargetStatus          `json:"status"`
-	Source     AlarmTargetSource          `json:"source,omitempty"`
-	Target     *gbmodels.GbAlarmResource  `json:"target,omitempty"`
-	Candidates []gbmodels.GbAlarmResource `json:"candidates,omitempty"`
+	Status     AlarmTargetStatus    `json:"status"`
+	Source     AlarmTargetSource    `json:"source,omitempty"`
+	Target     *gbmodels.GbChannel  `json:"target,omitempty"`
+	Candidates []gbmodels.GbChannel `json:"candidates,omitempty"`
 }
 
 // ResolveAlarmTarget maps a playback channel to a concrete 134 alarm input.
 // Catalog does not guarantee a one-to-one video/alarm relationship, so every
 // non-unique result is explicit and callers must not pick a candidate silently.
+//
+// ⛔ 告警输入与视频通道共用 gb_channel 表，靠 channel_type 区分。历史上它们
+// 存在 gb_alarm_resource 里；那次拆分导致通道列表看不到告警通道，已统一。
 func ResolveAlarmTarget(ctx context.Context, db *gorm.DB, deviceID uint, deviceCode, channelCode string) (AlarmTargetResolution, error) {
 	if db == nil {
 		return AlarmTargetResolution{}, fmt.Errorf("catalog: alarm target database is nil")
@@ -48,56 +51,87 @@ func ResolveAlarmTarget(ctx context.Context, db *gorm.DB, deviceID uint, deviceC
 	if channelCode == "" {
 		return AlarmTargetResolution{}, fmt.Errorf("catalog: alarm target channel is empty")
 	}
+	if deviceCode == "" {
+		var device gbmodels.GbDevice
+		result := db.WithContext(ctx).Select("device_id").Where("id = ?", deviceID).Limit(1).Find(&device)
+		if result.Error != nil {
+			return AlarmTargetResolution{}, result.Error
+		}
+		deviceCode = strings.TrimSpace(device.DeviceID)
+	}
+	if deviceCode == "" {
+		return AlarmTargetResolution{Status: AlarmTargetUnavailable}, nil
+	}
+
+	alarms, err := loadAlarmInputs(db.WithContext(ctx), deviceCode)
+	if err != nil {
+		return AlarmTargetResolution{}, err
+	}
+	if len(alarms) == 0 {
+		return AlarmTargetResolution{Status: AlarmTargetUnavailable}, nil
+	}
 
 	if deviceID != 0 {
-		var manuallyBound []gbmodels.GbAlarmResource
-		query := alarmInputQuery(db.WithContext(ctx), deviceID, deviceCode).
-			Joins("JOIN gb_alarm_binding binding ON binding.alarm_resource_id = gb_alarm_resource.id").
-			Where("binding.device_id = ? AND binding.channel_code = ?", deviceID, channelCode)
-		if err := query.Order("gb_alarm_resource.alarm_code").Find(&manuallyBound).Error; err != nil {
+		var boundIDs []uint
+		if err := db.WithContext(ctx).Model(&gbmodels.GbAlarmBinding{}).
+			Where("device_id = ? AND channel_code = ?", deviceID, channelCode).
+			Pluck("alarm_channel_id", &boundIDs).Error; err != nil {
 			return AlarmTargetResolution{}, err
 		}
-		if result, ok := resolvedAlarmCandidates(manuallyBound, AlarmTargetSourceManual); ok {
-			return result, nil
+		if len(boundIDs) > 0 {
+			byID := make(map[uint]gbmodels.GbChannel, len(alarms))
+			for _, alarm := range alarms {
+				byID[alarm.ID] = alarm
+			}
+			manuallyBound := make([]gbmodels.GbChannel, 0, len(boundIDs))
+			for _, id := range boundIDs {
+				if alarm, ok := byID[id]; ok {
+					manuallyBound = append(manuallyBound, alarm)
+				}
+			}
+			if result, ok := resolvedAlarmCandidates(manuallyBound, AlarmTargetSourceManual); ok {
+				return result, nil
+			}
 		}
 	}
 
-	var direct []gbmodels.GbAlarmResource
-	query := alarmInputQuery(db.WithContext(ctx), deviceID, deviceCode).
-		Joins("JOIN gb_alarm_resource_parent parent ON parent.alarm_resource_id = gb_alarm_resource.id").
-		Where("parent.parent_code = ?", channelCode)
-	if err := query.Order("gb_alarm_resource.alarm_code").Find(&direct).Error; err != nil {
-		return AlarmTargetResolution{}, err
+	var direct []gbmodels.GbChannel
+	for _, alarm := range alarms {
+		if alarmParentDeclares(alarm.ParentID, channelCode) {
+			direct = append(direct, alarm)
+		}
 	}
 	if len(direct) > 0 {
 		result, _ := resolvedAlarmCandidates(direct, AlarmTargetSourceDirectParent)
 		return result, nil
 	}
 
-	var candidates []gbmodels.GbAlarmResource
-	if err := alarmInputQuery(db.WithContext(ctx), deviceID, deviceCode).
-		Order("alarm_code").Find(&candidates).Error; err != nil {
-		return AlarmTargetResolution{}, err
-	}
-	if len(candidates) == 0 {
-		return AlarmTargetResolution{Status: AlarmTargetUnavailable}, nil
-	}
-	result, _ := resolvedAlarmCandidates(candidates, AlarmTargetSourceUniqueDevice)
+	result, _ := resolvedAlarmCandidates(alarms, AlarmTargetSourceUniqueDevice)
 	return result, nil
 }
 
-func alarmInputQuery(db *gorm.DB, deviceID uint, deviceCode string) *gorm.DB {
-	query := db.Model(&gbmodels.GbAlarmResource{}).
-		Where("gb_alarm_resource.resource_type = ?", gbmodels.AlarmResourceInput)
-	switch {
-	case deviceID != 0:
-		return query.Where("gb_alarm_resource.device_id = ?", deviceID)
-	default:
-		return query.Where("gb_alarm_resource.device_code = ?", deviceCode)
-	}
+// loadAlarmInputs 取该设备下全部在目录中的报警输入通道（134）。
+func loadAlarmInputs(db *gorm.DB, deviceCode string) ([]gbmodels.GbChannel, error) {
+	var alarms []gbmodels.GbChannel
+	err := db.Model(&gbmodels.GbChannel{}).
+		Where("device_id = ? AND channel_type = ?", deviceCode, gbmodels.ChannelTypeAlarmInput).
+		Where("catalog_present = ?", true).
+		Order("channel_id").
+		Find(&alarms).Error
+	return alarms, err
 }
 
-func resolvedAlarmCandidates(candidates []gbmodels.GbAlarmResource, source AlarmTargetSource) (AlarmTargetResolution, bool) {
+// alarmParentDeclares 判 ParentID 原样串（2022 允许多父，'/' 分隔）里是否声明了该父编码。
+func alarmParentDeclares(rawParentIDs, parentCode string) bool {
+	for _, code := range strings.Split(rawParentIDs, "/") {
+		if strings.TrimSpace(code) == parentCode {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvedAlarmCandidates(candidates []gbmodels.GbChannel, source AlarmTargetSource) (AlarmTargetResolution, bool) {
 	if len(candidates) == 0 {
 		return AlarmTargetResolution{}, false
 	}

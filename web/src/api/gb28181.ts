@@ -1946,6 +1946,15 @@ export interface GlobalSubscriptionConfig {
   items: GlobalSubscriptionItem[];
 }
 
+/**
+ * 全局过滤通道类型：列出的类型码在 Catalog 入库时直接丢弃（不建通道、不建目录节点）。
+ * 空数组 = 全部入库。允许范围与后端 supportedChannelTypeFilterCodes 一致：
+ * 134/135/136/137/140/200/215/216 —— 视频通道（131/132/111-121）不允许过滤。
+ */
+export interface ChannelTypeFilterConfig {
+  types: string[];
+}
+
 export interface DefaultChannelAudioConfig {
   enabled: boolean;
 }
@@ -2015,6 +2024,7 @@ export interface ServiceConfigAggregate {
   defaultChannelStreamTransport: { transport: ChannelStreamTransport };
   defaultPlaybackProtocol: { protocol: PlaybackProtocol };
   globalSubscriptions: { items: GlobalSubscriptionItem[] };
+  channelTypeFilter: ChannelTypeFilterConfig;
   defaultChannelAudio: { enabled: boolean };
   playbackSettings: PlaybackSettingsConfig;
   fixedAddressPlayback: FixedAddressPlaybackConfig;

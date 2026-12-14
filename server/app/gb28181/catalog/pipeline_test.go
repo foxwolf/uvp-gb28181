@@ -54,8 +54,6 @@ func newPipelineTestDB(t *testing.T) *gorm.DB {
 		&gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbChannel{},
 		&gbmodels.GbDevice{},
-		&gbmodels.GbAlarmResource{},
-		&gbmodels.GbAlarmResourceParent{},
 		&gbmodels.GbAlarmBinding{},
 		&authoritytx.Gate{},
 		&gbmodels.GbChannelVideoShare{},
@@ -308,7 +306,12 @@ func TestPipeline_IngestDoesNotOverwriteExistingPlaybackPolicy(t *testing.T) {
 	require.Equal(t, gbmodels.CloudRecordingStateDisabled, channels[1].CloudRecordingState)
 }
 
-func TestPipeline_IngestPersistsAlarmResourceAndMultipleParents(t *testing.T) {
+// 2026-12-13 设计变更：报警输入不再单独建表，统一落 gb_channel（channel_type=134）。
+//
+// ⛔ 原测试断言过「报警输入不能出现在 gb_channel」——那是在用「不进表」表达
+// 「不可播放」。现在改成「进表但类型不可播放」，语义维度不能丢：
+// channel_type 必须是 134，且 IsPlayableChannelType 必须为 false。
+func TestPipeline_IngestPersistsAlarmChannelWithMultipleParents(t *testing.T) {
 	db := newPipelineTestDB(t)
 	p := catalog.New(db)
 	deviceCode := "34020000001180000001"
@@ -322,26 +325,18 @@ func TestPipeline_IngestPersistsAlarmResourceAndMultipleParents(t *testing.T) {
 		{DeviceID: alarmCode, Name: "门磁报警", ParentID: channelCode + "/" + deviceCode, StatusOn: true},
 	}))
 
-	var resource gbmodels.GbAlarmResource
-	require.NoError(t, db.Where("device_id = ? AND alarm_code = ?", device.ID, alarmCode).First(&resource).Error)
-	assert.Equal(t, gbmodels.AlarmResourceInput, resource.ResourceType)
-	assert.Equal(t, channelCode+"/"+deviceCode, resource.RawParentIDs)
-
-	var parents []gbmodels.GbAlarmResourceParent
-	require.NoError(t, db.Where("alarm_resource_id = ?", resource.ID).Order("id").Find(&parents).Error)
-	require.Len(t, parents, 2)
-	assert.Equal(t, channelCode, parents[0].ParentCode)
-	assert.Equal(t, deviceCode, parents[1].ParentCode)
-
-	var alarmChannelCount int64
-	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("channel_id = ?", alarmCode).Count(&alarmChannelCount).Error)
-	assert.Zero(t, alarmChannelCount, "报警输入不能伪装成可播放通道")
+	var alarm gbmodels.GbChannel
+	require.NoError(t, db.Where("device_id = ? AND channel_id = ?", deviceCode, alarmCode).First(&alarm).Error)
+	assert.Equal(t, gbmodels.ChannelTypeAlarmInput, alarm.ChannelType)
+	assert.Equal(t, channelCode+"/"+deviceCode, alarm.ParentID, "2022 多父按 / 原样保存")
+	assert.False(t, gbmodels.IsPlayableChannelType(alarm.ChannelType), "报警输入不可点播")
+	assert.True(t, gbmodels.IsAlarmChannelType(alarm.ChannelType))
 
 	var node gbmodels.GbCatalogNode
 	require.NoError(t, db.Where("code = ?", alarmCode).First(&node).Error)
 	assert.Equal(t, gbmodels.NodeTypeAlarmInput, node.NodeType)
-	require.NotNil(t, node.AlarmResourceID)
-	assert.Equal(t, resource.ID, *node.AlarmResourceID)
+	require.NotNil(t, node.ChannelID, "目录节点必须指向通道表中的同一行")
+	assert.Equal(t, alarm.ID, *node.ChannelID)
 	assert.False(t, node.Anomaly)
 }
 

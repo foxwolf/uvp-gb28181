@@ -20,7 +20,7 @@ import (
 func TestDesktopSimulatorBusinessCatalogRoundTrip(t *testing.T) {
 	t.Setenv("CATALOG_TEMPLATE", "business-platform")
 	h := newUpgradeHarness(t)
-	require.NoError(t, h.db.AutoMigrate(&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}, &gbmodels.GbAlarmResource{}))
+	require.NoError(t, h.db.AutoMigrate(&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
 	handler.SetCatalogPipeline(catalog.New(h.db))
 	t.Cleanup(func() { handler.SetCatalogPipeline(nil) })
 	h.startSimulator(t)

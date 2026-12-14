@@ -23,42 +23,38 @@ func newCatalogTestDB(t *testing.T) *gorm.DB {
 		&gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbChannel{},
 		&gbmodels.GbDevice{},
-		&gbmodels.GbAlarmResource{},
-		&gbmodels.GbAlarmResourceParent{},
 		&gbmodels.GbAlarmBinding{},
 	))
 	return db
 }
 
-func TestAlarmResource_AutoMigrateAndRelations(t *testing.T) {
+// TestAlarmChannel_SharedTable 锁住「报警输入与视频通道同表」这条重构契约：
+// gb_channel 用 channel_type 区分资源类型，不再有独立的 gb_alarm_resource。
+func TestAlarmChannel_SharedTable(t *testing.T) {
 	db := newCatalogTestDB(t)
 	mig := db.Migrator()
 
-	require.True(t, mig.HasTable(&gbmodels.GbAlarmResource{}))
-	require.True(t, mig.HasTable(&gbmodels.GbAlarmResourceParent{}))
-	require.True(t, mig.HasTable(&gbmodels.GbAlarmBinding{}))
-	assert.True(t, mig.HasColumn(&gbmodels.GbCatalogNode{}, "alarm_resource_id"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResource{}, "uk_alarm_resource_code"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResource{}, "idx_alarm_resource_device_id"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResource{}, "idx_alarm_resource_alarm_code"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResource{}, "idx_alarm_resource_type"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResource{}, "idx_alarm_resource_deleted_at"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResourceParent{}, "uk_alarm_resource_parent"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResourceParent{}, "idx_alarm_parent_resource"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmResourceParent{}, "idx_alarm_parent_code"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmBinding{}, "uk_alarm_binding_channel"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmBinding{}, "idx_alarm_binding_device"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmBinding{}, "idx_alarm_binding_resource"))
-	assert.True(t, mig.HasIndex(&gbmodels.GbCatalogNode{}, "idx_catalog_alarm_resource"))
+	require.True(t, mig.HasTable(&gbmodels.GbChannel{}))
+	require.False(t, mig.HasTable("gb_alarm_resource"), "告警资源表应已并入 gb_channel")
+	assert.True(t, mig.HasColumn(&gbmodels.GbChannel{}, "channel_type"))
+	assert.True(t, mig.HasIndex(&gbmodels.GbChannel{}, "idx_channel_type"))
+	assert.False(t, mig.HasColumn(&gbmodels.GbCatalogNode{}, "alarm_resource_id"), "目录节点不再引用告警资源表")
+	assert.True(t, mig.HasColumn(&gbmodels.GbAlarmBinding{}, "alarm_channel_id"))
+	assert.True(t, mig.HasIndex(&gbmodels.GbAlarmBinding{}, "idx_alarm_binding_channel"))
 
-	resource := &gbmodels.GbAlarmResource{
-		OwnerDeptID: 1, DeviceID: 7, DeviceCode: "34020000001180000001",
-		AlarmCode: "34020000001340000001", ResourceType: gbmodels.AlarmResourceInput,
+	alarm := &gbmodels.GbChannel{
+		ChannelType: gbmodels.ChannelTypeAlarmInput,
+		ChannelID:   "34020000001340000001",
+		DeviceID:    "34020000001320000001",
+		Name:        "报警输入",
 	}
-	require.NoError(t, db.Create(resource).Error)
-	require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: resource.ID, ParentCode: "34020000001310000001"}).Error)
-	err := db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: resource.ID, ParentCode: "34020000001310000001"}).Error
-	assert.Error(t, err, "同一报警资源的父编码必须去重")
+	require.NoError(t, db.Create(alarm).Error)
+
+	var got []gbmodels.GbChannel
+	require.NoError(t, db.Where("channel_type = ?", gbmodels.ChannelTypeAlarmInput).Find(&got).Error)
+	require.Len(t, got, 1)
+	assert.False(t, gbmodels.IsPlayableChannelType(got[0].ChannelType), "报警输入不可点播")
+	assert.True(t, gbmodels.IsPlayableChannelType(""), "无类型码的存量通道按视频处理")
 }
 
 // TestCatalogNode_AutoMigrate A1.1 RED-验证 1+3:GbCatalogNode 字段/索引就位

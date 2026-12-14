@@ -111,6 +111,7 @@ import TrafficTrend from "./components/TrafficTrend.vue";
 import ViewerTable from "./components/ViewerTable.vue";
 import { cloudRecordingStateMeta, mergeCloudRecordingState } from "./cloudRecordingState";
 import { catalogShapeFromAttributes, catalogShapeText } from "./channelAttributeText";
+import { channelKind, channelTypeLabel, isPlayableChannelType, unplayableChannelHint } from "./channelType";
 import { useChannelAttributeEntries } from "./useChannelAttributeDict";
 import {
   DEFAULT_DEVICE_TYPE,
@@ -3200,11 +3201,21 @@ async function handleStopChannel(record: ChannelVO) {
 
 function playChannel(record: ChannelVO) {
   if (!canStartPlayback.value) return;
+  // 报警/语音通道与视频通道同表，但它们出不了视频流：后端也会拒绝，
+  // 这里先拦住，避免用户白等到点播超时。
+  if (!isPlayableChannelType(record.channelType)) {
+    Message.warning(unplayableChannelHint(record.channelType));
+    return;
+  }
   playbackConsole.open(record);
 }
 
 function openRecordQuery(record: ChannelVO) {
   if (!canQueryDeviceRecords.value) return;
+  if (!isPlayableChannelType(record.channelType)) {
+    Message.warning(unplayableChannelHint(record.channelType));
+    return;
+  }
   const returnKey = saveDeviceMgmtReturnSnapshot({
     version: 1,
     viewMode: viewMode.value,
@@ -4305,6 +4316,9 @@ onUnmounted(() => {
                     <a-tooltip :content="record.channelId" position="top">
                       <span class="code-sub">{{ record.channelId }}</span>
                     </a-tooltip>
+                    <span v-if="channelKind(record.channelType) !== 'video'" class="channel-type-chip">
+                      {{ channelTypeLabel(record.channelType) }}
+                    </span>
                   </div>
                 </template>
               </a-table-column>
@@ -4496,7 +4510,8 @@ onUnmounted(() => {
                       @change="record.videoShare = $event"
                     />
                     <a-link
-                      :disabled="!canStartPlayback"
+                      :disabled="!canStartPlayback || !isPlayableChannelType(record.channelType)"
+                      :title="isPlayableChannelType(record.channelType) ? '' : unplayableChannelHint(record.channelType)"
                       class="uvp-table-action uvp-table-action--preview"
                       @click="playChannel(record)"
                     >
@@ -4518,7 +4533,8 @@ onUnmounted(() => {
                        藏两层菜单里要多点一次。权限不够时按钮置灰（与播放一致），不藏起来，
                        免得有人以为「没有这个功能」。 -->
                     <a-link
-                      :disabled="!canQueryDeviceRecords"
+                      :disabled="!canQueryDeviceRecords || !isPlayableChannelType(record.channelType)"
+                      :title="isPlayableChannelType(record.channelType) ? '' : unplayableChannelHint(record.channelType)"
                       class="uvp-table-action uvp-table-action--record"
                       @click="openRecordQuery(record)"
                     >
@@ -7064,6 +7080,21 @@ $status-online: #10b981;
   font-size: 11px;
   color: var(--uvp-text-tertiary);
   white-space: nowrap;
+}
+
+/* 非视频通道（报警/语音）的名称角标：只用浅色标记，不做实心底——
+   实心底 + 白字在暗色下会踩 --uvp-brand 的对比度坑。
+   ⛔ 必须写在 `.code-cell` 这一层：它是 grid 的直接子项（justify-self 才生效），
+   塞进 `.time-cell span:first-child` 里会编译成后代选择器，永远选不中。 */
+.channel-type-chip {
+  justify-self: start;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
+  background: var(--uvp-fill-quaternary, rgb(127 127 127 / 12%));
+  border-radius: 4px;
 }
 .time-cell span:first-child {
   font-size: 12px;

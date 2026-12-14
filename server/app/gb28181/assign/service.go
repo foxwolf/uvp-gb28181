@@ -257,11 +257,8 @@ func cascadeAssignment(tx *gorm.DB, device assignmentDevice, targetDeptID uint) 
 		UpdateColumn("owner_dept_id", targetDeptID).Error; err != nil {
 		return err
 	}
-	// 4. 告警资源(按主键)
-	if err := tx.Model(&gbmodels.GbAlarmResource{}).Where("device_id = ?", device.ID).
-		UpdateColumn("owner_dept_id", targetDeptID).Error; err != nil {
-		return err
-	}
+	// 4. 告警/语音通道已经与视频通道同表，由上面的 gb_channel 按编码统一迁移，
+	//    不再有独立的告警资源表。
 	// 5. 异常记录(按 source_device_id)
 	if err := tx.Model(&gbmodels.GbAnomalyRecord{}).Where("source_device_id = ?", device.ID).
 		UpdateColumn("owner_dept_id", targetDeptID).Error; err != nil {

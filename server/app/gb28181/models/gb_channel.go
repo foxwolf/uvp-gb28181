@@ -18,6 +18,39 @@ const (
 	ChannelStatusEventDefect    = "DEFECT"
 )
 
+// 国标类型码(20 位编码第 11-13 位)。通道表收编全部「资源类」目录项后，
+// 靠这一列区分视频通道与告警/语音等不可播放资源。
+//
+// ⛔ 不要把「是不是视频通道」写死成「channel_type 为空」：存量行与
+// 人工挂载通道可能没有类型码，判可播放必须走 IsPlayableChannelType。
+const (
+	ChannelTypeCamera       = "131" // 摄像机
+	ChannelTypeIPCamera     = "132" // 网络摄像机(IPC)
+	ChannelTypeAlarmInput   = "134" // 报警输入
+	ChannelTypeAlarmOutput  = "135" // 报警输出
+	ChannelTypeVoiceInput   = "136" // 语音输入
+	ChannelTypeVoiceOutput  = "137" // 语音输出
+	ChannelTypeAlarmOutput2 = "140" // 报警输出(2022 扩展)
+)
+
+// IsPlayableChannelType 判该类型码是否可能出视频流。
+//
+// 只有 131/132 与 111-121 系列视频设备能点播；134/135/136/137/140
+// 以及 200(中心信令)、215/216(业务分组)都不是视频资源，前端据此隐藏/禁用播放。
+func IsPlayableChannelType(typeCode string) bool {
+	switch typeCode {
+	case "", ChannelTypeCamera, ChannelTypeIPCamera,
+		"111", "112", "113", "114", "115", "116", "118", "119", "120", "121":
+		return true
+	}
+	return false
+}
+
+// IsAlarmChannelType 判该类型码是否报警类资源(134/135/140)。
+func IsAlarmChannelType(typeCode string) bool {
+	return typeCode == ChannelTypeAlarmInput || typeCode == ChannelTypeAlarmOutput || typeCode == ChannelTypeAlarmOutput2
+}
+
 // 通道坐标来源(gb_channel.position_source)。
 //
 // 同一对 longitude/latitude 列有**三条写入通路**,来源列回答的是"这个坐标是谁写的":
@@ -36,7 +69,10 @@ const (
 
 // GbChannel 国标通道(设备下的视频通道,Catalog 填充)
 type GbChannel struct {
-	ID           uint   `gorm:"primarykey" json:"id"`
+	ID uint `gorm:"primarykey" json:"id"`
+	// ChannelType 国标类型码(20 位编码第 11-13 位)，见 ChannelType* 常量。
+	// 存量行迁移后回填；人工创建的通道为空串，按视频通道处理。
+	ChannelType  string `gorm:"column:channel_type;size:3;not null;default:'';index:idx_channel_type;comment:国标类型码 131/132 视频,134/135/140 报警,136/137 语音" json:"channelType"`
 	ChannelID    string `gorm:"column:channel_id;size:20;comment:通道国标编码" json:"channelId"`
 	DeviceID     string `gorm:"column:device_id;size:20;comment:所属设备编码" json:"deviceId"`
 	Name         string `gorm:"column:name;size:255;comment:通道名称" json:"name"`

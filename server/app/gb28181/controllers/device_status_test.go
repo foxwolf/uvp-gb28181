@@ -21,7 +21,7 @@ func TestDeviceMgmtGetDeviceStatusReadsCurrentDeviceCacheOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceControlState{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{},
+		&gbmodels.GbAlarmBinding{},
 	))
 
 	firstDevice := &gbmodels.GbDevice{DeviceID: "D1", Status: gbmodels.DeviceStatusOnline}
@@ -61,18 +61,22 @@ func TestDeviceMgmtGetDeviceStatusComposesChannelRecordAndResolvedAlarmFact(t *t
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceControlState{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{},
+		&gbmodels.GbAlarmBinding{},
 	))
 	device := &gbmodels.GbDevice{DeviceID: "D", Status: gbmodels.DeviceStatusOnline}
 	require.NoError(t, db.Create(device).Error)
 	channel := &gbmodels.GbChannel{DeviceID: "D", ChannelID: "C", Status: gbmodels.ChannelStatusOnline}
 	require.NoError(t, db.Create(channel).Error)
-	alarm := &gbmodels.GbAlarmResource{
-		OwnerDeptID: 1, DeviceID: device.ID, DeviceCode: "D", AlarmCode: "A",
-		ResourceType: gbmodels.AlarmResourceInput, TypeCode: "134", Name: "门磁",
+	alarm := &gbmodels.GbChannel{
+		OwnerDeptID: 1,
+		ChannelType: "134",
+		ChannelID: "A",
+		DeviceID: "D",
+		Name: "门磁",
+		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)
-	require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: alarm.ID, ParentCode: "C"}).Error)
+	require.NoError(t, db.Model(alarm).Update("parent_id", "C").Error)
 	now := time.Now()
 	require.NoError(t, db.Create(&gbmodels.GbDeviceControlState{
 		DeviceID: device.ID, ChannelID: channel.ID, TargetScope: gbmodels.ControlTargetScopeChannel, TargetCode: "C",
@@ -103,7 +107,7 @@ func TestDeviceMgmtGetDeviceStatusReportsAmbiguousAlarmTargets(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceControlState{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{},
+		&gbmodels.GbAlarmBinding{},
 	))
 	device := &gbmodels.GbDevice{DeviceID: "D", Status: gbmodels.DeviceStatusOnline}
 	require.NoError(t, db.Create(device).Error)
@@ -111,12 +115,16 @@ func TestDeviceMgmtGetDeviceStatusReportsAmbiguousAlarmTargets(t *testing.T) {
 	require.NoError(t, db.Create(channel).Error)
 	now := time.Now()
 	for index, code := range []string{"A1", "A2"} {
-		alarm := &gbmodels.GbAlarmResource{
-			OwnerDeptID: 1, DeviceID: device.ID, DeviceCode: "D", AlarmCode: code,
-			ResourceType: gbmodels.AlarmResourceInput, TypeCode: "134", Name: code,
-		}
+		alarm := &gbmodels.GbChannel{
+		OwnerDeptID: 1,
+		ChannelType: "134",
+		ChannelID: code,
+		DeviceID: "D",
+		Name: code,
+		CatalogPresent: true,
+	}
 		require.NoError(t, db.Create(alarm).Error)
-		require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: alarm.ID, ParentCode: "C"}).Error)
+		require.NoError(t, db.Model(alarm).Update("parent_id", "C").Error)
 		guardState := gbmodels.ControlStateOn
 		if index == 1 {
 			guardState = gbmodels.ControlStateAlarm
@@ -150,18 +158,22 @@ func TestDeviceMgmtGetDeviceStatusUsesUnknownFreshnessWhenResolvedAlarmHasNoFact
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceControlState{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{},
+		&gbmodels.GbAlarmBinding{},
 	))
 	device := &gbmodels.GbDevice{DeviceID: "D", Status: gbmodels.DeviceStatusOnline}
 	require.NoError(t, db.Create(device).Error)
 	channel := &gbmodels.GbChannel{DeviceID: "D", ChannelID: "C", Status: gbmodels.ChannelStatusOnline}
 	require.NoError(t, db.Create(channel).Error)
-	alarm := &gbmodels.GbAlarmResource{
-		OwnerDeptID: 1, DeviceID: device.ID, DeviceCode: "D", AlarmCode: "A",
-		ResourceType: gbmodels.AlarmResourceInput, TypeCode: "134", Name: "门磁",
+	alarm := &gbmodels.GbChannel{
+		OwnerDeptID: 1,
+		ChannelType: "134",
+		ChannelID: "A",
+		DeviceID: "D",
+		Name: "门磁",
+		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)
-	require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: alarm.ID, ParentCode: "C"}).Error)
+	require.NoError(t, db.Model(alarm).Update("parent_id", "C").Error)
 
 	controller := gbcontrollers.NewDeviceMgmtController()
 	controller.SetDB(func() *gorm.DB { return db })
@@ -189,7 +201,7 @@ func newDeviceStatusFixture(t *testing.T) (*gorm.DB, *gbmodels.GbDevice, *gbmode
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbDeviceControlState{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAlarmResourceParent{}, &gbmodels.GbAlarmBinding{},
+		&gbmodels.GbAlarmBinding{},
 	))
 	device := &gbmodels.GbDevice{DeviceID: "D", Status: gbmodels.DeviceStatusOnline}
 	require.NoError(t, db.Create(device).Error)

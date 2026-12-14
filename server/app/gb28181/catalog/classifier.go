@@ -16,7 +16,10 @@ import (
 
 // Classification classifier 输出
 type Classification struct {
-	NodeType  gbmodels.NodeType
+	NodeType gbmodels.NodeType
+	// TypeCode 是 20 位编码第 11-13 位的国标类型码(131/132/134/…)。
+	// 资源类节点会把它落到 gb_channel.channel_type；目录分组/行政区为空。
+	TypeCode  string
 	Anomaly   bool
 	Reason    string // anomaly 原因
 	RawCode   string // 原始编码(anomaly 留痕)
@@ -87,6 +90,9 @@ var nodeTypeByCode = map[string]gbmodels.NodeType{
 	"117": gbmodels.NodeTypeDevice, "130": gbmodels.NodeTypeDevice,
 	"134": gbmodels.NodeTypeAlarmInput,
 	"135": gbmodels.NodeTypeAlarmOutput, "140": gbmodels.NodeTypeAlarmOutput,
+	// 136/137 语音输入/输出：与告警一样是「资源类目录项」，统一落 gb_channel，
+	// 只是不可点播。⛔ 不要把它们兜底成 virtual_org —— 会被当成目录分组。
+	"136": gbmodels.NodeTypeVoiceInput, "137": gbmodels.NodeTypeVoiceOutput,
 	// 系列编码 → 视为通道(部分厂商把 IPC 当通道挂在 NVR 下)
 	"111": gbmodels.NodeTypeChannel, "112": gbmodels.NodeTypeChannel,
 	"113": gbmodels.NodeTypeChannel, "114": gbmodels.NodeTypeChannel,
@@ -99,6 +105,7 @@ var nodeTypeByCode = map[string]gbmodels.NodeType{
 }
 
 func classifyTypeCode(out *Classification, typeCode string) {
+	out.TypeCode = typeCode
 	if nodeType, ok := nodeTypeByCode[typeCode]; ok {
 		out.NodeType = nodeType
 		return

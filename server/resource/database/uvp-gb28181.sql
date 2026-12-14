@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
+-- Schema fingerprint: merge_alarm_channels_into_gb_channel_2026_12_13
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -17,14 +17,14 @@ CREATE TABLE `gb_alarm_binding` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `device_id` bigint unsigned NOT NULL,
   `channel_code` varchar(20) NOT NULL,
-  `alarm_resource_id` bigint unsigned NOT NULL,
+  `alarm_channel_id` bigint unsigned NOT NULL COMMENT '指向 gb_channel.id(channel_type=134 的报警输入)',
   `source` varchar(16) NOT NULL DEFAULT 'manual',
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_alarm_binding_channel` (`device_id`,`channel_code`),
   KEY `idx_alarm_binding_device` (`device_id`),
-  KEY `idx_alarm_binding_resource` (`alarm_resource_id`)
+  KEY `idx_alarm_binding_channel` (`alarm_channel_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- Table structure for `gb_alarm_event`
@@ -57,44 +57,6 @@ CREATE TABLE `gb_alarm_event` (
   KEY `idx_alarm_time` (`alarm_time`),
   KEY `idx_channel_id` (`channel_id`),
   KEY `idx_received_at` (`received_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- Table structure for `gb_alarm_resource`
-DROP TABLE IF EXISTS `gb_alarm_resource`;
-CREATE TABLE `gb_alarm_resource` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `owner_dept_id` bigint unsigned NOT NULL,
-  `device_id` bigint unsigned NOT NULL DEFAULT 0,
-  `device_code` varchar(20) NOT NULL,
-  `alarm_code` varchar(20) NOT NULL,
-  `resource_type` varchar(16) NOT NULL,
-  `type_code` varchar(3) NOT NULL,
-  `name` varchar(255) NOT NULL,
-  `raw_parent_ids` varchar(512) NOT NULL DEFAULT '',
-  `status` tinyint NOT NULL DEFAULT 0,
-  `created_at` datetime(3) NOT NULL,
-  `updated_at` datetime(3) NOT NULL,
-  `deleted_at` datetime(3) NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_alarm_resource_code` (`owner_dept_id`,`device_code`,`alarm_code`),
-  KEY `idx_alarm_resource_alarm_code` (`alarm_code`),
-  KEY `idx_alarm_resource_deleted_at` (`deleted_at`),
-  KEY `idx_alarm_resource_device` (`owner_dept_id`,`device_code`),
-  KEY `idx_alarm_resource_device_id` (`device_id`),
-  KEY `idx_alarm_resource_type` (`resource_type`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- Table structure for `gb_alarm_resource_parent`
-DROP TABLE IF EXISTS `gb_alarm_resource_parent`;
-CREATE TABLE `gb_alarm_resource_parent` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `alarm_resource_id` bigint unsigned NOT NULL,
-  `parent_code` varchar(20) NOT NULL,
-  `created_at` datetime(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_alarm_resource_parent` (`alarm_resource_id`,`parent_code`),
-  KEY `idx_alarm_parent_code` (`parent_code`),
-  KEY `idx_alarm_parent_resource` (`alarm_resource_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- Table structure for `gb_anomaly_record`
@@ -379,9 +341,7 @@ CREATE TABLE `gb_catalog_node` (
   `updated_at` datetime NULL,
   `deleted_at` datetime NULL,
   `owner_dept_id` int unsigned NOT NULL DEFAULT 0 COMMENT '所属部门ID',
-  `alarm_resource_id` bigint unsigned NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_catalog_alarm_resource` (`alarm_resource_id`),
   KEY `idx_code` (`code`),
   KEY `idx_deleted_at` (`deleted_at`),
   KEY `idx_owner_dept_anomaly` (`owner_dept_id`,`anomaly`),
@@ -396,6 +356,7 @@ CREATE TABLE `gb_catalog_node` (
 DROP TABLE IF EXISTS `gb_channel`;
 CREATE TABLE `gb_channel` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `channel_type` varchar(3) NOT NULL DEFAULT '' COMMENT '国标类型码 131/132 视频,134/135/140 报警,136/137 语音',
   `channel_id` varchar(20) NOT NULL DEFAULT '' COMMENT '通道国标编码',
   `device_id` varchar(20) NOT NULL DEFAULT '' COMMENT '所属设备国标编码',
   `name` varchar(255) NOT NULL DEFAULT '' COMMENT '通道名称',
@@ -449,7 +410,8 @@ CREATE TABLE `gb_channel` (
   KEY `idx_device_id` (`device_id`),
   KEY `idx_owner_dept_deleted` (`owner_dept_id`,`deleted_at`),
   KEY `idx_stream_id` (`stream_id`),
-  KEY `idx_stream_transport` (`stream_transport`)
+  KEY `idx_stream_transport` (`stream_transport`),
+  KEY `idx_channel_type` (`channel_type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='GB28181国标通道表';
 
 -- Table structure for `gb_channel_favorite_group`

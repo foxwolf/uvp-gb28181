@@ -138,6 +138,14 @@ type GlobalSubscriptionConfig struct {
 	Items []string `json:"items"`
 }
 
+// ChannelTypeFilterConfig 是「全局过滤通道类型」。
+//
+// Types 里的类型码在 Catalog 入库时直接丢弃（不建通道、不建目录节点）。
+// 空列表 = 全部入库；允许的范围见 gbconfig.IsSupportedChannelTypeFilterCode。
+type ChannelTypeFilterConfig struct {
+	Types []string `json:"types"`
+}
+
 type DefaultChannelAudioConfig struct {
 	Enabled bool `json:"enabled"`
 }
@@ -227,6 +235,7 @@ type ServiceConfig struct {
 	DefaultChannelStreamTransport    DefaultChannelStreamTransportConfig    `json:"defaultChannelStreamTransport"`
 	DefaultPlaybackProtocol          DefaultPlaybackProtocolConfig          `json:"defaultPlaybackProtocol"`
 	GlobalSubscriptions              GlobalSubscriptionConfig               `json:"globalSubscriptions"`
+	ChannelTypeFilter                ChannelTypeFilterConfig                `json:"channelTypeFilter"`
 	DefaultChannelAudio              DefaultChannelAudioConfig              `json:"defaultChannelAudio"`
 	PlaybackSettings                 gbconfig.PlaybackSettings              `json:"playbackSettings"`
 	FixedAddressPlayback             gbconfig.FixedAddressPlaybackSettings  `json:"fixedAddressPlayback"`
@@ -305,6 +314,7 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 		PreallocationMode: PreallocationModeConfig{Enabled: gbconfig.PreallocationMode()}, IgnoreChannelOfflineStatusNotify: IgnoreChannelOfflineStatusNotifyConfig{Enabled: gbconfig.IgnoreChannelOfflineStatusNotify()},
 		PTZDefaultSpeed: PTZDefaultSpeedConfig{Level: currentPTZDefaultSpeedLevel()}, DefaultChannelStreamTransport: DefaultChannelStreamTransportConfig{Transport: gbconfig.CurrentDefaultChannelStreamTransport()},
 		DefaultPlaybackProtocol: DefaultPlaybackProtocolConfig{Protocol: gbconfig.CurrentDefaultPlaybackProtocol()}, GlobalSubscriptions: GlobalSubscriptionConfig{Items: gbconfig.GlobalSubscriptionItems()},
+		ChannelTypeFilter:   ChannelTypeFilterConfig{Types: gbconfig.ChannelTypeFilter()},
 		DefaultChannelAudio: DefaultChannelAudioConfig{Enabled: gbconfig.DefaultChannelAudioEnabled()}, PlaybackSettings: gbconfig.CurrentPlaybackSettings(), FixedAddressPlayback: sc.fixedPlaybackSettings(),
 		PlayAuth: gbconfig.CurrentPlayAuthSettings(), PushAuth: gbconfig.CurrentPushAuthSettings(), VideoShare: currentVideoShareConfig(), RecordCacheTailToleranceSec: gbconfig.CurrentRecordCacheTailToleranceSec(), SIPLog: SIPLogUpdateResult{Enabled: gbconfig.SIPTraceEnabled(), Applied: sc.sipTraceApplied(gbconfig.SIPTraceEnabled())},
 		Cascade: &cascade,
@@ -453,6 +463,16 @@ func validateServiceConfig(v ServiceConfig) error {
 	if v.SIPCommandTimeout.TimeoutSec < 1 || v.SIPCommandTimeout.TimeoutSec > gbconfig.MaxSIPCommandTimeoutSec {
 		return errors.New("SIP命令超时时间无效")
 	}
+	seenChannelTypes := make(map[string]struct{}, len(v.ChannelTypeFilter.Types))
+	for _, code := range v.ChannelTypeFilter.Types {
+		if !gbconfig.IsSupportedChannelTypeFilterCode(code) {
+			return errors.New("过滤通道类型无效")
+		}
+		if _, exists := seenChannelTypes[code]; exists {
+			return errors.New("过滤通道类型不能重复")
+		}
+		seenChannelTypes[code] = struct{}{}
+	}
 	return nil
 }
 
@@ -482,6 +502,7 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(gbconfig.DefaultChannelStreamTransportConfigKey, v.DefaultChannelStreamTransport.Transport)
 	app.ConfigYml.Set(gbconfig.DefaultPlaybackProtocolConfigKey, v.DefaultPlaybackProtocol.Protocol)
 	app.ConfigYml.Set(gbconfig.GlobalSubscriptionItemsConfigKey, v.GlobalSubscriptions.Items)
+	app.ConfigYml.Set(gbconfig.ChannelTypeFilterConfigKey, v.ChannelTypeFilter.Types)
 	app.ConfigYml.Set(gbconfig.DefaultChannelAudioEnabledConfigKey, v.DefaultChannelAudio.Enabled)
 	app.ConfigYml.Set(gbconfig.PlayRequestTimeoutMsConfigKey, v.PlaybackSettings.PlayTimeoutMs)
 	app.ConfigYml.Set(gbconfig.DefaultChannelOnDemandLiveConfigKey, v.PlaybackSettings.OnDemandLive)

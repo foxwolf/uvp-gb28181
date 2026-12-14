@@ -27,6 +27,8 @@ var BusinessLeafTypes = []gbmodels.NodeType{
 	gbmodels.NodeTypeChannel,
 	gbmodels.NodeTypeAlarmInput,
 	gbmodels.NodeTypeAlarmOutput,
+	gbmodels.NodeTypeVoiceInput,
+	gbmodels.NodeTypeVoiceOutput,
 }
 
 // IsBusinessLeafType 判一个目录节点类型是否属于业务树的叶(资源类节点)。
@@ -51,20 +53,18 @@ func IsBusinessContainerType(t gbmodels.NodeType) bool {
 
 // BusinessLeafResolver 把叶子节点解析成「它所属的物理设备」(gb_device.id)。
 //
-// 四路来源，按可靠性排序 —— 缺哪一路都真的会漏，逐条都是踩出来的：
+// 三路来源，按可靠性排序 —— 缺哪一路都真的会漏，逐条都是踩出来的：
 //  1. node.DeviceID        —— upsertDevice 回填的物理设备主键(最直接)；
 //  2. node.ChannelID       —— gb_channel.device_id(所属设备国标编码) → gb_device.id；
-//  3. node.AlarmResourceID —— gb_alarm_resource.device_id(物理设备主键)；
-//  4. node.Code            —— 直接用编码反查 gb_device.device_id。
+//  3. node.Code            —— 直接用编码反查 gb_device.device_id。
 //
-// ⛔ 第 4 条不是冗余：catalog/pipeline.go 的 `resolveBusinessParent` 在
+// ⛔ 第 3 条不是冗余：catalog/pipeline.go 的 `resolveBusinessParent` 在
 // `case NodeTypeDevice` 分支建节点时**不回填 device_id**(只有 upsertDevice 回填)，
 // 而实测开发库 gb_catalog_node.device_id 54 行全为 NULL ⇒ 只靠第 1 条等于不计数。
 type BusinessLeafResolver struct {
 	devices       []gbmodels.GbDevice
 	deviceByCode  map[string]uint
 	channelDevice map[uint]uint
-	alarmDevice   map[uint]uint
 }
 
 // LoadBusinessLeafResolver 按给定数据范围(scope)预载四张表，避免逐节点查库。
@@ -73,7 +73,6 @@ func LoadBusinessLeafResolver(ctx context.Context, db *gorm.DB, scope func(*gorm
 	r := &BusinessLeafResolver{
 		deviceByCode:  map[string]uint{},
 		channelDevice: map[uint]uint{},
-		alarmDevice:   map[uint]uint{},
 	}
 	q := db.WithContext(ctx).Model(&gbmodels.GbDevice{})
 	if scope != nil {
@@ -102,19 +101,6 @@ func LoadBusinessLeafResolver(ctx context.Context, db *gorm.DB, scope func(*gorm
 		}
 	}
 
-	aq := db.WithContext(ctx).Model(&gbmodels.GbAlarmResource{})
-	if scope != nil {
-		aq = scope(aq)
-	}
-	var alarms []gbmodels.GbAlarmResource
-	if err := aq.Find(&alarms).Error; err != nil {
-		return nil, err
-	}
-	for _, a := range alarms {
-		if a.DeviceID != 0 {
-			r.alarmDevice[a.ID] = a.DeviceID
-		}
-	}
 	return r, nil
 }
 
@@ -125,11 +111,6 @@ func (r *BusinessLeafResolver) Resolve(node gbmodels.GbCatalogNode) (uint, bool)
 	}
 	if node.ChannelID != nil {
 		if id, ok := r.channelDevice[*node.ChannelID]; ok {
-			return id, true
-		}
-	}
-	if node.AlarmResourceID != nil {
-		if id, ok := r.alarmDevice[*node.AlarmResourceID]; ok {
 			return id, true
 		}
 	}
@@ -190,7 +171,7 @@ func CollectBusinessLeafChannelIDs(ctx context.Context, db *gorm.DB, scope func(
 		byID[catalogNode.ID] = catalogNode
 	}
 	var leafNodes []gbmodels.GbCatalogNode
-	if node.NodeType == gbmodels.NodeTypeChannel {
+	if gbmodels.IsChannelLikeNodeType(node.NodeType) {
 		if node.ChannelID != nil && hasBusinessGroupAncestor(byID, node.ParentID) {
 			leafNodes = append(leafNodes, node)
 		}
@@ -199,7 +180,7 @@ func CollectBusinessLeafChannelIDs(ctx context.Context, db *gorm.DB, scope func(
 			return []uint{}, nil
 		}
 		for _, catalogNode := range catalogNodes {
-			if catalogNode.NodeType == gbmodels.NodeTypeChannel && catalogNode.ChannelID != nil &&
+			if gbmodels.IsChannelLikeNodeType(catalogNode.NodeType) && catalogNode.ChannelID != nil &&
 				hasBusinessGroupAncestor(byID, catalogNode.ParentID) && hasBusinessAncestor(byID, catalogNode.ParentID, node.ID) {
 				leafNodes = append(leafNodes, catalogNode)
 			}

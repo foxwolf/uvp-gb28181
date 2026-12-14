@@ -4,9 +4,9 @@
     "source_database": "uvp_gb28181",
     "source_server_version": "8.0.46",
     "live_table_count": 120,
-    "included_table_count": 119,
+    "included_table_count": 117,
     "excluded_table_count": 20,
-    "schema_fingerprint": "manual_add_ingress_owner_dept_2026_12_05",
+    "schema_fingerprint": "merge_alarm_channels_into_gb_channel_2026_12_13",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -105,12 +105,12 @@
           "collation": "utf8mb4_general_ci"
         },
         {
-          "name": "alarm_resource_id",
+          "name": "alarm_channel_id",
           "type": "bigint unsigned",
           "nullable": false,
           "default": null,
           "extra": "",
-          "comment": "",
+          "comment": "指向 gb_channel.id(channel_type=134 的报警输入)",
           "collation": null
         },
         {
@@ -173,10 +173,10 @@
           ]
         },
         {
-          "name": "idx_alarm_binding_resource",
+          "name": "idx_alarm_binding_channel",
           "columns": [
             {
-              "name": "alarm_resource_id",
+              "name": "alarm_channel_id",
               "prefix": null
             }
           ]
@@ -434,294 +434,6 @@
           "columns": [
             {
               "name": "received_at",
-              "prefix": null
-            }
-          ]
-        }
-      ],
-      "foreign_keys": [],
-      "checks": [],
-      "seeded": false
-    },
-    {
-      "name": "gb_alarm_resource",
-      "comment": "",
-      "columns": [
-        {
-          "name": "id",
-          "type": "bigint unsigned",
-          "nullable": false,
-          "default": null,
-          "extra": "auto_increment",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "owner_dept_id",
-          "type": "bigint unsigned",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "device_id",
-          "type": "bigint unsigned",
-          "nullable": false,
-          "default": "0",
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "device_code",
-          "type": "varchar(20)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "alarm_code",
-          "type": "varchar(20)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "resource_type",
-          "type": "varchar(16)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "type_code",
-          "type": "varchar(3)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "name",
-          "type": "varchar(255)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "raw_parent_ids",
-          "type": "varchar(512)",
-          "nullable": false,
-          "default": "",
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "status",
-          "type": "tinyint",
-          "nullable": false,
-          "default": "0",
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "created_at",
-          "type": "datetime(3)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "updated_at",
-          "type": "datetime(3)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "deleted_at",
-          "type": "datetime(3)",
-          "nullable": true,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        }
-      ],
-      "primary_key": [
-        {
-          "name": "id",
-          "prefix": null
-        }
-      ],
-      "uniques": [
-        {
-          "name": "uk_alarm_resource_code",
-          "columns": [
-            {
-              "name": "owner_dept_id",
-              "prefix": null
-            },
-            {
-              "name": "device_code",
-              "prefix": null
-            },
-            {
-              "name": "alarm_code",
-              "prefix": null
-            }
-          ]
-        }
-      ],
-      "indexes": [
-        {
-          "name": "idx_alarm_resource_alarm_code",
-          "columns": [
-            {
-              "name": "alarm_code",
-              "prefix": null
-            }
-          ]
-        },
-        {
-          "name": "idx_alarm_resource_deleted_at",
-          "columns": [
-            {
-              "name": "deleted_at",
-              "prefix": null
-            }
-          ]
-        },
-        {
-          "name": "idx_alarm_resource_device",
-          "columns": [
-            {
-              "name": "owner_dept_id",
-              "prefix": null
-            },
-            {
-              "name": "device_code",
-              "prefix": null
-            }
-          ]
-        },
-        {
-          "name": "idx_alarm_resource_device_id",
-          "columns": [
-            {
-              "name": "device_id",
-              "prefix": null
-            }
-          ]
-        },
-        {
-          "name": "idx_alarm_resource_type",
-          "columns": [
-            {
-              "name": "resource_type",
-              "prefix": null
-            }
-          ]
-        }
-      ],
-      "foreign_keys": [],
-      "checks": [],
-      "seeded": false
-    },
-    {
-      "name": "gb_alarm_resource_parent",
-      "comment": "",
-      "columns": [
-        {
-          "name": "id",
-          "type": "bigint unsigned",
-          "nullable": false,
-          "default": null,
-          "extra": "auto_increment",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "alarm_resource_id",
-          "type": "bigint unsigned",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        },
-        {
-          "name": "parent_code",
-          "type": "varchar(20)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": "utf8mb4_general_ci"
-        },
-        {
-          "name": "created_at",
-          "type": "datetime(3)",
-          "nullable": false,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
-        }
-      ],
-      "primary_key": [
-        {
-          "name": "id",
-          "prefix": null
-        }
-      ],
-      "uniques": [
-        {
-          "name": "uk_alarm_resource_parent",
-          "columns": [
-            {
-              "name": "alarm_resource_id",
-              "prefix": null
-            },
-            {
-              "name": "parent_code",
-              "prefix": null
-            }
-          ]
-        }
-      ],
-      "indexes": [
-        {
-          "name": "idx_alarm_parent_code",
-          "columns": [
-            {
-              "name": "parent_code",
-              "prefix": null
-            }
-          ]
-        },
-        {
-          "name": "idx_alarm_parent_resource",
-          "columns": [
-            {
-              "name": "alarm_resource_id",
               "prefix": null
             }
           ]
@@ -3034,15 +2746,6 @@
           "extra": "",
           "comment": "所属部门ID",
           "collation": null
-        },
-        {
-          "name": "alarm_resource_id",
-          "type": "bigint unsigned",
-          "nullable": true,
-          "default": null,
-          "extra": "",
-          "comment": "",
-          "collation": null
         }
       ],
       "primary_key": [
@@ -3053,15 +2756,6 @@
       ],
       "uniques": [],
       "indexes": [
-        {
-          "name": "idx_catalog_alarm_resource",
-          "columns": [
-            {
-              "name": "alarm_resource_id",
-              "prefix": null
-            }
-          ]
-        },
         {
           "name": "idx_code",
           "columns": [
@@ -3183,6 +2877,15 @@
           "extra": "auto_increment",
           "comment": "",
           "collation": null
+        },
+        {
+          "name": "channel_type",
+          "type": "varchar(3)",
+          "nullable": false,
+          "default": "",
+          "extra": "",
+          "comment": "国标类型码 131/132 视频,134/135/140 报警,136/137 语音",
+          "collation": "utf8mb4_general_ci"
         },
         {
           "name": "channel_id",
@@ -3681,6 +3384,15 @@
           "columns": [
             {
               "name": "stream_transport",
+              "prefix": null
+            }
+          ]
+        },
+        {
+          "name": "idx_channel_type",
+          "columns": [
+            {
+              "name": "channel_type",
               "prefix": null
             }
           ]

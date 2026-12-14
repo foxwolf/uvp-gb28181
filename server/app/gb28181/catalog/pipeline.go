@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
+	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
@@ -170,6 +171,11 @@ func (p *Pipeline) ingestOne(ctx context.Context, db *gorm.DB, sender Sender, it
 		if err != nil {
 			return err
 		}
+		// 全局过滤通道类型：命中就直接丢弃，连行政区链与目录节点都不建。
+		// 判据只认类型码（不是 node_type），这样 200/215/216 这类非通道类型也能过滤。
+		if gbconfig.ChannelTypeDropped(cls.TypeCode) {
+			return nil
+		}
 
 		// 1. 行政区链(优先 item.CivilCode,没有则回退 classify 结果)
 		var civilNode *gbmodels.GbCatalogNode
@@ -205,7 +211,7 @@ func resolveBusinessParent(tx *gorm.DB, sender Sender, it CatalogItem, cls Class
 	classification := cls
 	// NOTIFY 的状态 UPDATE 常常只带 DeviceID/Status。此时不能把已有通道
 	// 从业务目录挪回行政区节点，先沿同一来源复用它当前的父节点。
-	if classification.NodeType == gbmodels.NodeTypeChannel &&
+	if gbmodels.IsChannelLikeNodeType(classification.NodeType) &&
 		strings.TrimSpace(it.ParentID) == "" && strings.TrimSpace(it.BusinessGroupID) == "" {
 		var current gbmodels.GbCatalogNode
 		q := tx.Where("owner_dept_id = ? AND node_type = ? AND code = ?", sender.OwnerDeptID, classification.NodeType, it.DeviceID).
@@ -312,16 +318,18 @@ parentSearch:
 
 // ingestByType 根据节点类型走对应的 upsert 路径
 func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, cls Classification, parentNode *gbmodels.GbCatalogNode) error {
-	switch cls.NodeType {
-	case gbmodels.NodeTypeChannel:
-		node, _, err := upsertChannel(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode)
+	switch {
+	// 视频通道 / 报警输入输出 / 语音输入输出共用一张 gb_channel 表。
+	// 差异只落在 channel_type，目录节点仍保留各自的 node_type 供树形展示。
+	case gbmodels.IsChannelLikeNodeType(cls.NodeType):
+		node, _, err := upsertChannel(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode, cls.NodeType)
 		if err != nil {
 			return err
 		}
 		if cls.Anomaly {
 			return recordAnomaly(ctx, tx, sender.OwnerDeptID, node, cls, lookupSourceDeviceID(tx, sender))
 		}
-	case gbmodels.NodeTypeDevice:
+	case cls.NodeType == gbmodels.NodeTypeDevice:
 		node, _, err := upsertDevice(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode)
 		if err != nil {
 			return err
@@ -329,15 +337,7 @@ func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogIte
 		if cls.Anomaly {
 			return recordAnomaly(ctx, tx, sender.OwnerDeptID, node, cls, lookupSourceDeviceID(tx, sender))
 		}
-	case gbmodels.NodeTypeAlarmInput, gbmodels.NodeTypeAlarmOutput:
-		node, _, err := upsertAlarmResource(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode)
-		if err != nil {
-			return err
-		}
-		if cls.Anomaly {
-			return recordAnomaly(ctx, tx, sender.OwnerDeptID, node, cls, lookupSourceDeviceID(tx, sender))
-		}
-	case gbmodels.NodeTypeBizGroup, gbmodels.NodeTypeVirtualOrg:
+	case cls.NodeType == gbmodels.NodeTypeBizGroup || cls.NodeType == gbmodels.NodeTypeVirtualOrg:
 		node, err := findOrCreateSourceNode(
 			tx, sender.OwnerDeptID, sender.SourceDeviceID, cls.NodeType, it.DeviceID,
 			civilNodeID(parentNode), civilNodePath(parentNode), fallbackName(it.Name, it.DeviceID),
@@ -348,7 +348,7 @@ func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogIte
 		if cls.Anomaly {
 			return recordAnomaly(ctx, tx, sender.OwnerDeptID, node, cls, lookupSourceDeviceID(tx, sender))
 		}
-	case gbmodels.NodeTypeCivilCode:
+	case cls.NodeType == gbmodels.NodeTypeCivilCode:
 		// 已在第 1 步处理;跳过
 	default:
 		return errors.New("catalog: unknown node type")
@@ -508,20 +508,8 @@ func (p *Pipeline) softDelete(ctx context.Context, sender Sender, code string) e
 					}
 				}
 			}
-			if node.AlarmResourceID != nil {
-				if err := tx.Where("alarm_resource_id = ?", *node.AlarmResourceID).
-					Delete(&gbmodels.GbAlarmResourceParent{}).Error; err != nil {
-					return err
-				}
-				if err := tx.Where("alarm_resource_id = ?", *node.AlarmResourceID).
-					Delete(&gbmodels.GbAlarmBinding{}).Error; err != nil {
-					return err
-				}
-				if err := tx.Where("id = ?", *node.AlarmResourceID).
-					Delete(&gbmodels.GbAlarmResource{}).Error; err != nil {
-					return err
-				}
-			}
+			// 报警输入/语音通道与视频通道共用 gb_channel，删除时已由上面的
+			// ChannelID 分支统一处理；不再有独立的告警资源需要清理。
 			if err := tx.Where("catalog_node_id = ? AND owner_dept_id = ?", node.ID, sender.OwnerDeptID).
 				Delete(&gbmodels.GbAnomalyRecord{}).Error; err != nil {
 				return err

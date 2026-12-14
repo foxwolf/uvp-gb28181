@@ -28,7 +28,7 @@ func newAssignTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbRecordingFile{},
-		&gbmodels.GbAlarmResource{}, &gbmodels.GbAnomalyRecord{},
+		&gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{},
 		&gbmodels.GbCustomGroupDevice{}, &basemodels.SysDepartment{},
 		&playauth.DeviceOperationIntent{},
@@ -56,7 +56,8 @@ func seedAssignedDeviceWithCode(t *testing.T, db *gorm.DB, code string) (device 
 	require.NoError(t, db.Create(&device).Error)
 	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: device.DeviceID, ChannelID: "c1", OwnerDeptID: 1}).Error)
 	require.NoError(t, db.Create(&gbmodels.GbRecordingFile{DeviceID: device.DeviceID, OwnerDeptID: 1, FileKey: "fk-" + code}).Error)
-	require.NoError(t, db.Create(&gbmodels.GbAlarmResource{DeviceID: device.ID, DeviceCode: device.DeviceID, OwnerDeptID: 1}).Error)
+	// 告警通道与视频通道同表：归属迁移只需按 device_id 一起更新。
+	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: device.DeviceID, ChannelID: "a1", ChannelType: gbmodels.ChannelTypeAlarmInput, OwnerDeptID: 1}).Error)
 	require.NoError(t, db.Create(&gbmodels.GbAnomalyRecord{OwnerDeptID: 1, SourceDeviceID: &device.ID}).Error)
 	require.NoError(t, db.Create(&gbmodels.GbCatalogNode{Name: "设备节点", DeviceID: &device.ID, OwnerDeptID: 1}).Error)
 	var channelID uint
@@ -88,9 +89,9 @@ func TestAssignOne_AllCascades(t *testing.T) {
 	require.NoError(t, db.Where("device_id = ?", device.DeviceID).First(&f).Error)
 	assert.EqualValues(t, 2, f.OwnerDeptID)
 
-	var ar gbmodels.GbAlarmResource
-	require.NoError(t, db.Where("device_id = ?", device.ID).First(&ar).Error)
-	assert.EqualValues(t, 2, ar.OwnerDeptID)
+	var alarm gbmodels.GbChannel
+	require.NoError(t, db.Where("device_id = ? AND channel_type = ?", device.DeviceID, gbmodels.ChannelTypeAlarmInput).First(&alarm).Error)
+	assert.EqualValues(t, 2, alarm.OwnerDeptID)
 
 	var an gbmodels.GbAnomalyRecord
 	require.NoError(t, db.Where("source_device_id = ?", device.ID).First(&an).Error)

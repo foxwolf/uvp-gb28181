@@ -118,11 +118,11 @@ func (dc *DeviceMgmtController) ControlDevice(c *gin.Context) {
 		}
 		switch resolution.Status {
 		case catalog.AlarmTargetResolved:
-			if resolution.Target == nil || strings.TrimSpace(resolution.Target.AlarmCode) == "" {
+			if resolution.Target == nil || strings.TrimSpace(resolution.Target.ChannelID) == "" {
 				dc.FailAndAbort(c, "当前通道未关联报警输入，无法执行报警控制", nil)
 				return
 			}
-			targetCode = strings.TrimSpace(resolution.Target.AlarmCode)
+			targetCode = strings.TrimSpace(resolution.Target.ChannelID)
 		case catalog.AlarmTargetAmbiguous:
 			dc.FailAndAbort(c, "当前通道关联多个报警输入，请先绑定唯一报警输入", nil)
 			return

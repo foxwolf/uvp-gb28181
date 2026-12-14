@@ -221,10 +221,10 @@ func (resolver *GormMaintenanceResolver) ResolveAlarmTarget(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
-	if resolution.Status != catalog.AlarmTargetResolved || resolution.Target == nil || strings.TrimSpace(resolution.Target.AlarmCode) == "" {
+	if resolution.Status != catalog.AlarmTargetResolved || resolution.Target == nil || strings.TrimSpace(resolution.Target.ChannelID) == "" {
 		return "", ErrMaintenanceTargetNotFound
 	}
-	return strings.TrimSpace(resolution.Target.AlarmCode), nil
+	return strings.TrimSpace(resolution.Target.ChannelID), nil
 }
 
 // GormMaintenanceOperationReader scopes operation status by external device

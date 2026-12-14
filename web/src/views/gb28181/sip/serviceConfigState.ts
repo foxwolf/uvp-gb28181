@@ -8,15 +8,17 @@ export interface StaticServiceConfigDraft {
   };
   defaultChannelStreamTransport: "UDP" | "TCP-Active" | "TCP-Passive";
   globalSubscriptionItems: Array<"catalog" | "mobile_position" | "alarm" | "ptz_precise_position">;
+  /** 全局过滤通道类型：命中的类型码在入库时直接丢弃。空数组 = 全部入库。 */
+  channelTypeFilter: string[];
   defaultChannelAudioEnabled: boolean;
   saveMobilePositionHistory: boolean;
   positionHistoryRetentionDays: number;
   sdpExtension: boolean;
   deviceTimeSync: boolean;
-  ptzSpeed: number;
-  syncChannelsOnOnline: boolean;
   /** 校时服务器（NTP）。可填多个，逗号分隔，按序主备；空串 = 用后端默认值。 */
   deviceTimeSyncServer: string;
+  ptzSpeed: number;
+  syncChannelsOnOnline: boolean;
   sipLogEnabled: boolean;
   cloudRecordingRetentionDays: number;
   ignoreChannelOfflineStatusNotify: boolean;
@@ -47,6 +49,7 @@ export interface StaticServiceConfigDraft {
 export const staticServiceConfigLabels = [
   "新通道默认流传输模式",
   "全局订阅项目",
+  "过滤通道类型",
   "全局通道开启音频",
   "保存移动位置历史轨迹",
   "位置历史保留天数（天）",
@@ -115,16 +118,17 @@ export function createStaticServiceConfigDraft(): StaticServiceConfigDraft {
     videoShare: { defaultEnabled: false, ttlChoice: "300", customMinutes: 5 },
     defaultChannelStreamTransport: "TCP-Passive",
     globalSubscriptionItems: [],
+    channelTypeFilter: [],
     defaultChannelAudioEnabled: true,
     saveMobilePositionHistory: false,
     positionHistoryRetentionDays: 7,
     sdpExtension: false,
     deviceTimeSync: false,
+    deviceTimeSyncServer: "",
     ptzSpeed: 6,
     syncChannelsOnOnline: true,
     sipLogEnabled: false,
     cloudRecordingRetentionDays: 7,
-    deviceTimeSyncServer: "",
     ignoreChannelOfflineStatusNotify: false,
     onlineOnHeartbeat: true,
     saveAlarmMessages: false,

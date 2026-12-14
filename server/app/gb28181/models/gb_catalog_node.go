@@ -17,7 +17,32 @@ const (
 	NodeTypeChannel     NodeType = "channel"      // 物理通道
 	NodeTypeAlarmInput  NodeType = "alarm_input"  // 报警输入设备 (134)
 	NodeTypeAlarmOutput NodeType = "alarm_output" // 报警输出设备 (135/140)
+	NodeTypeVoiceInput  NodeType = "voice_input"  // 语音输入通道 (136)
+	NodeTypeVoiceOutput NodeType = "voice_output" // 语音输出通道 (137)
 )
+
+// ChannelLikeNodeTypes 是「落在 gb_channel 表里的资源类目录项」。
+//
+// ⛔ 告警/语音不再是独立资源：它们与视频通道共用一张表，差异只体现在
+// gb_channel.channel_type。判「某个目录节点是不是通道」一律用它，
+// 不要再逐个比较 NodeTypeChannel。
+var ChannelLikeNodeTypes = []NodeType{
+	NodeTypeChannel,
+	NodeTypeAlarmInput,
+	NodeTypeAlarmOutput,
+	NodeTypeVoiceInput,
+	NodeTypeVoiceOutput,
+}
+
+// IsChannelLikeNodeType 判目录节点类型是否属于 gb_channel 承载的资源。
+func IsChannelLikeNodeType(t NodeType) bool {
+	for _, item := range ChannelLikeNodeTypes {
+		if t == item {
+			return true
+		}
+	}
+	return false
+}
 
 // NodeSource 节点来源
 type NodeSource string
@@ -44,18 +69,17 @@ type GbCatalogNode struct {
 	// SourceDeviceID 是产生该目录项的上报设备/下级平台编码。
 	// 业务分组、虚拟组织、设备和通道的编码在不同上报来源之间可能重复，
 	// 目录节点必须按来源隔离；行政区节点使用空值并由 owner 共享。
-	SourceDeviceID  string         `gorm:"column:source_device_id;size:20;not null;default:'';index:idx_owner_source_type_code,priority:2" json:"sourceDeviceId"`
-	DeviceID        *uint          `gorm:"column:device_id" json:"deviceId"`
-	ChannelID       *uint          `gorm:"column:channel_id" json:"channelId"`
-	AlarmResourceID *uint          `gorm:"column:alarm_resource_id;index:idx_catalog_alarm_resource" json:"alarmResourceId"`
-	Source          NodeSource     `gorm:"column:source;size:16;not null;default:catalog" json:"source"`
-	SortOrder       int            `gorm:"column:sort_order;default:0" json:"sortOrder"`
-	Anomaly         bool           `gorm:"column:anomaly;default:false;index:idx_owner_dept_anomaly,priority:2" json:"anomaly"`
-	AnomalyReason   string         `gorm:"column:anomaly_reason;size:255" json:"anomalyReason"`
-	RawCode         string         `gorm:"column:raw_code;size:64" json:"rawCode"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
-	DeletedAt       gorm.DeletedAt `gorm:"index" json:"deletedAt"`
+	SourceDeviceID string         `gorm:"column:source_device_id;size:20;not null;default:'';index:idx_owner_source_type_code,priority:2" json:"sourceDeviceId"`
+	DeviceID       *uint          `gorm:"column:device_id" json:"deviceId"`
+	ChannelID      *uint          `gorm:"column:channel_id" json:"channelId"`
+	Source         NodeSource     `gorm:"column:source;size:16;not null;default:catalog" json:"source"`
+	SortOrder      int            `gorm:"column:sort_order;default:0" json:"sortOrder"`
+	Anomaly        bool           `gorm:"column:anomaly;default:false;index:idx_owner_dept_anomaly,priority:2" json:"anomaly"`
+	AnomalyReason  string         `gorm:"column:anomaly_reason;size:255" json:"anomalyReason"`
+	RawCode        string         `gorm:"column:raw_code;size:64" json:"rawCode"`
+	CreatedAt      time.Time      `json:"createdAt"`
+	UpdatedAt      time.Time      `json:"updatedAt"`
+	DeletedAt      gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 }
 
 // TableName 表名

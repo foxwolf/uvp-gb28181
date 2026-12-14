@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -22,32 +23,34 @@ func newAlarmTargetDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
-		&gbmodels.GbAlarmResource{},
-		&gbmodels.GbAlarmResourceParent{},
+		&gbmodels.GbChannel{},
 		&gbmodels.GbAlarmBinding{},
 	))
 	return db
 }
 
-func createAlarmResource(t *testing.T, db *gorm.DB, deviceID uint, code string, parents ...string) gbmodels.GbAlarmResource {
+// createAlarmChannel 在 gb_channel 里造一条 134 报警输入 —— 与视频通道同表。
+func createAlarmChannel(t *testing.T, db *gorm.DB, deviceCode, code string, parents ...string) gbmodels.GbChannel {
 	t.Helper()
-	resource := gbmodels.GbAlarmResource{
-		OwnerDeptID: 1, DeviceID: deviceID, DeviceCode: targetDeviceCode,
-		AlarmCode: code, ResourceType: gbmodels.AlarmResourceInput, TypeCode: "134", Name: code,
+	alarm := gbmodels.GbChannel{
+		ChannelType:    gbmodels.ChannelTypeAlarmInput,
+		ChannelID:      code,
+		DeviceID:       deviceCode,
+		Name:           code,
+		ParentID:       strings.Join(parents, "/"),
+		CatalogPresent: true,
+		OwnerDeptID:    1,
 	}
-	require.NoError(t, db.Create(&resource).Error)
-	for _, parent := range parents {
-		require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{AlarmResourceID: resource.ID, ParentCode: parent}).Error)
-	}
-	return resource
+	require.NoError(t, db.Create(&alarm).Error)
+	return alarm
 }
 
 func TestResolveAlarmTargetPrefersManualBinding(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	direct := createAlarmResource(t, db, 7, "34020000001340000001", targetChannelCode)
-	manual := createAlarmResource(t, db, 7, "34020000001340000002", targetDeviceCode)
+	direct := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", targetChannelCode)
+	manual := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000002", targetDeviceCode)
 	require.NoError(t, db.Create(&gbmodels.GbAlarmBinding{
-		DeviceID: 7, ChannelCode: targetChannelCode, AlarmResourceID: manual.ID, Source: gbmodels.AlarmBindingSourceManual,
+		DeviceID: 7, ChannelCode: targetChannelCode, AlarmChannelID: manual.ID, Source: gbmodels.AlarmBindingSourceManual,
 	}).Error)
 
 	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
@@ -55,39 +58,39 @@ func TestResolveAlarmTargetPrefersManualBinding(t *testing.T) {
 	require.Equal(t, catalog.AlarmTargetResolved, got.Status)
 	require.Equal(t, catalog.AlarmTargetSourceManual, got.Source)
 	require.NotNil(t, got.Target)
-	require.Equal(t, manual.AlarmCode, got.Target.AlarmCode)
-	require.NotEqual(t, direct.AlarmCode, got.Target.AlarmCode)
+	require.Equal(t, manual.ChannelID, got.Target.ChannelID)
+	require.NotEqual(t, direct.ChannelID, got.Target.ChannelID)
 }
 
 func TestResolveAlarmTargetUsesDirectParentBeforeDeviceFallback(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	direct := createAlarmResource(t, db, 7, "34020000001340000001", targetChannelCode)
-	createAlarmResource(t, db, 7, "34020000001340000002", targetDeviceCode)
+	direct := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", targetChannelCode)
+	createAlarmChannel(t, db, targetDeviceCode, "34020000001340000002", targetDeviceCode)
 
 	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
 	require.NoError(t, err)
 	require.Equal(t, catalog.AlarmTargetResolved, got.Status)
 	require.Equal(t, catalog.AlarmTargetSourceDirectParent, got.Source)
 	require.NotNil(t, got.Target)
-	require.Equal(t, direct.AlarmCode, got.Target.AlarmCode)
+	require.Equal(t, direct.ChannelID, got.Target.ChannelID)
 }
 
 func TestResolveAlarmTargetUsesOnlyUniqueDeviceInput(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	resource := createAlarmResource(t, db, 7, "34020000001340000001", "34020000002160000001")
+	alarm := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", "34020000002160000001")
 
 	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
 	require.NoError(t, err)
 	require.Equal(t, catalog.AlarmTargetResolved, got.Status)
 	require.Equal(t, catalog.AlarmTargetSourceUniqueDevice, got.Source)
 	require.NotNil(t, got.Target)
-	require.Equal(t, resource.AlarmCode, got.Target.AlarmCode)
+	require.Equal(t, alarm.ChannelID, got.Target.ChannelID)
 }
 
 func TestResolveAlarmTargetReturnsAmbiguousInsteadOfGuessing(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	createAlarmResource(t, db, 7, "34020000001340000001", targetChannelCode)
-	createAlarmResource(t, db, 7, "34020000001340000002", targetChannelCode)
+	createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", targetChannelCode)
+	createAlarmChannel(t, db, targetDeviceCode, "34020000001340000002", targetChannelCode)
 
 	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
 	require.NoError(t, err)
@@ -98,9 +101,9 @@ func TestResolveAlarmTargetReturnsAmbiguousInsteadOfGuessing(t *testing.T) {
 
 func TestResolveAlarmTargetIgnoresAlarmOutputs(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	output := gbmodels.GbAlarmResource{
-		OwnerDeptID: 1, DeviceID: 7, DeviceCode: targetDeviceCode, AlarmCode: "34020000001350000001",
-		ResourceType: gbmodels.AlarmResourceOutput, TypeCode: "135", Name: "输出",
+	output := gbmodels.GbChannel{
+		ChannelType: gbmodels.ChannelTypeAlarmOutput, ChannelID: "34020000001350000001",
+		DeviceID: targetDeviceCode, Name: "输出", CatalogPresent: true, OwnerDeptID: 1,
 	}
 	require.NoError(t, db.Create(&output).Error)
 
@@ -113,8 +116,8 @@ func TestResolveAlarmTargetIgnoresAlarmOutputs(t *testing.T) {
 
 func TestResolveAlarmTargetDoesNotCrossLocalDeviceBoundaryForDuplicateCode(t *testing.T) {
 	db := newAlarmTargetDB(t)
-	local := createAlarmResource(t, db, 7, "34020000001340000001", targetChannelCode)
-	createAlarmResource(t, db, 8, "34020000001340000002", targetChannelCode)
+	local := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", targetChannelCode)
+	createAlarmChannel(t, db, "34020000001180000009", "34020000001340000002", targetChannelCode)
 
 	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
 	require.NoError(t, err)
@@ -122,4 +125,15 @@ func TestResolveAlarmTargetDoesNotCrossLocalDeviceBoundaryForDuplicateCode(t *te
 	require.NotNil(t, got.Target)
 	require.Equal(t, local.ID, got.Target.ID)
 	require.Len(t, got.Candidates, 1)
+}
+
+func TestResolveAlarmTargetIgnoresChannelsNoLongerInCatalog(t *testing.T) {
+	db := newAlarmTargetDB(t)
+	alarm := createAlarmChannel(t, db, targetDeviceCode, "34020000001340000001", targetChannelCode)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", alarm.ID).
+		Update("catalog_present", false).Error)
+
+	got, err := catalog.ResolveAlarmTarget(context.Background(), db, 7, targetDeviceCode, targetChannelCode)
+	require.NoError(t, err)
+	require.Equal(t, catalog.AlarmTargetUnavailable, got.Status)
 }

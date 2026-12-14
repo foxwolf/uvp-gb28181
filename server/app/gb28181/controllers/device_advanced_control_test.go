@@ -54,19 +54,19 @@ func TestDeviceControlCapabilitiesAreInformationalAndDoNotBlockDispatch(t *testi
 
 func stringPtr(value string) *string { return &value }
 
-func seedAdvancedAlarmTarget(t *testing.T, db *gorm.DB, channel *gbmodels.GbChannel, code string) *gbmodels.GbAlarmResource {
+func seedAdvancedAlarmTarget(t *testing.T, db *gorm.DB, channel *gbmodels.GbChannel, code string) *gbmodels.GbChannel {
 	t.Helper()
 	var device gbmodels.GbDevice
 	require.NoError(t, db.Where("device_id = ?", channel.DeviceID).First(&device).Error)
-	alarm := &gbmodels.GbAlarmResource{
-		DeviceID: device.ID, DeviceCode: device.DeviceID, AlarmCode: code,
-		ResourceType: gbmodels.AlarmResourceInput, TypeCode: "134", Name: code,
+	alarm := &gbmodels.GbChannel{
+		ChannelType: "134",
+		ChannelID: code,
+		DeviceID: device.DeviceID,
+		Name: code,
+		CatalogPresent: true,
 	}
 	require.NoError(t, db.Create(alarm).Error)
-	require.NoError(t, db.Create(&gbmodels.GbAlarmResourceParent{
-		AlarmResourceID: alarm.ID,
-		ParentCode:      channel.ChannelID,
-	}).Error)
+	require.NoError(t, db.Model(alarm).Update("parent_id", channel.ChannelID).Error)
 	return alarm
 }
 
@@ -236,12 +236,12 @@ func TestDeviceControlUsesResolvedAlarmInputAsGuardTarget(t *testing.T) {
 
 	require.Contains(t, response.Body.String(), `"code":0`)
 	require.Contains(t, response.Body.String(), `"targetScope":"alarm"`)
-	require.Contains(t, response.Body.String(), `"targetCode":"`+alarm.AlarmCode+`"`)
+	require.Contains(t, response.Body.String(), `"targetCode":"`+alarm.ChannelID+`"`)
 	var operation gbmodels.GbPTZOperation
 	require.NoError(t, db.Where("action = ?", "guard_set").First(&operation).Error)
 	require.Equal(t, gbmodels.ControlTargetScopeAlarm, operation.TargetScope)
-	require.Equal(t, alarm.AlarmCode, operation.TargetCode)
-	require.Equal(t, gbmodels.ControlTargetScopeAlarm+":"+alarm.AlarmCode, operation.ScopeKey)
+	require.Equal(t, alarm.ChannelID, operation.TargetCode)
+	require.Equal(t, gbmodels.ControlTargetScopeAlarm+":"+alarm.ChannelID, operation.ScopeKey)
 }
 
 func TestDeviceControlFallsBackToRegisteredDeviceWhenAlarmTargetIsUnavailable(t *testing.T) {

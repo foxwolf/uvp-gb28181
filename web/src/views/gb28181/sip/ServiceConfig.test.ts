@@ -411,8 +411,9 @@ describe("ServiceConfig edit mode", () => {
 
     // 设备接入入口由平台统一管理，不属于用户可配置项。
     // 设备校时搬进独立页签：原来「国标相关」里那个开关（带说明）走了，
-    // 页签里的「启用设备校时 / 校时服务器」各带一个说明 ⇒ 总数 -1 +2。
-    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(37);
+    // 页签里的「启用设备校时 / 校时服务器」各带一个说明 ⇒ 总数 -1 +2；
+    // 另有「过滤通道类型」表单项带 1 个说明 ⇒ 合计 38。
+    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(38);
     expect(wrapper.find("[data-field='deviceTimeSync']").attributes("data-tooltip")).toContain("默认关闭");
     expect(wrapper.find("[data-field='saveMobilePositionHistory']").attributes("data-tooltip")).toBe(
       "关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
@@ -935,7 +936,7 @@ describe("ServiceConfig edit mode", () => {
     // 设备校时已从「国标相关」拆成独立页签：默认关闭，说明里要讲清后果。
     expect(wrapper.find("[data-field='deviceTimeSync']").attributes("data-tooltip")).toContain("默认关闭");
     expect(wrapper.text()).toContain("校时状态");
-    expect(wrapper.text()).toContain("ntp.ntsc.ac.cn");
+    expect(wrapper.text()).toContain("ntp.aliyun.com");
     const timeSyncSwitch = wrapper.find("[data-field='deviceTimeSync'] button");
     expect(timeSyncSwitch.text()).toBe("false");
 
@@ -1359,6 +1360,8 @@ describe("ServiceConfig edit mode", () => {
     await flushPromises();
     const toggle = wrapper.get("[data-field='videoShare.defaultEnabled'] button");
     const field = wrapper.get("[data-field='videoShare.ttlSeconds']");
+    expect(field.element.closest("section")?.getAttribute("title")).toBe("播放相关");
+    expect(toggle.element.closest("section")?.getAttribute("title")).toBe("国标相关");
     expect(toggle.text()).toBe("false");
     expect(field.get("select").element).toHaveProperty("value", "300");
     expect(field.get("select").element).toHaveProperty("disabled", false);

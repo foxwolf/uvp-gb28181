@@ -147,7 +147,7 @@ func BuildBusinessTree(ctx context.Context, db *gorm.DB, ownerDeptID uint) ([]Di
 	// 业务视图以收到的 215/216 容器和其下的通道目录项为准。通道反查出的物理设备
 	// 只用于其它设备视图；不能在这里变成叶节点，否则选中 NVR 会把它的所有通道带进来。
 	for _, node := range nodes {
-		if node.NodeType != gbmodels.NodeTypeChannel {
+		if !gbmodels.IsChannelLikeNodeType(node.NodeType) {
 			continue
 		}
 		// Upsert 会回填 channel_id。没有关联 ID 的旧目录行不能通过相同编码
@@ -178,7 +178,7 @@ func BuildBusinessTree(ctx context.Context, db *gorm.DB, ownerDeptID uint) ([]Di
 				}
 				directChannels[ancestorID][channel.ID] = DirectoryNodeVO{
 					Key: "business:catalog:" + fmt.Sprint(node.ID), Name: node.Name,
-					Type: string(gbmodels.NodeTypeChannel), Code: node.Code, ReadOnly: true,
+					Type: string(node.NodeType), Code: node.Code, ReadOnly: true,
 					Count: 1, OnlineCount: boolCount(channel.Status == gbmodels.ChannelStatusOnline),
 				}
 			}

@@ -658,3 +658,30 @@ func TestValidateRecordRuntimeExplainsMissingTimezoneDatabase(t *testing.T) {
 	require.Equal(t, "gb28181.record_query.timezone", validation.Field)
 	require.Contains(t, validation.Error(), "ZONEINFO", "报错必须指向时区库缺失的排查方向")
 }
+
+// 全局过滤通道类型：只认白名单，非法与重复项静默丢弃 ——
+// 这条守卫保证「配置写错」永远不会误伤视频通道。
+func TestChannelTypeFilterFromFiltersUnsupportedAndDuplicateCodes(t *testing.T) {
+	source := fakeSource{}
+	require.Empty(t, ChannelTypeFilterFrom(source))
+
+	source.values = map[string]interface{}{ChannelTypeFilterConfigKey: []string{"134"}}
+	source.slices = map[string][]string{
+		ChannelTypeFilterConfigKey: {"134", "131", "134", "999", "216", "200", " 135 "},
+	}
+	require.Equal(t, []string{"134", "216", "200", "135"}, ChannelTypeFilterFrom(source),
+		"131(视频)/999(未知)必须被丢弃，重复项去重，带空格的 135 宽容 trim 后保留")
+}
+
+func TestValidateChannelTypeFilterRejectsVideoCodes(t *testing.T) {
+	require.NoError(t, ValidateChannelTypeFilter(nil))
+	require.NoError(t, ValidateChannelTypeFilter([]string{"134", "216"}))
+
+	for _, code := range []string{"131", "132", "111", "999"} {
+		err := ValidateChannelTypeFilter([]string{code})
+		require.Error(t, err, code)
+		var validationErr *ValidationError
+		require.ErrorAs(t, err, &validationErr)
+		require.Equal(t, ChannelTypeFilterConfigKey, validationErr.Field)
+	}
+}

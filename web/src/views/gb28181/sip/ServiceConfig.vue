@@ -30,6 +30,22 @@ import {
 } from "./serviceConfigState";
 
 const { isMobile } = useDevicesSize();
+
+/**
+ * 「过滤通道类型」可勾选的类型码。与后端 supportedChannelTypeFilterCodes 同源。
+ *
+ * ⛔ 故意不提供 131/132 与 111-121：那是视频通道，勾掉等于让平台静默丢点位。
+ */
+const channelTypeFilterOptions = [
+  { value: "134", label: "134 - 报警输入" },
+  { value: "135", label: "135 - 报警输出" },
+  { value: "140", label: "140 - 报警输出（2022）" },
+  { value: "136", label: "136 - 语音输入" },
+  { value: "137", label: "137 - 语音输出" },
+  { value: "200", label: "200 - 中心信令" },
+  { value: "215", label: "215 - 业务分组" },
+  { value: "216", label: "216 - 虚拟组织" }
+];
 const activeTab = ref("gb");
 const draft = reactive(createStaticServiceConfigDraft());
 const positionHistoryLoading = ref(true);
@@ -63,6 +79,9 @@ const playAuthConfigConflict = ref(false);
 const globalSubscriptionLoading = ref(true);
 const globalSubscriptionSaving = ref(false);
 const globalSubscriptionReady = ref(false);
+const channelTypeFilterLoading = ref(true);
+const channelTypeFilterSaving = ref(false);
+const channelTypeFilterReady = ref(false);
 const defaultChannelAudioLoading = ref(true);
 const defaultChannelAudioSaving = ref(false);
 const defaultChannelAudioReady = ref(false);
@@ -100,6 +119,9 @@ const savedVideoShareTTLSeconds = ref(300);
 const savedPositionHistoryRetentionDays = ref(7);
 const savedSDPExtensionEnabled = ref(false);
 const savedDeviceTimeSync = ref(false);
+const savedDeviceTimeSyncServer = ref("");
+// 校时状态是只读的运行时快照，不参与「未保存」判断（里面全是现算的时间）。
+const deviceTimeSyncStatus = ref<DeviceTimeSyncStatus | undefined>();
 const savedPTZDefaultSpeed = ref(6);
 const savedDefaultChannelStreamTransport = ref<"UDP" | "TCP-Active" | "TCP-Passive">("TCP-Passive");
 const savedDefaultPlaybackProtocol = ref<PlaybackProtocol>("ws-flv");
@@ -119,11 +141,9 @@ const savedPlayAuth = reactive<PlayAuthConfig>({
 });
 // 推流鉴权：管「谁能往平台推流」，与播放鉴权方向相反。默认开启。
 const savedPushAuthEnabled = ref(true);
-const savedDeviceTimeSyncServer = ref("");
-// 校时状态是只读的运行时快照，不参与「未保存」判断（里面全是现算的时间）。
-const deviceTimeSyncStatus = ref<DeviceTimeSyncStatus | undefined>();
 const playbackProtocolOptions = ref(playbackProtocolOptionsFromDictionary([]));
 const savedGlobalSubscriptionItems = ref<Array<"catalog" | "mobile_position" | "alarm" | "ptz_precise_position">>([]);
+const savedChannelTypeFilter = ref<string[]>([]);
 const savedDefaultChannelAudioEnabled = ref(true);
 const savedSyncChannelsOnOnline = ref(true);
 const savedOnlineOnHeartbeat = ref(true);
@@ -203,6 +223,9 @@ const pushAuthChanged = computed(() => draft.playback.pushAuthEnabled !== savedP
 const globalSubscriptionChanged = computed(
   () => JSON.stringify(draft.globalSubscriptionItems) !== JSON.stringify(savedGlobalSubscriptionItems.value)
 );
+const channelTypeFilterChanged = computed(
+  () => JSON.stringify([...draft.channelTypeFilter].sort()) !== JSON.stringify([...savedChannelTypeFilter.value].sort())
+);
 const defaultChannelAudioChanged = computed(() => draft.defaultChannelAudioEnabled !== savedDefaultChannelAudioEnabled.value);
 const syncChannelsOnOnlineChanged = computed(() => draft.syncChannelsOnOnline !== savedSyncChannelsOnOnline.value);
 const onlineOnHeartbeatChanged = computed(() => draft.onlineOnHeartbeat !== savedOnlineOnHeartbeat.value);
@@ -259,6 +282,7 @@ const hasChanges = computed(
     pushAuthChanged.value ||
     playbackSettingsChanged.value ||
     globalSubscriptionChanged.value ||
+    channelTypeFilterChanged.value ||
     defaultChannelAudioChanged.value ||
     syncChannelsOnOnlineChanged.value ||
     onlineOnHeartbeatChanged.value ||
@@ -379,6 +403,7 @@ function resetDraft() {
   restorePushAuthDraft();
   restorePlaybackSettingsDraft();
   draft.globalSubscriptionItems = [...savedGlobalSubscriptionItems.value];
+  draft.channelTypeFilter = [...savedChannelTypeFilter.value];
   draft.defaultChannelAudioEnabled = savedDefaultChannelAudioEnabled.value;
   draft.syncChannelsOnOnline = savedSyncChannelsOnOnline.value;
   draft.onlineOnHeartbeat = savedOnlineOnHeartbeat.value;
@@ -468,6 +493,10 @@ async function saveConfig(forceTimeSync = false) {
     Message.warning(numberFieldError);
     return;
   }
+  if (!deviceTimeSyncServerValid.value) {
+    Message.warning(validateTimeSyncServers(draft.deviceTimeSyncServer) || "校时服务器地址无效");
+    return;
+  }
   if (
     !cloudRecordingRetentionValid.value ||
     !videoShareConfigValid.value ||
@@ -477,10 +506,6 @@ async function saveConfig(forceTimeSync = false) {
   )
     return;
   if (!hasChanges.value && !forceTimeSync) {
-    return;
-  }
-  if (!deviceTimeSyncServerValid.value) {
-    Message.warning(validateTimeSyncServers(draft.deviceTimeSyncServer) || "校时服务器地址无效");
     return;
   }
   aggregateSaving.value = true;
@@ -502,6 +527,7 @@ async function saveConfig(forceTimeSync = false) {
       defaultChannelStreamTransport: { transport: draft.defaultChannelStreamTransport },
       defaultPlaybackProtocol: { protocol: draft.playback.defaultProtocol },
       globalSubscriptions: { items: draft.globalSubscriptionItems },
+      channelTypeFilter: { types: draft.channelTypeFilter },
       defaultChannelAudio: { enabled: draft.defaultChannelAudioEnabled },
       playbackSettings: {
         playTimeoutMs: draft.playback.playTimeoutMs,
@@ -544,6 +570,8 @@ async function saveConfig(forceTimeSync = false) {
     draft.recordCacheTailToleranceSec = v.recordCacheTailToleranceSec ?? 2;
     draft.sdpExtension = v.sdpExtension.enabled;
     draft.deviceTimeSync = v.deviceTimeSync?.enabled ?? false;
+    draft.deviceTimeSyncServer = v.deviceTimeSync?.ntpServer ?? "";
+    deviceTimeSyncStatus.value = v.deviceTimeSync?.status;
     draft.syncChannelsOnOnline = v.syncChannelsOnOnline.enabled;
     draft.onlineOnHeartbeat = v.onlineOnHeartbeat.enabled;
     draft.saveAlarmMessages = v.saveAlarmMessages.enabled;
@@ -555,6 +583,7 @@ async function saveConfig(forceTimeSync = false) {
     draft.defaultChannelStreamTransport = v.defaultChannelStreamTransport.transport;
     draft.playback.defaultProtocol = v.defaultPlaybackProtocol.protocol;
     draft.globalSubscriptionItems = [...v.globalSubscriptions.items];
+    draft.channelTypeFilter = [...(v.channelTypeFilter?.types ?? [])];
     draft.defaultChannelAudioEnabled = v.defaultChannelAudio.enabled;
     applyPlaybackSettings(v.playbackSettings);
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
@@ -577,6 +606,7 @@ async function saveConfig(forceTimeSync = false) {
     savedDefaultChannelStreamTransport.value = v.defaultChannelStreamTransport.transport;
     savedDefaultPlaybackProtocol.value = v.defaultPlaybackProtocol.protocol;
     savedGlobalSubscriptionItems.value = [...v.globalSubscriptions.items];
+    savedChannelTypeFilter.value = [...(v.channelTypeFilter?.types ?? [])];
     savedDefaultChannelAudioEnabled.value = v.defaultChannelAudio.enabled;
     savedSyncChannelsOnOnline.value = v.syncChannelsOnOnline.enabled;
     savedOnlineOnHeartbeat.value = v.onlineOnHeartbeat.enabled;
@@ -615,6 +645,7 @@ async function saveConfig(forceTimeSync = false) {
     playAuthSaving.value = false;
     playbackSettingsSaving.value = false;
     globalSubscriptionSaving.value = false;
+    channelTypeFilterSaving.value = false;
     // 取时在服务端是异步的（UDP 超时可能有 2 秒）。只有「立即校时」才回读一次
     // 结果 —— 普通保存不额外请求，免得每次保存都多拉一遍全量配置。
     if (forceTimeSync) scheduleTimeSyncStatusRefresh();
@@ -653,6 +684,9 @@ async function loadServiceConfig() {
     savedSDPExtensionEnabled.value = v.sdpExtension.enabled;
     draft.deviceTimeSync = v.deviceTimeSync?.enabled ?? false;
     savedDeviceTimeSync.value = v.deviceTimeSync?.enabled ?? false;
+    draft.deviceTimeSyncServer = v.deviceTimeSync?.ntpServer ?? "";
+    savedDeviceTimeSyncServer.value = v.deviceTimeSync?.ntpServer ?? "";
+    deviceTimeSyncStatus.value = v.deviceTimeSync?.status;
     draft.ptzSpeed = v.ptzDefaultSpeed.level;
     savedPTZDefaultSpeed.value = v.ptzDefaultSpeed.level;
     draft.defaultChannelStreamTransport = v.defaultChannelStreamTransport.transport;
@@ -661,6 +695,8 @@ async function loadServiceConfig() {
     savedDefaultPlaybackProtocol.value = v.defaultPlaybackProtocol.protocol;
     draft.globalSubscriptionItems = [...v.globalSubscriptions.items];
     savedGlobalSubscriptionItems.value = [...v.globalSubscriptions.items];
+    draft.channelTypeFilter = [...(v.channelTypeFilter?.types ?? [])];
+    savedChannelTypeFilter.value = [...(v.channelTypeFilter?.types ?? [])];
     draft.defaultChannelAudioEnabled = v.defaultChannelAudio.enabled;
     savedDefaultChannelAudioEnabled.value = v.defaultChannelAudio.enabled;
     draft.syncChannelsOnOnline = v.syncChannelsOnOnline.enabled;
@@ -696,6 +732,7 @@ async function loadServiceConfig() {
     fixedAddressPlaybackReady.value = true;
     playAuthReady.value = true;
     globalSubscriptionReady.value = true;
+    channelTypeFilterReady.value = true;
     defaultChannelAudioReady.value = true;
     syncChannelsOnOnlineReady.value = true;
     onlineOnHeartbeatReady.value = true;
@@ -720,6 +757,7 @@ async function loadServiceConfig() {
     fixedAddressPlaybackLoading.value = false;
     playAuthLoading.value = false;
     globalSubscriptionLoading.value = false;
+    channelTypeFilterLoading.value = false;
     defaultChannelAudioLoading.value = false;
     syncChannelsOnOnlineLoading.value = false;
     onlineOnHeartbeatLoading.value = false;
@@ -823,34 +861,6 @@ onUnmounted(() => {
                     <template #checked>开启</template>
                     <template #unchecked>关闭</template>
                   </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="videoShare.ttlSeconds"
-                  label="分享链接有效期"
-                  tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
-                  :validate-status="videoShareConfigValid ? undefined : 'error'"
-                  :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
-                >
-                  <div class="video-share-expiry-control">
-                    <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
-                      <a-option value="180">3 分钟</a-option>
-                      <a-option value="300">5 分钟</a-option>
-                      <a-option value="1800">30 分钟</a-option>
-                      <a-option value="3600">1 小时</a-option>
-                      <a-option value="custom">自定义</a-option>
-                    </a-select>
-                    <a-input-number
-                      v-if="draft.videoShare.ttlChoice === 'custom'"
-                      v-model="draft.videoShare.customMinutes"
-                      :min="1"
-                      :max="153722867"
-                      :precision="0"
-                      :disabled="!configReady || aggregateSaving"
-                      aria-label="自定义分享有效期（分钟）"
-                    />
-                  </div>
                 </a-form-item>
               </a-col>
               <a-col :span="isMobile ? 24 : 12">
@@ -1162,6 +1172,26 @@ onUnmounted(() => {
                   </a-checkbox-group>
                 </a-form-item>
               </a-col>
+              <a-col :span="24">
+                <a-form-item
+                  field="channelTypeFilter"
+                  label="过滤通道类型"
+                  tooltip="勾选后，设备上报的这些类型通道会在目录入库时直接丢弃（不建通道、不建目录节点），通道列表也会立即隐藏同类型存量。不选 = 全部入库。"
+                >
+                  <a-select
+                    v-model="draft.channelTypeFilter"
+                    class="channel-type-filter-select"
+                    multiple
+                    allow-clear
+                    placeholder="不选则全部入库"
+                    :disabled="channelTypeFilterLoading || channelTypeFilterSaving || !channelTypeFilterReady"
+                  >
+                    <a-option v-for="option in channelTypeFilterOptions" :key="option.value" :value="option.value">
+                      {{ option.label }}
+                    </a-option>
+                  </a-select>
+                </a-form-item>
+              </a-col>
             </a-row>
           </a-form>
         </a-card>
@@ -1187,6 +1217,34 @@ onUnmounted(() => {
                       {{ option.label }}
                     </a-option>
                   </a-select>
+                </a-form-item>
+              </a-col>
+              <a-col :span="isMobile ? 24 : 12">
+                <a-form-item
+                  field="videoShare.ttlSeconds"
+                  label="分享链接有效期"
+                  tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
+                  :validate-status="videoShareConfigValid ? undefined : 'error'"
+                  :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
+                >
+                  <div class="video-share-expiry-control">
+                    <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
+                      <a-option value="180">3 分钟</a-option>
+                      <a-option value="300">5 分钟</a-option>
+                      <a-option value="1800">30 分钟</a-option>
+                      <a-option value="3600">1 小时</a-option>
+                      <a-option value="custom">自定义</a-option>
+                    </a-select>
+                    <a-input-number
+                      v-if="draft.videoShare.ttlChoice === 'custom'"
+                      v-model="draft.videoShare.customMinutes"
+                      :min="1"
+                      :max="153722867"
+                      :precision="0"
+                      :disabled="!configReady || aggregateSaving"
+                      aria-label="自定义分享有效期（分钟）"
+                    />
+                  </div>
                 </a-form-item>
               </a-col>
               <a-col :span="isMobile ? 24 : 12">
@@ -1563,6 +1621,10 @@ onUnmounted(() => {
   :deep(.arco-checkbox-label) {
     line-height: 20px;
   }
+}
+
+:deep(.channel-type-filter-select) {
+  width: min(100%, 560px);
 }
 
 .mb-4 {

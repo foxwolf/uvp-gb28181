@@ -52,7 +52,7 @@ func (dc *DeviceMgmtController) GetDeviceStatus(c *gin.Context) {
 	alarmFact := deviceControlFact{Freshness: gbmodels.ControlStateUnknownFreshness}
 	if resolution.Status == catalog.AlarmTargetResolved && resolution.Target != nil {
 		for _, fact := range alarmFacts {
-			if fact.State.TargetCode == resolution.Target.AlarmCode {
+			if fact.State.TargetCode == resolution.Target.ChannelID {
 				alarmFact = fact
 				break
 			}
@@ -83,7 +83,7 @@ func (dc *DeviceMgmtController) GetDeviceStatus(c *gin.Context) {
 
 		alarmPayload := map[string]interface{}{"targetCode": target.DeviceCode, "fact": "alarm"}
 		if resolution.Status == catalog.AlarmTargetResolved && resolution.Target != nil {
-			alarmPayload["alarmTargetCode"] = resolution.Target.AlarmCode
+			alarmPayload["alarmTargetCode"] = resolution.Target.ChannelID
 		}
 		alarmOperation, alarmErr := service.Execute(c.Request.Context(), target, ptz.Command{
 			CmdType: manscdp.CmdDeviceStatus, Action: "device_status_alarm", IdempotencyKey: scopedDeviceStatusKey(baseKey, "alarm"),
@@ -165,11 +165,11 @@ func deviceStatusResponse(channelCode string, resolution catalog.AlarmTargetReso
 	combinedFreshness := combineDeviceStatusFreshness(recordFact.Freshness, alarmFact.Freshness, resolution.Status == catalog.AlarmTargetResolved)
 	candidates := make([]gin.H, 0, len(resolution.Candidates))
 	for _, candidate := range resolution.Candidates {
-		candidates = append(candidates, gin.H{"code": candidate.AlarmCode, "name": candidate.Name})
+		candidates = append(candidates, gin.H{"code": candidate.ChannelID, "name": candidate.Name})
 	}
 	alarmTargetCode := ""
 	if resolution.Target != nil {
-		alarmTargetCode = resolution.Target.AlarmCode
+		alarmTargetCode = resolution.Target.ChannelID
 	}
 	alarmFactViews := make([]gin.H, 0, len(alarmFacts))
 	for _, fact := range alarmFacts {
