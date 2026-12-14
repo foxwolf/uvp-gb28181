@@ -559,7 +559,9 @@ async function startPlayback() {
     playbackMediaUrl.value = "";
     playbackSource.value = null;
     // 重试期间的中间失败已被抑制,真正失败时统一提示一次。
-    Message.error(isChannelBusy(error) ? "当前通道已有回放会话，请稍后重试" : message);
+    // ⚠️ 同通道已允许并存多路，429 playback_busy 现在只代表「这个请求键已对应
+    // 另一路会话」（后端文案同步改过），不再说「通道被占」。
+    Message.error(isChannelBusy(error) ? "该请求已对应另一路回放，请刷新后重试" : message);
   } finally {
     if (token === sessionToken) channelReleasePending.value = false;
   }

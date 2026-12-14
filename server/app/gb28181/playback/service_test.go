@@ -16,7 +16,8 @@ func playbackRequest(now time.Time, owner, channel, key string) CreateRequest {
 	}
 }
 
-func TestRegistryCreateIsIdempotentAndScopesActiveSession(t *testing.T) {
+// 同通道不再互斥：不同时间段各建一路；同一段（参数一致）仍然复用。
+func TestRegistryCreateIsIdempotentAndAllowsParallelSegments(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }})
 	first, err := r.Create(context.Background(), playbackRequest(now, "u1", "c1", "r1"))
@@ -27,9 +28,12 @@ func TestRegistryCreateIsIdempotentAndScopesActiveSession(t *testing.T) {
 	if err != nil || !repeat.Existing || repeat.Session.ID != first.Session.ID {
 		t.Fatalf("repeat=%+v err=%v", repeat, err)
 	}
-	busyRequest := playbackRequest(now.Add(time.Minute), "u1", "c1", "r2")
-	if _, err := r.Create(context.Background(), busyRequest); !errors.Is(err, ErrPlaybackBusy) {
-		t.Fatalf("different idempotency err=%v", err)
+	parallel, err := r.Create(context.Background(), playbackRequest(now.Add(time.Minute), "u1", "c1", "r2"))
+	if err != nil || parallel.Existing || parallel.Session.ID == first.Session.ID {
+		t.Fatalf("不同段必须能并存, 不受通道互斥限制: parallel=%+v err=%v", parallel, err)
+	}
+	if got := r.ActiveCount(); got != 2 {
+		t.Fatalf("ActiveCount=%d, want 2", got)
 	}
 	other, err := r.Create(context.Background(), playbackRequest(now, "u2", "c1", "r2"))
 	if err != nil || other.Session.ID == first.Session.ID {
@@ -54,7 +58,9 @@ func TestRegistryReusesIdempotencyKeyAfterTerminalSession(t *testing.T) {
 	}
 }
 
-func TestRegistryConcurrentCreateHasAtMostOnePerOwnerChannel(t *testing.T) {
+// 同一逻辑请求（幂等键 + 段参数全一致）并发重放只能建一路会话，其余复用。
+// 注意：这里守的是幂等，不是通道互斥 —— 同通道的不同请求允许并存。
+func TestRegistryConcurrentIdenticalCreateCreatesOneSession(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }})
 	var success atomic.Int32

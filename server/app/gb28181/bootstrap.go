@@ -1570,11 +1570,7 @@ func setupPlaybackRuntime(cfg gbconfig.Config, inviter *uac.UAC, deviceOperation
 	registry := gbplayback.NewRegistry(gbplayback.RegistryConfig{
 		IdleTimeout: cfg.Playback.IdleTimeout(),
 		MaxSession:  cfg.Playback.MaxSession(),
-		// 默认 1 = 同通道只放行一路。调大仅解除平台排他，用于探测设备能同时
-		// 扛几路历史流；设备拒绝会落在 invite / media_wait 阶段，不会被误报成
-		// 平台繁忙。
-		MaxSessionsPerChannel: cfg.Playback.MaxSessionsPerChannel,
-		Metrics:               playbackMetrics,
+		Metrics:     playbackMetrics,
 	})
 	playbackRegistry = registry
 	service := gbplayback.NewService(

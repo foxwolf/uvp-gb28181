@@ -56,15 +56,21 @@ func TestPlaybackCleanupExhaustionReleasesScope(t *testing.T) {
 	require.Equal(t, 1, r.ActiveCount())
 
 	// 上限之前:失败必须保持可重试,且占位不被释放(fail-closed 不被削弱)。
+	//
+	// ⛔ 同通道不再互斥后，不能再靠「第二路被 429 拒掉」证明占位仍持有。
+	// 改为同段重放：占位若被摘掉就会新建一条会话；仍持有则必须拿回同一条。
 	for attempt := 1; attempt < playbackCleanupAttemptLimit; attempt++ {
 		require.Error(t, r.Stop(context.Background(), created.Session.ID, "device transferred"))
 		require.Equal(t, 1, r.ActiveCount(), "第 %d 次失败仍必须保留占位", attempt)
-		// 必须让请求身份可区分(幂等键 + 设备标识),否则会命中"同一逻辑请求重放"
-		// 的复用分支,测不到通道占位判定。
-		probe := playbackRequest(now, "owner", "channel", fmt.Sprintf("probe-%d", attempt))
-		probe.DeviceID = fmt.Sprintf("340200000020001000%02d", attempt)
-		_, err := r.Create(context.Background(), probe)
-		require.ErrorIs(t, err, ErrPlaybackBusy, "占位未释放时不得放行第二路回放")
+		// 换一把幂等键，强制走 activeByScope 的参数匹配分支（而不是幂等键
+		// 短路），这样命中复用才真的说明占位仍指向原会话。
+		replay := request
+		replay.IdempotencyKey = fmt.Sprintf("replay-%d", attempt)
+		reused, err := r.Create(context.Background(), replay)
+		require.NoError(t, err)
+		require.True(t, reused.Existing, "第 %d 次失败后占位必须仍指向原会话", attempt)
+		require.Equal(t, created.Session.ID, reused.Session.ID, "第 %d 次失败后不得新建会话", attempt)
+		require.Equal(t, 1, r.ActiveCount(), "第 %d 次重放不得增加占位", attempt)
 	}
 
 	// 达到上限:强制释放,会话按已终止结算。

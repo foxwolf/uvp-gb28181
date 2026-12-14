@@ -328,7 +328,10 @@ func mapPlaybackServiceError(err error) (int, string, string, string) {
 	}
 	switch {
 	case errors.Is(err, gbplayback.ErrPlaybackBusy):
-		return http.StatusTooManyRequests, playbackBusy, "busy", "当前通道已有回放会话"
+		// 同通道已允许并存多路，这里不再是「通道被占」，而是「同一请求键被拿去
+		// 建了另一路」。仍用 429 让前端沿用原有的退避等待（旧会话正在拆除时，
+		// 同键重试可能成功），但文案必须指向真实原因。
+		return http.StatusTooManyRequests, playbackBusy, "busy", "该请求已对应另一路回放会话，请刷新后重试"
 	case errors.Is(err, gbplayback.ErrPlaybackNotFound):
 		return http.StatusNotFound, playbackNotFound, "not_found", "回放会话不存在"
 	case errors.Is(err, gbplayback.ErrInvalidSession), errors.Is(err, gbplayback.ErrInvalidTransition):

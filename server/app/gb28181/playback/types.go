@@ -8,8 +8,12 @@ import (
 )
 
 var (
-	ErrPlaybackNotFound         = errors.New("playback session not found")
-	ErrPlaybackBusy             = errors.New("playback session already active")
+	ErrPlaybackNotFound = errors.New("playback session not found")
+	// ErrPlaybackBusy 现在**不再表示「通道被占」**：同一通道已允许并存多路。
+	// 它只在一种情况下出现——同一个 Idempotency-Key（或同一段参数）被用于
+	// 请求内容不一致的另一次创建，也就是客户端拿同一个逻辑请求去建不同的流。
+	// 这类冲突重试无意义，必须由调用方换键或刷新。
+	ErrPlaybackBusy             = errors.New("playback request conflicts with an existing session")
 	ErrRegistryClosed           = errors.New("playback registry closed")
 	ErrInvalidTransition        = errors.New("invalid playback state transition")
 	ErrPlaybackRangeUnsupported = errors.New("playback device adapter cannot enforce Range")
@@ -158,14 +162,6 @@ type RegistryConfig struct {
 	TerminalTTL time.Duration
 	// Metrics 可选。仅用于观测重试耗尽后的强制释放,不影响清理语义。
 	Metrics *Metrics
-	// MaxSessionsPerChannel 是同一 (OwnerID, ChannelID) 允许并存的活跃会话上限。
-	//
-	// 默认 1 = 历史行为（同一通道同一时刻只放行一路回放/下载），>1 用于探测
-	// **设备侧**能否同时扛多路历史流：平台不再用 429 提前挡掉第二路，让设备
-	// 自己表态（拒绝 INVITE ⇒ invite 阶段失败；只推一路 ⇒ 另一路 media_wait
-	// 超时）。⛔ 上限本身必须保留：没有上限时前端多点两下就会对同一台设备并发
-	// 打 INVITE，信令和收流端口都会失控。
-	MaxSessionsPerChannel int
 }
 
 func (s Session) clone() *Session {

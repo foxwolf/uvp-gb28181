@@ -1072,16 +1072,19 @@ func (s *Service) cursorOf(task *gbmodels.GbRecordCacheTask) time.Time {
 	return task.StartTime
 }
 
-// cacheOwnerNamespace 把缓存任务与「用户在回放页开的会话」分到不同槽位。
+// cacheOwnerNamespace 把缓存任务与「用户在回放页开的会话」分到不同 owner 命名空间。
 //
-// ⛔ 回放页建会话用的 owner 是登录用户 ID（如 "1"），而 playback registry 的
-// 排他键是 (owner, channel)：缓存任务若复用同一个 ID，就等于和用户自己正在看
-// 的那路回放抢同一个槽位 —— 点「缓存到服务器」必然吃 429「当前通道已有回放会话」
-// （实测：任务 created 17:00:47 → finished 17:00:48，stream/session_id 全空，
-// 一次会话都没建成）。加前缀后两者各占各的槽位，「边看回放边缓存」在平台侧成立。
+// 历史背景：这段前缀是 2026-10 加的，当时 playback registry 的排他键是
+// (owner, channel) 的一对一占位，缓存任务若复用用户 ID 就会和自己正在看的那路
+// 抢同一个槽位 ⇒ 点「缓存到服务器」必吃 429（实测任务 created 17:00:47 →
+// finished 17:00:48，一次会话都没建成）。
 //
-// ⚠️ 这只解除**平台自己加**的互斥；设备能否同时扛两路历史流是另一回事，
-// 需要实测（失败时设备侧表现为某一路收不到 RTP 或会话被设备拒绝）。
+// ⭐ 2026-12-14 起同通道已不互斥（registry 放开），前缀不再是「避免抢槽位」的
+// 必需品；保留它仍然有价值：缓存会话在审计/指标里能和用户手动回放区分开，且
+// 「同段复用」只在同一 owner 内成立，缓存不会误认用户那一路。
+//
+// ⚠️ 设备能否同时扛多路历史流始终是设备侧的事，与这个前缀无关（失败时表现为
+// 某一路收不到 RTP 或 INVITE 被拒）。
 const cacheOwnerNamespace = "record-cache:"
 
 func (s *Service) ownerIDOf(task *gbmodels.GbRecordCacheTask) string {
@@ -1180,7 +1183,7 @@ func describePlaybackError(err error) string {
 	}
 	switch {
 	case errors.Is(err, gbplayback.ErrPlaybackBusy):
-		return "当前通道已有回放会话"
+		return "该请求已对应另一路回放会话，请重试"
 	case errors.Is(err, gbplayback.ErrPlaybackNotFound):
 		return "回放会话不存在"
 	default:

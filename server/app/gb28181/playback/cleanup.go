@@ -37,8 +37,9 @@ func (CleanupRunner) Run(ctx context.Context, resources CleanupResources) error 
 //  1. 先解除"必须收到设备确认"的前置条件(资源支持时);
 //  2. 三个阶段各自执行,不再用前一阶段的失败短路后面的阶段。
 //
-// 此时"保留绑定换安全重试"已经没有意义:继续等待只会把通道的占位永久锁死
-// (对外固定 429「当前通道已有回放会话」),并让清扫器持续向设备灌信令。
+// 此时"保留绑定换安全重试"已经没有意义:继续等待只会把这条会话的占位永久
+// 锁在 stopping(放开通道互斥后不再是 429，而是同段重放一直命中这条拆不掉的
+// 会话),并让清扫器持续向设备灌信令。
 func (CleanupRunner) RunAbandoned(ctx context.Context, resources CleanupResources) error {
 	if resources == nil {
 		return nil

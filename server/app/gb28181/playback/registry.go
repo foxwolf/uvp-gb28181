@@ -32,10 +32,13 @@ const (
 	//
 	// 清理失败时保留绑定、只有结算后才置终态并释放占位,这是刻意的 fail-closed
 	// 设计(《T13 keep failed cleanup pending and retryable》),目的是让拆除可以
-	// 安全重试。但设备不一定应答 BYE/TEARDOWN:没有上限时该通道的占位会被永久
-	// 占用(对外固定 429「当前通道已有回放会话」),清扫器还会按秒重入拆除并
-	// 持续向设备灌信令。超过本上限后按"平台侧资源必须释放"处理,设备侧未确认
-	// 只作为审计信息保留在会话的 EndReason 里。
+	// 安全重试。但设备不一定应答 BYE/TEARDOWN:没有上限时该会话的占位会被永久
+	// 占用(ActiveCount 不回落,同一段重放会一直复用这条拆不掉的会话),清扫器
+	// 还会按秒重入拆除并持续向设备灌信令。超过本上限后按"平台侧资源必须释放"
+	// 处理,设备侧未确认只作为审计信息保留在会话的 EndReason 里。
+	//
+	// ⚠️ 2026-12-14 起同通道已不再互斥，「占位残留」不再表现为 429，而是这条
+	// 会话本身永远停在 stopping、重放一直命中它。
 	playbackCleanupAttemptLimit = 5
 )
 
@@ -94,8 +97,6 @@ type Registry struct {
 	cleanup         CleanupRunner
 	metrics         *Metrics
 	closeCall       *cleanupCall
-	// maxPerScope 是同一 (OwnerID, ChannelID) 允许并存的活跃会话数，默认 1。
-	maxPerScope int
 }
 
 func NewRegistry(config RegistryConfig) *Registry {
@@ -115,15 +116,11 @@ func NewRegistry(config RegistryConfig) *Registry {
 	if terminalTTL <= 0 {
 		terminalTTL = defaultTerminalTTL
 	}
-	maxPerScope := config.MaxSessionsPerChannel
-	if maxPerScope <= 0 {
-		maxPerScope = 1
-	}
 	return &Registry{
 		now: now, idleTimeout: idle, maxSession: maxSession, terminalTTL: terminalTTL,
 		sessions:      make(map[string]*sessionRecord),
 		activeByScope: make(map[string]map[string]struct{}), idempotentByKey: make(map[string]string),
-		metrics: config.Metrics, maxPerScope: maxPerScope,
+		metrics: config.Metrics,
 	}
 }
 
@@ -183,9 +180,14 @@ func (r *Registry) Create(ctx context.Context, request CreateRequest) (CreateRes
 		}
 	}
 	scope := scopeKey(request.OwnerID, request.ChannelID)
+	// 同一 (owner, channel) 不再互斥：同一通道可以并存任意多路（不同时间段、
+	// 不同录像选择器、回放与下载都各占一路）。是否真的能同时出流由**设备侧**
+	// 应答决定，平台不再用 429 提前替设备拒绝 —— 设备拒绝会落到 invite 阶段，
+	// 只推一路则另一路 media_wait 超时，两种情况都能被前端和日志区分。
+	//
+	// 集合保留的唯一用途是「同一段重复请求复用已有会话」：两个标签页看同一段
+	// 本质是同一条流，再开一路纯属浪费设备能力。
 	if active := r.activeByScope[scope]; len(active) > 0 {
-		// 同一段重复请求（参数完全一致）仍然复用已有会话：两个标签页看同一段
-		// 本质是同一条流，复用比再开一路更省设备。
 		for activeID := range active {
 			record := r.sessions[activeID]
 			if record == nil {
@@ -202,11 +204,6 @@ func (r *Registry) Create(ctx context.Context, request CreateRequest) (CreateRes
 				}
 				return CreateResult{Session: existing, Existing: true}, nil
 			}
-		}
-		// 并列上限：默认 1 ⇒ 与历史行为一致（同通道只放行一路）。调大后平台
-		// 不再替设备做决定，第二路是否建得起来由设备侧应答决定。
-		if r.liveCountLocked(scope) >= r.maxPerScope {
-			return CreateResult{}, ErrPlaybackBusy
 		}
 	}
 	id, err := newSessionID()
@@ -351,8 +348,9 @@ func (r *Registry) Touch(id string, at time.Time) error {
 		// 会话已进入"绑定保留、等待重试拆除"的中间态,唯一能推进它的是清扫器,
 		// 而清扫器的闸门是 nextCleanupAt/backoff。此时若继续续租 IdleDeadline,
 		// 前端的状态轮询(该页面每 800ms 一次 GET,每个 GET 都会走到这里)就会
-		// 把清扫器永久挡在门外 —— 实测表现为该通道一直 429「当前通道已有回放
-		// 会话」,直到进程重启。待拆除态因此不接受续租。
+		// 把清扫器永久挡在门外 —— 拆除重试永远走不到，占位也就永远不释放
+		// (放开通道互斥前表现为该通道一直 429，之后表现为这条会话一直停在
+		// stopping 且同段重放一直命中它)。待拆除态因此不接受续租。
 		return nil
 	}
 	record.session.LastActivityAt = at
@@ -426,28 +424,6 @@ func (r *Registry) FinalizeContextOnce(ctx context.Context, id string, terminal 
 		return false, ErrPlaybackNotFound
 	}
 	return r.stopRecord(ctx, record, reason, terminal)
-}
-
-// liveCountLocked 统计某 scope 下**非终态**会话数。调用方必须持有 r.mu。
-//
-// 集合里理论上只留非终态会话（终态结算后 removeActive 会摘掉），但拆除失败
-// 保留绑定的中间态（StateStopping）也算占用，所以按会话真实状态计数，避免
-// 残留项把额度吃掉。锁序与 Create 一致：r.mu → record.mu。
-func (r *Registry) liveCountLocked(scope string) int {
-	live := 0
-	for id := range r.activeByScope[scope] {
-		record := r.sessions[id]
-		if record == nil {
-			continue
-		}
-		record.mu.Lock()
-		terminal := record.session.State.IsTerminal()
-		record.mu.Unlock()
-		if !terminal {
-			live++
-		}
-	}
-	return live
 }
 
 func (r *Registry) removeActive(session Session) {

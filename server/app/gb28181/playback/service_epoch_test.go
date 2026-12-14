@@ -107,8 +107,12 @@ func TestPlaybackRegistryIdempotencyBindsAuthorizationIdentity(t *testing.T) {
 			_, err = r.Create(context.Background(), req)
 			require.ErrorIs(t, err, ErrPlaybackBusy)
 			req.IdempotencyKey = "different-key"
-			_, err = r.Create(context.Background(), req)
-			require.ErrorIs(t, err, ErrPlaybackBusy, "active-scope reuse must also compare the identity")
+			// 换键后不再撞幂等冲突；同通道已不互斥，所以身份不同的请求会新建
+			// 一路独立会话。这里守的是**不得把不同身份误判成同一路复用**。
+			fresh, err := r.Create(context.Background(), req)
+			require.NoError(t, err)
+			require.False(t, fresh.Existing, "active-scope reuse must also compare the identity")
+			require.NotEqual(t, created.Session.ID, fresh.Session.ID)
 			reused, err := r.Create(context.Background(), original)
 			require.NoError(t, err)
 			require.True(t, reused.Existing)

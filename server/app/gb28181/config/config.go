@@ -66,9 +66,6 @@ const (
 	DefaultPlaybackMediaWaitSec          = 15
 	DefaultPlaybackIdleTimeoutSec        = 60
 	DefaultPlaybackMaxSessionSec         = 86400
-	// DefaultPlaybackMaxSessionsPerChannel 保持「同一通道同一时刻只放行一路」的
-	// 历史行为。调大只解除**平台自身**的排他，用于探测设备能否同时推多路历史流。
-	DefaultPlaybackMaxSessionsPerChannel = 1
 	DefaultSIPCommandTimeoutSec          = 10
 	DefaultChannelStreamTransport        = "TCP-Passive"
 	DefaultPlaybackProtocol              = "ws-flv"
@@ -89,17 +86,14 @@ const (
 	DefaultSIPUDPRecvBufferKB = 4096
 	MaxSIPUDPRecvBufferKB     = 65536
 
-	MaxRecordQueryTimeoutSec = 300
-	MaxRecordQueryRangeHours = 168
-	MaxRecordQueryActive     = 1024
-	MaxRecordsPerQuery       = 100000
-	MaxResultTTLSec          = 86400
-	MaxMediaWaitSec          = 120
-	MaxPlaybackIdleSec       = 3600
-	MaxPlaybackSessionSec    = 86400
-	// MaxPlaybackSessionsPerChannel 上限只防误配写成天文数字（真实设备连 2 路
-	// 历史流都很少扛得住），不是「推荐值」。
-	MaxPlaybackSessionsPerChannel      = 4
+	MaxRecordQueryTimeoutSec           = 300
+	MaxRecordQueryRangeHours           = 168
+	MaxRecordQueryActive               = 1024
+	MaxRecordsPerQuery                 = 100000
+	MaxResultTTLSec                    = 86400
+	MaxMediaWaitSec                    = 120
+	MaxPlaybackIdleSec                 = 3600
+	MaxPlaybackSessionSec              = 86400
 	MaxSIPCommandTimeoutSec            = 300
 	DefaultRecordCacheTailToleranceSec = 2
 	MinRecordCacheTailToleranceSec     = 0
@@ -837,9 +831,6 @@ type PlaybackConfig struct {
 	MediaWaitSec   int
 	IdleTimeoutSec int
 	MaxSessionSec  int
-	// MaxSessionsPerChannel 是同一用户同一通道允许并存的回放会话数，默认 1。
-	// >1 = 解除平台侧「同通道只放行一路」的排他，交给设备自己表态。
-	MaxSessionsPerChannel int
 }
 
 func (c PlaybackConfig) MediaWait() time.Duration {
@@ -1107,10 +1098,9 @@ func loadFrom(c valueSource) (Config, error) {
 			ResultTTLSec:       intValue(c, "gb28181.record_query.result_ttl_sec", DefaultRecordQueryResultTTLSec),
 		},
 		Playback: PlaybackConfig{
-			MediaWaitSec:          intValue(c, "gb28181.playback.media_wait_sec", DefaultPlaybackMediaWaitSec),
-			IdleTimeoutSec:        intValue(c, "gb28181.playback.idle_timeout_sec", DefaultPlaybackIdleTimeoutSec),
-			MaxSessionSec:         intValue(c, "gb28181.playback.max_session_sec", DefaultPlaybackMaxSessionSec),
-			MaxSessionsPerChannel: intValue(c, "gb28181.playback.max_sessions_per_channel", DefaultPlaybackMaxSessionsPerChannel),
+			MediaWaitSec:   intValue(c, "gb28181.playback.media_wait_sec", DefaultPlaybackMediaWaitSec),
+			IdleTimeoutSec: intValue(c, "gb28181.playback.idle_timeout_sec", DefaultPlaybackIdleTimeoutSec),
+			MaxSessionSec:  intValue(c, "gb28181.playback.max_session_sec", DefaultPlaybackMaxSessionSec),
 		},
 	}
 	if err := validateRecordRuntimeConfig(&cfg, c.GetInt("httpserver.handler_timeout")); err != nil {
@@ -1152,7 +1142,6 @@ func validateRecordRuntimeConfig(cfg *Config, handlerTimeoutSec int) error {
 		{"gb28181.playback.media_wait_sec", cfg.Playback.MediaWaitSec, MaxMediaWaitSec},
 		{"gb28181.playback.idle_timeout_sec", cfg.Playback.IdleTimeoutSec, MaxPlaybackIdleSec},
 		{"gb28181.playback.max_session_sec", cfg.Playback.MaxSessionSec, MaxPlaybackSessionSec},
-		{"gb28181.playback.max_sessions_per_channel", cfg.Playback.MaxSessionsPerChannel, MaxPlaybackSessionsPerChannel},
 	}
 	for _, check := range checks {
 		if err := bounded(check.key, check.value, check.max); err != nil {

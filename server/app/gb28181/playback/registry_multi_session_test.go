@@ -2,96 +2,106 @@ package playback
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 )
 
-// 调大 max_sessions_per_channel 后，同一 (owner, channel) 允许并存多路；
-// 超过配置上限仍然 ErrPlaybackBusy；额度随会话终止回补。
+// 同一 (owner, channel) 不再互斥：任意多路不同时间段的会话可以并存。
 //
-// 这条守住的是「解除平台排他」的边界：**不是**取消限制，而是把上限变成
-// 可配置。默认 1 时行为必须与历史完全一致（由既有
-// TestRegistryCreateIsIdempotentAndScopesActiveSession 守）。
-func TestRegistryAllowsConfiguredSessionsPerChannel(t *testing.T) {
+// 平台不再替设备做决定（设备拒绝会落到 invite / media_wait 阶段），这里守的是
+// 「平台侧确实不再拦第二路」，以及唯一保留的复用分支仍然有效。
+func TestRegistryAllowsConcurrentSessionsOnSameChannel(t *testing.T) {
 	now := time.Unix(1700000000, 0)
-	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }, MaxSessionsPerChannel: 2})
+	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }})
+	ctx := context.Background()
+
+	segments := []time.Time{now, now.Add(time.Hour), now.Add(2 * time.Hour), now.Add(3 * time.Hour)}
+	ids := make(map[string]struct{}, len(segments))
+	for index, start := range segments {
+		created, err := r.Create(ctx, playbackRequest(start, "u1", "c1", "seg"+string(rune('0'+index))))
+		if err != nil {
+			t.Fatalf("第 %d 路应成功（同通道不再互斥）: %v", index+1, err)
+		}
+		if created.Existing {
+			t.Fatalf("第 %d 路必须是新会话, got %+v", index+1, created)
+		}
+		ids[created.Session.ID] = struct{}{}
+	}
+	if len(ids) != len(segments) {
+		t.Fatalf("四路会话 ID 必须互不相同, got %d 个", len(ids))
+	}
+	if got := r.ActiveCount(); got != len(segments) {
+		t.Fatalf("ActiveCount 必须按会话计数, got %d", got)
+	}
+
+	// 同一段（参数完全一致）仍然复用已有会话：再开一路纯属浪费设备能力。
+	replay := playbackRequest(now, "u1", "c1", "seg0")
+	replay.IdempotencyKey = "idem-replay"
+	reused, err := r.Create(ctx, replay)
+	if err != nil || !reused.Existing {
+		t.Fatalf("同段应复用已有会话: reused=%+v err=%v", reused, err)
+	}
+	if got := r.ActiveCount(); got != len(segments) {
+		t.Fatalf("复用不得增加会话数, got %d", got)
+	}
+}
+
+// 会话终止后必须从占位集合里摘干净：残留会让同一段重放走错分支。
+func TestRegistryReleasesScopeOnStop(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }})
 	ctx := context.Background()
 
 	first, err := r.Create(ctx, playbackRequest(now, "u1", "c1", "seg1"))
 	if err != nil {
-		t.Fatalf("第一路应成功: %v", err)
+		t.Fatal(err)
 	}
 	second, err := r.Create(ctx, playbackRequest(now.Add(time.Hour), "u1", "c1", "seg2"))
 	if err != nil {
-		t.Fatalf("上限 2 时第二路应成功: %v", err)
+		t.Fatal(err)
 	}
-	if second.Existing || second.Session.ID == first.Session.ID {
-		t.Fatalf("第二路必须是独立会话: first=%s second=%+v", first.Session.ID, second)
-	}
-	if got := r.ActiveCount(); got != 2 {
-		t.Fatalf("ActiveCount 必须按会话计数, got %d", got)
-	}
-
-	// 同段重复请求（参数一致、幂等键不同）复用已有会话，不额外占额度。
-	replay := playbackRequest(now, "u1", "c1", "seg1")
-	replay.IdempotencyKey = "idem-replay"
-	reused, err := r.Create(ctx, replay)
-	if err != nil || !reused.Existing || reused.Session.ID != first.Session.ID {
-		t.Fatalf("同段应复用第一路: reused=%+v err=%v", reused, err)
-	}
-	if got := r.ActiveCount(); got != 2 {
-		t.Fatalf("复用不得增加会话数, got %d", got)
-	}
-
-	// 第三路超上限。
-	if _, err := r.Create(ctx, playbackRequest(now.Add(2*time.Hour), "u1", "c1", "seg3")); !errors.Is(err, ErrPlaybackBusy) {
-		t.Fatalf("超过上限必须是 ErrPlaybackBusy, got %v", err)
-	}
-
-	// 停掉一路后额度回补，第三路可以建起来。
 	if err := r.Stop(ctx, first.Session.ID, "user stop"); err != nil {
 		t.Fatalf("停止第一路失败: %v", err)
 	}
 	if got := r.ActiveCount(); got != 1 {
-		t.Fatalf("终止后额度必须释放, got %d", got)
+		t.Fatalf("停止一路后 ActiveCount 应为 1, got %d", got)
 	}
-	third, err := r.Create(ctx, playbackRequest(now.Add(2*time.Hour), "u1", "c1", "seg3"))
-	if err != nil || third.Existing {
-		t.Fatalf("额度回补后第三路应成功: third=%+v err=%v", third, err)
+	// 停掉的那段可以重新开，且是新会话（旧记录已进终态）。
+	again, err := r.Create(ctx, playbackRequest(now, "u1", "c1", "seg1"))
+	if err != nil || again.Existing || again.Session.ID == first.Session.ID {
+		t.Fatalf("终止后同段应能重新建立: again=%+v err=%v", again, err)
 	}
-
-	// 全部拆掉后占位集合必须清干净（残留会让通道永久 429）。
-	for _, id := range []string{second.Session.ID, third.Session.ID} {
-		if err := r.Stop(ctx, id, "user stop"); err != nil {
-			t.Fatalf("停止会话 %s 失败: %v", id, err)
-		}
+	if err := r.Stop(ctx, second.Session.ID, "user stop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(ctx, again.Session.ID, "user stop"); err != nil {
+		t.Fatal(err)
 	}
 	if got := r.ActiveCount(); got != 0 {
 		t.Fatalf("全部终止后 ActiveCount 必须为 0, got %d", got)
 	}
 }
 
-// 上限只作用于「同一用户 + 同一通道」：换个通道或换个用户都不受它约束。
-func TestRegistryPerChannelLimitIsScopedToOwnerAndChannel(t *testing.T) {
+// 复用只在同一 (owner, channel) 内成立：换用户/换通道即使段相同也不许串会话。
+func TestRegistryReuseIsScopedToOwnerAndChannel(t *testing.T) {
 	now := time.Unix(1700000000, 0)
-	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }, MaxSessionsPerChannel: 2})
+	r := NewRegistry(RegistryConfig{Now: func() time.Time { return now }})
 	ctx := context.Background()
 
+	base, err := r.Create(ctx, playbackRequest(now, "u1", "c1", "seg"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, request := range []CreateRequest{
-		playbackRequest(now, "u1", "c1", "a"),
-		playbackRequest(now.Add(time.Hour), "u1", "c1", "b"),
-		playbackRequest(now, "u1", "c2", "c"), // 换通道
-		playbackRequest(now, "u2", "c1", "d"), // 换用户
+		playbackRequest(now, "u2", "c1", "seg"), // 换用户
+		playbackRequest(now, "u1", "c2", "seg"), // 换通道
 	} {
-		if _, err := r.Create(ctx, request); err != nil {
-			t.Fatalf("不同 scope 不应互相占用额度: %+v err=%v", request, err)
+		created, err := r.Create(ctx, request)
+		if err != nil {
+			t.Fatalf("不同 scope 应独立建会话: %+v err=%v", request, err)
 		}
-	}
-	if got := r.ActiveCount(); got != 4 {
-		t.Fatalf("四路分属不同 scope, ActiveCount 应为 4, got %d", got)
-	}
-	if _, err := r.Create(ctx, playbackRequest(now.Add(2*time.Hour), "u1", "c1", "e")); !errors.Is(err, ErrPlaybackBusy) {
-		t.Fatalf("u1/c1 已达上限 2, 第三路必须 busy, got %v", err)
+		if created.Existing || created.Session.ID == base.Session.ID {
+			t.Fatalf("不同 scope 不得复用他人会话: %+v", created)
+		}
 	}
 }
