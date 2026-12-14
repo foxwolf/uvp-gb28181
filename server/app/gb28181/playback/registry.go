@@ -89,11 +89,13 @@ type Registry struct {
 	maxSession      time.Duration
 	terminalTTL     time.Duration
 	sessions        map[string]*sessionRecord
-	activeByScope   map[string]string
+	activeByScope   map[string]map[string]struct{}
 	idempotentByKey map[string]string
 	cleanup         CleanupRunner
 	metrics         *Metrics
 	closeCall       *cleanupCall
+	// maxPerScope 是同一 (OwnerID, ChannelID) 允许并存的活跃会话数，默认 1。
+	maxPerScope int
 }
 
 func NewRegistry(config RegistryConfig) *Registry {
@@ -113,11 +115,15 @@ func NewRegistry(config RegistryConfig) *Registry {
 	if terminalTTL <= 0 {
 		terminalTTL = defaultTerminalTTL
 	}
+	maxPerScope := config.MaxSessionsPerChannel
+	if maxPerScope <= 0 {
+		maxPerScope = 1
+	}
 	return &Registry{
 		now: now, idleTimeout: idle, maxSession: maxSession, terminalTTL: terminalTTL,
 		sessions:      make(map[string]*sessionRecord),
-		activeByScope: make(map[string]string), idempotentByKey: make(map[string]string),
-		metrics: config.Metrics,
+		activeByScope: make(map[string]map[string]struct{}), idempotentByKey: make(map[string]string),
+		metrics: config.Metrics, maxPerScope: maxPerScope,
 	}
 }
 
@@ -177,21 +183,31 @@ func (r *Registry) Create(ctx context.Context, request CreateRequest) (CreateRes
 		}
 	}
 	scope := scopeKey(request.OwnerID, request.ChannelID)
-	if activeID := r.activeByScope[scope]; activeID != "" {
-		if record := r.sessions[activeID]; record != nil {
+	if active := r.activeByScope[scope]; len(active) > 0 {
+		// 同一段重复请求（参数完全一致）仍然复用已有会话：两个标签页看同一段
+		// 本质是同一条流，复用比再开一路更省设备。
+		for activeID := range active {
+			record := r.sessions[activeID]
+			if record == nil {
+				continue
+			}
 			record.mu.Lock()
-			active := record.session.clone()
+			existing := record.session.clone()
 			record.mu.Unlock()
-			if !active.State.IsTerminal() && active.Authorization == request.Authorization && active.DeviceID == request.DeviceID && active.Mode == request.Mode &&
-				active.RecordingURI == request.RecordingURI && active.DownloadSpeed == request.DownloadSpeed &&
-				active.SegmentStart.Equal(request.SegmentStart) && active.SegmentEnd.Equal(request.SegmentEnd) {
+			if !existing.State.IsTerminal() && existing.Authorization == request.Authorization && existing.DeviceID == request.DeviceID && existing.Mode == request.Mode &&
+				existing.RecordingURI == request.RecordingURI && existing.DownloadSpeed == request.DownloadSpeed &&
+				existing.SegmentStart.Equal(request.SegmentStart) && existing.SegmentEnd.Equal(request.SegmentEnd) {
 				if request.IdempotencyKey != "" {
 					r.idempotentByKey[idempotencyKey(request.OwnerID, request.ChannelID, request.IdempotencyKey)] = activeID
 				}
-				return CreateResult{Session: active, Existing: true}, nil
+				return CreateResult{Session: existing, Existing: true}, nil
 			}
 		}
-		return CreateResult{}, ErrPlaybackBusy
+		// 并列上限：默认 1 ⇒ 与历史行为一致（同通道只放行一路）。调大后平台
+		// 不再替设备做决定，第二路是否建得起来由设备侧应答决定。
+		if r.liveCountLocked(scope) >= r.maxPerScope {
+			return CreateResult{}, ErrPlaybackBusy
+		}
 	}
 	id, err := newSessionID()
 	if err != nil {
@@ -212,7 +228,10 @@ func (r *Registry) Create(ctx context.Context, request CreateRequest) (CreateRes
 		IdleDeadline: idleDeadline, Deadline: now.Add(r.maxSession), Resources: request.Resources, BeforeCleanup: request.BeforeCleanup}
 	record := &sessionRecord{session: session}
 	r.sessions[id] = record
-	r.activeByScope[scope] = id
+	if r.activeByScope[scope] == nil {
+		r.activeByScope[scope] = make(map[string]struct{}, 1)
+	}
+	r.activeByScope[scope][id] = struct{}{}
 	if request.IdempotencyKey != "" {
 		r.idempotentByKey[idempotencyKey(request.OwnerID, request.ChannelID, request.IdempotencyKey)] = id
 	}
@@ -409,11 +428,37 @@ func (r *Registry) FinalizeContextOnce(ctx context.Context, id string, terminal 
 	return r.stopRecord(ctx, record, reason, terminal)
 }
 
+// liveCountLocked 统计某 scope 下**非终态**会话数。调用方必须持有 r.mu。
+//
+// 集合里理论上只留非终态会话（终态结算后 removeActive 会摘掉），但拆除失败
+// 保留绑定的中间态（StateStopping）也算占用，所以按会话真实状态计数，避免
+// 残留项把额度吃掉。锁序与 Create 一致：r.mu → record.mu。
+func (r *Registry) liveCountLocked(scope string) int {
+	live := 0
+	for id := range r.activeByScope[scope] {
+		record := r.sessions[id]
+		if record == nil {
+			continue
+		}
+		record.mu.Lock()
+		terminal := record.session.State.IsTerminal()
+		record.mu.Unlock()
+		if !terminal {
+			live++
+		}
+	}
+	return live
+}
+
 func (r *Registry) removeActive(session Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.activeByScope[scopeKey(session.OwnerID, session.ChannelID)] == session.ID {
-		delete(r.activeByScope, scopeKey(session.OwnerID, session.ChannelID))
+	scope := scopeKey(session.OwnerID, session.ChannelID)
+	if active := r.activeByScope[scope]; active != nil {
+		delete(active, session.ID)
+		if len(active) == 0 {
+			delete(r.activeByScope, scope)
+		}
 	}
 	for key, id := range r.idempotentByKey {
 		if id == session.ID {
@@ -642,7 +687,7 @@ func (r *Registry) CloseOnce(ctx context.Context) (int, error) {
 	r.mu.Lock()
 	if result == nil {
 		r.sessions = make(map[string]*sessionRecord)
-		r.activeByScope = make(map[string]string)
+		r.activeByScope = make(map[string]map[string]struct{})
 		r.idempotentByKey = make(map[string]string)
 	}
 	call.err = result
@@ -655,7 +700,13 @@ func (r *Registry) CloseOnce(ctx context.Context) (int, error) {
 func (r *Registry) ActiveCount() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return len(r.activeByScope)
+	// 一个 scope 现在可挂多路会话，不能再拿 len(activeByScope) 当会话数
+	// （调大 max_sessions_per_channel 后那个值会偏小）。
+	active := 0
+	for _, ids := range r.activeByScope {
+		active += len(ids)
+	}
+	return active
 }
 
 func (r *Registry) Size() int {

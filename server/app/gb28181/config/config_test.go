@@ -434,6 +434,7 @@ func TestRecordRuntimeConfigCustomValues(t *testing.T) {
 		"gb28181.playback.media_wait_sec":            5,
 		"gb28181.playback.idle_timeout_sec":          30,
 		"gb28181.playback.max_session_sec":           3600,
+		"gb28181.playback.max_sessions_per_channel":  2,
 		"httpserver.handler_timeout":                 30,
 	}
 	ints := make(map[string]int, len(values))
@@ -457,7 +458,8 @@ func TestRecordRuntimeConfigCustomValues(t *testing.T) {
 		t.Fatalf("时区覆盖值未保留: %v", cfg.RecordQuery.Location)
 	}
 	if cfg.Playback.MediaWaitSec != 5 ||
-		cfg.Playback.IdleTimeoutSec != 30 || cfg.Playback.MaxSessionSec != 3600 {
+		cfg.Playback.IdleTimeoutSec != 30 || cfg.Playback.MaxSessionSec != 3600 ||
+		cfg.Playback.MaxSessionsPerChannel != 2 {
 		t.Fatalf("回放覆盖值未保留: %+v", cfg.Playback)
 	}
 }
@@ -478,6 +480,8 @@ func TestRecordRuntimeConfigRejectsInvalidValues(t *testing.T) {
 		{name: "空闲超时超限", key: "gb28181.playback.idle_timeout_sec", value: MaxPlaybackIdleSec + 1},
 		{name: "会话上限为零", key: "gb28181.playback.max_session_sec", value: 0},
 		{name: "会话时长超限", key: "gb28181.playback.max_session_sec", value: MaxPlaybackSessionSec + 1},
+		{name: "通道并发回放为零", key: "gb28181.playback.max_sessions_per_channel", value: 0},
+		{name: "通道并发回放超限", key: "gb28181.playback.max_sessions_per_channel", value: MaxPlaybackSessionsPerChannel + 1},
 	}
 
 	for _, tt := range tests {
