@@ -159,6 +159,35 @@ describe("通道配置工作区", () => {
     wrapper.unmount();
   });
 
+  it("按当前接入版本提前提示抓拍不可用，不影响其他配置", async () => {
+    api.getChannelDeviceConfigs.mockResolvedValue({ code: 0, data: { registeredVersion: "2016", list: [] } });
+    const wrapper = mountWorkspace();
+    await flushPromises();
+    const nav = wrapper.get("[data-testid='channel-nav-snapshot']");
+    expect(nav.text()).toContain("不支持");
+    await nav.trigger("click");
+    expect(wrapper.text()).toContain("GB/T 28181-2016");
+    expect(wrapper.text()).toContain("GB/T 28181-2022");
+    expect(wrapper.find("[data-testid='snapshot-submit']").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='channel-nav-record-plan']").text()).not.toContain("不支持");
+    wrapper.unmount();
+  });
+
+  it("仅有抓拍权限时按服务端明确的版本限制提示，不重复报错", async () => {
+    api.createDeviceSnapshotSession.mockRejectedValueOnce({
+      message: "Request failed with status code 409",
+      response: { status: 409, data: { message: "图像抓拍配置仅支持 GB/T 28181-2022 设备" } }
+    });
+    const wrapper = mountWorkspace({ canRead: false });
+    await wrapper.get("[data-testid='snapshot-submit']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='channel-nav-snapshot']").text()).toContain("不支持");
+    expect(wrapper.text()).toContain("GB/T 28181-2022");
+    expect(wrapper.text()).not.toMatch(/409|下发失败|Request failed|28181-2016/);
+    expect(wrapper.find("[data-testid='snapshot-submit']").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("抓拍接收结果在配置和抓拍之间切换后仍保留", async () => {
     const session = { sessionId: "snap-1", state: "completed", receivedCount: 1, snapNum: 1, files: [] };
     api.createDeviceSnapshotSession.mockResolvedValue({ code: 0, data: session });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Message, Modal } from "@arco-design/web-vue";
+import { Empty as AEmpty, Message, Modal } from "@arco-design/web-vue";
 import {
   Activity,
   Bell,
@@ -68,7 +68,16 @@ const configKey = ref("record-plan");
 const snapshotVisited = ref(false);
 const drawer = ref<InstanceType<typeof DeviceConfigDrawer> | null>(null);
 const storageHint = ref<string>("");
-const hints = computed<Record<string, string>>(() => ({ ...drawer.value?.groupHints, storage: storageHint.value }));
+// 仅抓拍接口对接入版本有硬性要求，其他配置仍以各自的回读结果为准。
+const snapshotRejected = ref(false);
+const snapshotUnavailable = computed(
+  () => props.canSnapshot && (drawer.value?.registeredVersion === "2016" || snapshotRejected.value)
+);
+const hints = computed<Record<string, string>>(() => ({
+  ...drawer.value?.groupHints,
+  storage: storageHint.value,
+  snapshot: snapshotUnavailable.value ? "不支持" : ""
+}));
 const hintIcons: Record<string, typeof Clock3> = { 超时: Clock3, 不支持: CircleSlash, 未装卡: HardDrive, 只读: LockKeyhole };
 watch(
   activeKey,
@@ -184,7 +193,9 @@ defineExpose({ beforeLeave, dirtyCount, busy });
             {{ drawer?.reading ? "读取中…" : "重新读取" }}
           </a-button>
         </div>
-        <p v-else-if="activeItem.description">{{ activeItem.description }}</p>
+        <p v-else-if="activeItem.description && !(activeKey === 'snapshot' && snapshotUnavailable)">
+          {{ activeItem.description }}
+        </p>
       </header>
       <div v-if="canRead" v-show="isConfig" class="channel-workspace-editor">
         <DeviceConfigDrawer
@@ -205,13 +216,22 @@ defineExpose({ beforeLeave, dirtyCount, busy });
         />
       </div>
       <div v-show="!isConfig" class="channel-workspace-facts">
+        <a-empty v-if="activeKey === 'snapshot' && snapshotUnavailable" class="snapshot-unavailable" role="status">
+          <template #image><CircleSlash :size="30" /></template>
+          <strong>当前接入版本不支持图像抓拍</strong>
+          <p>
+            <template v-if="drawer?.registeredVersion === '2016'">当前设备以 GB/T 28181-2016 接入。</template>请切换到以 GB/T
+            28181-2022 接入的设备通道。
+          </p>
+        </a-empty>
         <SnapshotConfigPanel
-          v-if="snapshotVisited && canSnapshot"
+          v-if="snapshotVisited && canSnapshot && !snapshotUnavailable"
           v-show="activeKey === 'snapshot'"
           :channel-id="channelId"
           :channel-options="channelOptions"
           :show-picker="false"
           :can-snapshot="canSnapshot"
+          @version-unsupported="snapshotRejected = true"
         />
         <DeviceStatusFactsPanel
           v-if="activeKey === 'status' && canRead"
@@ -392,6 +412,21 @@ defineExpose({ beforeLeave, dirtyCount, busy });
   min-height: 0;
   padding: 18px 22px;
   overflow-y: auto;
+}
+.snapshot-unavailable {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  height: 100%;
+  strong {
+    font-size: 15px;
+    color: var(--uvp-text-primary);
+  }
+  p {
+    margin: 12px 0 0;
+    line-height: 1.7;
+    color: var(--uvp-text-secondary);
+  }
 }
 
 @container channel-dialog (width <= 684px) {

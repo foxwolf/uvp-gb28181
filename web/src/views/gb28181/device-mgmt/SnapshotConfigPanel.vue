@@ -32,7 +32,10 @@ const props = defineProps<{
   showPicker?: boolean;
 }>();
 
-const emit = defineEmits<{ (event: "update:channelId", value: number | null): void }>();
+const emit = defineEmits<{
+  (event: "update:channelId", value: number | null): void;
+  (event: "versionUnsupported"): void;
+}>();
 
 const router = useRouter();
 
@@ -57,7 +60,6 @@ function isStale(channelId: number, currentGeneration: number) {
 }
 
 function statusText() {
-  if (error.value) return "下发失败";
   const current = session.value;
   if (!current) return pending.value ? "正在发起抓拍…" : "尚未开始抓拍";
   if (current.state === "completed") return `已完成 ${current.receivedCount}/${current.snapNum}`;
@@ -97,9 +99,13 @@ async function run() {
     if (response.code !== 0 || !response.data) throw new Error(response.message || "下发图像抓拍配置失败");
     session.value = response.data;
     void pollSession(channelId, response.data.sessionId, currentGeneration);
-  } catch (submitError: any) {
+  } catch (submitError) {
     if (isStale(channelId, currentGeneration)) return;
-    error.value = submitError?.message || "下发图像抓拍配置失败";
+    const failure = submitError as { response?: { data?: { message?: string } }; message?: string } | null;
+    const message = failure?.response?.data?.message || failure?.message || "";
+    // 409 也可能是其他业务冲突，不能仅凭状态码判定版本不支持。
+    if (message === "图像抓拍配置仅支持 GB/T 28181-2022 设备") emit("versionUnsupported");
+    error.value = /[\u4e00-\u9fff]/.test(message) ? message : "暂时无法发起抓拍，请稍后重试。";
   } finally {
     if (!isStale(channelId, currentGeneration)) pending.value = false;
   }
@@ -232,8 +238,8 @@ function openInLibrary() {
         <span v-if="blockedReason" class="snapshot-hint" data-testid="snapshot-blocked">{{ blockedReason }}</span>
       </div>
 
-      <p class="snapshot-status" aria-live="polite" data-testid="snapshot-status">{{ statusText() }}</p>
-      <p v-if="error" class="snapshot-error" data-testid="snapshot-error">{{ error }}</p>
+      <p v-if="error" class="snapshot-error" role="alert" data-testid="snapshot-error">{{ error }}</p>
+      <p v-else class="snapshot-status" aria-live="polite" data-testid="snapshot-status">{{ statusText() }}</p>
 
       <!-- 这一批图在库里的入口：会话本身刷新即丢，图片不会 —— 跳过去按会话看全量。 -->
       <div v-if="session?.sessionId" class="snapshot-library-link">

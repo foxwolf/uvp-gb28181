@@ -93,10 +93,15 @@ describe("国标服务配置 API", () => {
 
   it("创建并读取设备图像抓拍任务", async () => {
     await createDeviceSnapshotSession(31, { snapNum: 2, interval: 3 });
-    expect(request).toHaveBeenLastCalledWith("post", "/api/gb28181/device-mgmt/channel/31/snapshot-sessions", {
-      data: { snapNum: 2, interval: 3 },
-      headers: { "Idempotency-Key": expect.stringMatching(/^snapshot-31-/) }
-    });
+    expect(request).toHaveBeenLastCalledWith(
+      "post",
+      "/api/gb28181/device-mgmt/channel/31/snapshot-sessions",
+      {
+        data: { snapNum: 2, interval: 3 },
+        headers: { "Idempotency-Key": expect.stringMatching(/^snapshot-31-/) }
+      },
+      { showErrorMessage: false }
+    );
 
     await getDeviceSnapshotSession(31, "snap/1");
     expect(request).toHaveBeenLastCalledWith("get", "/api/gb28181/device-mgmt/channel/31/snapshot-sessions/snap%2F1");

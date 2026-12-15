@@ -2195,6 +2195,7 @@ defineExpose({
   busy,
   reading,
   observedAt: activeObservedAt,
+  registeredVersion: familyRegisteredVersion,
   groupHints,
   selectGroup,
   selectStream,

@@ -1352,7 +1352,8 @@ export const createDeviceSnapshotSession = (channelId: number, data: { snapNum: 
   http.request<BaseResult<DeviceSnapshotSession>>(
     "post",
     baseUrlApi(`gb28181/device-mgmt/channel/${channelId}/snapshot-sessions`),
-    { data, headers: { "Idempotency-Key": `snapshot-${channelId}-${Date.now()}` } }
+    { data, headers: { "Idempotency-Key": `snapshot-${channelId}-${Date.now()}` } },
+    silentRequestConfig
   );
 
 export const getDeviceSnapshotSession = (channelId: number, sessionId: string) =>

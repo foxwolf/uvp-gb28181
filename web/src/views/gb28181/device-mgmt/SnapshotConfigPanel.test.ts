@@ -244,6 +244,23 @@ describe("SnapshotConfigPanel", () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ["当前通道离线", "当前通道离线"],
+    ["", "暂时无法发起抓拍"]
+  ])("其他 409 只显示可读原因并允许重试：%s", async (message, expected) => {
+    api.createDeviceSnapshotSession.mockRejectedValueOnce({
+      message: "Request failed with status code 409",
+      response: { status: 409, data: { message } }
+    });
+    const wrapper = mountPanel();
+    await wrapper.get("[data-testid='snapshot-submit']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='snapshot-error']").text()).toContain(expected);
+    expect(wrapper.text()).not.toMatch(/409|Request failed|下发失败/);
+    expect(wrapper.get("[data-testid='snapshot-submit']").attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
   it("下发请求失败时把服务端文案露出来", async () => {
     api.createDeviceSnapshotSession.mockRejectedValue(new Error("通道不支持抓拍配置"));
     const wrapper = mountPanel();
