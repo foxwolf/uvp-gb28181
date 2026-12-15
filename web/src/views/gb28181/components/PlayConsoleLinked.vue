@@ -441,8 +441,8 @@ const canPtzPanel = computed(
  *   ③ 请求关键帧 → 云台控制侧栏底部(画面级即时操作,与摇杆/3D 拖拽同族)。
  *
  * ⭐ "录像存储" / "报警控制" 两个**整页签**同日也搬去了同一个「设备详情」抽屉
- *   (`record-plan` / `alarm-record` / `alarm-report` 三组走 DeviceConfigDrawer 的 config-only 通道)。
- *   判据与①②同源:录像计划、报警录像、报警上报写的都是**设备侧的配置**,
+ *   (`record-plan` / `alarm-record` 两组走 DeviceConfigDrawer 的 config-only 通道)。
+ *   判据与①②同源:录像计划、报警录像写的都是**设备侧的配置**,
  *   与"这一路流现在播得怎么样"无关;控制台里它们只能靠 SideBar 里那一个共用面板承载,
  *   关掉弹窗就没入口。控制台侧不再保留第二处(详见 device-mgmt/index.vue 的页签契约测试)。
  *

@@ -27,7 +27,7 @@ describe("通道配置入口契约", () => {
     expect(source).toContain(':can-apply="canControlChannelConfig"');
     expect(source).toContain('const canControlChannelConfig = computed(() => hasPermission("gb28181:ptz:control"));');
     expect(workspace).toContain(':can-apply="canApply && online"');
-    expect(workspace).toContain('const CONFIG_GROUPS = ["record-plan", "alarm-record", "alarm-report", "basic"]');
+    expect(workspace).toContain('const CONFIG_GROUPS = ["record-plan", "alarm-record", "basic"]');
     expect(workspace).toContain("external-navigation");
     expect(workspace).not.toContain('key: "video-param"');
     expect(workspace).not.toContain('key: "picture"');

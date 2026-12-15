@@ -298,11 +298,6 @@ export function readDeviceConfigPayload(configType: string, payload: Record<stri
           block.heartBeatInterval === undefined || block.heartBeatInterval === null ? "" : String(block.heartBeatInterval),
         heartBeatCount: block.heartBeatCount === undefined || block.heartBeatCount === null ? "" : String(block.heartBeatCount)
       };
-    case "AlarmReport":
-      return {
-        motionDetection: boolFromSwitch(block.motionDetection),
-        fieldDetection: boolFromSwitch(block.fieldDetection)
-      };
     default:
       return {};
   }
@@ -328,17 +323,6 @@ export function buildDeviceConfigBlocks(groupKey: string, values: FormValues): B
       return buildAlarmRecord(values);
     case "basic":
       return buildBasicParam(values);
-    case "alarm-report":
-      return {
-        blocks: {
-          alarmReport: {
-            // 两个都是必选整数：不下发会被对端当 0（= 关掉上报）。
-            motionDetection: switchValue(values.motionDetection),
-            fieldDetection: switchValue(values.fieldDetection)
-          }
-        },
-        error: ""
-      };
     default:
       return { blocks: {}, error: `未知的配置分组: ${groupKey}` };
   }

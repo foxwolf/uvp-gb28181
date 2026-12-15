@@ -3,7 +3,6 @@ import { computed, ref, watch } from "vue";
 import { Empty as AEmpty, Message, Modal } from "@arco-design/web-vue";
 import {
   Activity,
-  Bell,
   CalendarDays,
   Camera,
   CircleQuestionMark,
@@ -33,7 +32,7 @@ const props = defineProps<{
   canFormat: boolean;
 }>();
 
-const CONFIG_GROUPS = ["record-plan", "alarm-record", "alarm-report", "basic"];
+const CONFIG_GROUPS = ["record-plan", "alarm-record", "basic"];
 const sections = [
   {
     label: "录像与抓拍",
@@ -44,10 +43,7 @@ const sections = [
   },
   {
     label: "报警设置",
-    items: [
-      { key: "alarm-report", label: "报警上报", icon: Bell },
-      { key: "alarm-record", label: "报警录像", icon: Siren }
-    ]
+    items: [{ key: "alarm-record", label: "报警录像", icon: Siren }]
   },
   {
     label: "设备管理",

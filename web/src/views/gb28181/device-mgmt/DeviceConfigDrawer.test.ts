@@ -1132,12 +1132,12 @@ describe("DeviceConfigDrawer 设备配置中心", () => {
 /**
  * 「设备管理 → 通道操作 → 设备配置」的挂载形态。
  *
- * ⛔ 为什么要单独钉：这四组（录像计划 / 报警录像 / 报警上报 / 基本参数）在 2026-09-20 的
+ * ⛔ 为什么要单独钉：这三组（录像计划 / 报警录像 / 基本参数）在 2026-09-20 的
  *    UI 收敛里被搬来搬去，最后**一处入口都没有** —— 设备详情抽屉被锁成只读概览、
  *    播放控制台侧栏被锁成只有视频编码。挂载形态一旦传错 `configOnly` / `groupKeys`，
  *    表现是"页签点得开、里面是空的"或"顺手又长出视频参数"，两种都不会报错。
  */
-describe("DeviceConfigDrawer 挂在通道配置对话框（configOnly + 四组）", () => {
+describe("DeviceConfigDrawer 挂在通道配置对话框（configOnly + 三组）", () => {
   beforeEach(() => {
     api.getChannelVideoParams.mockReset();
     api.applyChannelVideoParams.mockReset();
@@ -1151,7 +1151,7 @@ describe("DeviceConfigDrawer 挂在通道配置对话框（configOnly + 四组�
     return mountDrawer({
       embedded: true,
       configOnly: true,
-      groupKeys: ["record-plan", "alarm-record", "alarm-report", "basic"],
+      groupKeys: ["record-plan", "alarm-record", "basic"],
       // 抽屉里没有画面：OSD 画布编辑模式不该长出来（这个形态本来也不挂 OSD 组）。
       osdCanvasLinked: false,
       online: true,
@@ -1159,13 +1159,13 @@ describe("DeviceConfigDrawer 挂在通道配置对话框（configOnly + 四组�
     });
   }
 
-  it("导航只出这四组，且顺带把视频参数挡在外面", async () => {
+  it("导航只出这三组，且顺带把视频参数挡在外面", async () => {
     const wrapper = mountChannelConfig();
     await flushPromises();
 
     const nav = wrapper.findAll("[data-testid^='dcg-nav-']").map(node => node.attributes("data-testid"));
     // 顺序跟 `CONFIG_GROUPS` 的声明顺序，不是宿主的数组顺序。
-    expect(nav).toEqual(["dcg-nav-record-plan", "dcg-nav-alarm-record", "dcg-nav-basic", "dcg-nav-alarm-report"]);
+    expect(nav).toEqual(["dcg-nav-record-plan", "dcg-nav-alarm-record", "dcg-nav-basic"]);
     expect(nav).not.toContain("dcg-nav-video-param");
     expect(nav).not.toContain("dcg-nav-picture");
   });
@@ -1268,7 +1268,7 @@ describe("DeviceConfigDrawer 挂在通道配置对话框（navSide 侧栏导航�
       embedded: true,
       configOnly: true,
       navSide: true,
-      groupKeys: ["record-plan", "alarm-record", "alarm-report", "basic"],
+      groupKeys: ["record-plan", "alarm-record", "basic"],
       osdCanvasLinked: false,
       online: true,
       ...props
@@ -1281,8 +1281,8 @@ describe("DeviceConfigDrawer 挂在通道配置对话框（navSide 侧栏导航�
 
     expect(wrapper.get(".dcg-nav").classes()).toContain("dcg-nav--side");
     expect(wrapper.get(".dcg-window").classes()).toContain("dcg-window--side");
-    // 四组都在（竖排不是"只显示第一组"）。
-    expect(wrapper.findAll("[data-testid^='dcg-nav-']")).toHaveLength(4);
+    // 三组都在（竖排不是"只显示第一组"）。
+    expect(wrapper.findAll("[data-testid^='dcg-nav-']")).toHaveLength(3);
   });
 
   it("还原 / 读取 / 下发 固定在底部操作条，参数区头部不再重复一份", async () => {
@@ -1412,7 +1412,7 @@ describe("通道配置工作区的草稿隔离", () => {
       configOnly: true,
       navSide: true,
       externalNavigation: true,
-      groupKeys: ["record-plan", "alarm-record", "alarm-report", "basic"],
+      groupKeys: ["record-plan", "alarm-record", "basic"],
       activeGroupKey: "basic"
     });
   }
@@ -1447,7 +1447,7 @@ describe("通道配置工作区的草稿隔离", () => {
     await flushPromises();
     expect(wrapper.vm.reading).toBe(false);
     expect(wrapper.vm.observedAt).toBe("2026-09-19T02:10:00Z");
-    expect(wrapper.vm.groupHints).toMatchObject({ "alarm-report": "未返回", basic: "部分可用" });
+    expect(wrapper.vm.groupHints.basic).toBe("部分可用");
     expect(wrapper.find("[data-testid='dcg-read']").exists()).toBe(false);
     expect(wrapper.get(".dcg-actions").text()).not.toContain("最近回读");
     expect(wrapper.get(".dcg-actions").findAll("button")).toHaveLength(2);
@@ -1473,18 +1473,6 @@ describe("通道配置工作区的草稿隔离", () => {
     expect(wrapper.find(".dcg-reconcile, .dcg-notice, .dcg-row, .dcg-error").exists()).toBe(false);
     expect(wrapper.get("[data-testid='dcg-apply']").attributes("disabled")).toBeDefined();
     if (state === "type_absent") expect(wrapper.text()).not.toContain("不支持");
-    wrapper.unmount();
-  });
-
-  it("必填开关未返回时不允许用默认值拼出整块下发", async () => {
-    api.getChannelDeviceConfigs.mockResolvedValue(
-      deviceConfigOk([{ configType: "AlarmReport", payload: { motionDetection: 0 } }])
-    );
-    const wrapper = workspaceDrawer();
-    await flushPromises();
-    await wrapper.setProps({ activeGroupKey: "alarm-report" });
-    expect(wrapper.vm.groupHints["alarm-report"]).toBe("未返回");
-    expect(wrapper.find(".dcg-switch").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -1673,7 +1661,6 @@ describe("通道配置工作区的草稿隔离", () => {
       configTypes: ["VideoRecordPlan"]
     });
     expect(api.getChannelDeviceConfigs).toHaveBeenCalledWith(3539, { refresh: false, configTypes: ["VideoAlarmRecord"] });
-    expect(api.getChannelDeviceConfigs).toHaveBeenCalledWith(3539, { refresh: false, configTypes: ["AlarmReport"] });
     expect((wrapper.get("[data-testid='dcg-field-name'] input").element as HTMLInputElement).value).toBe("设备级名称");
     wrapper.unmount();
   });

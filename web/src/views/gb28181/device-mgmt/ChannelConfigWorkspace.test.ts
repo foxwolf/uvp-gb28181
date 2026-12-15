@@ -53,10 +53,10 @@ describe("通道配置工作区", () => {
     expect(groups.map(group => group.attributes("aria-label"))).toEqual(["录像与抓拍", "报警设置", "设备管理"]);
     expect(groups.map(group => group.findAll("button").map(button => button.get("span").text()))).toEqual([
       ["录像计划", "图像抓拍"],
-      ["报警上报", "报警录像"],
+      ["报警录像"],
       ["基本参数", "设备状态", "存储卡管理"]
     ]);
-    for (const key of ["record-plan", "snapshot", "alarm-report", "alarm-record", "basic", "status", "storage"]) {
+    for (const key of ["record-plan", "snapshot", "alarm-record", "basic", "status", "storage"]) {
       await wrapper.get(`[data-testid='channel-nav-${key}']`).trigger("click");
       const heading = wrapper.get(".channel-workspace-heading");
       expect(heading.get(".channel-workspace-scope").text()).toBe(key === "basic" ? "设备级回读 · 通道级下发" : "通道级");
@@ -80,14 +80,14 @@ describe("通道配置工作区", () => {
             reading,
             observedAt: "14:32:08",
             dirtyGroups: ["basic"],
-            groupHints: { basic: "未返回", "alarm-report": "超时" }
+            groupHints: { basic: "未返回", "alarm-record": "超时" }
           }),
           template: "<div/>"
         }
       }
     );
     await flushPromises();
-    expect(wrapper.get("[data-testid='channel-nav-alarm-report']").text()).toContain("超时");
+    expect(wrapper.get("[data-testid='channel-nav-alarm-record']").text()).toContain("超时");
     const basic = wrapper.get("[data-testid='channel-nav-basic']");
     expect(basic.text()).toContain("未返回");
     expect(basic.find(".channel-workspace-draft").exists()).toBe(true);
@@ -115,7 +115,7 @@ describe("通道配置工作区", () => {
       panel.vm.$emit("hintChange", hint);
       await flushPromises();
       expect(storage.get(".channel-workspace-hint").text()).toBe(hint);
-      expect(wrapper.get("[data-testid='channel-nav-alarm-report']").text()).toContain("未返回");
+      expect(wrapper.get("[data-testid='channel-nav-alarm-record']").text()).toContain("未返回");
     }
     await wrapper.get("[data-testid='channel-nav-basic']").trigger("click");
     expect(storage.text()).toContain("只读");
@@ -129,7 +129,7 @@ describe("通道配置工作区", () => {
   it("只有一套功能导航，切换后保留配置草稿", async () => {
     const wrapper = mountWorkspace();
     await flushPromises();
-    expect(wrapper.findAll(".channel-workspace-link")).toHaveLength(7);
+    expect(wrapper.findAll(".channel-workspace-link")).toHaveLength(6);
     await wrapper.get("[data-testid='channel-nav-basic']").trigger("click");
     await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新的名称");
     await wrapper.get("[data-testid='channel-nav-status']").trigger("click");

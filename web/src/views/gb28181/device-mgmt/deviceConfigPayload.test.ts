@@ -356,19 +356,6 @@ describe("deviceConfigPayload 表单键 ↔ 协议块翻译", () => {
     });
   });
 
-  describe("AlarmReport", () => {
-    it("字段名就是标准原文的 MotionDetection / FieldDetection", () => {
-      const group = findConfigGroup("alarm-report")!;
-      expect(group.fields.map(field => field.key)).toEqual(["motionDetection", "fieldDetection"]);
-    });
-
-    it("下发的是 **0/1 整数**（后端是 int，传 bool 会反序列化失败）", () => {
-      const blocks = blocksFor("alarm-report", { motionDetection: true, fieldDetection: false });
-      expect(blocks.alarmReport).toEqual({ motionDetection: 1, fieldDetection: 0 });
-      expect(typeof (blocks.alarmReport as { motionDetection: unknown }).motionDetection).toBe("number");
-    });
-  });
-
   describe("读取：协议块 → 表单值", () => {
     it("单块 payload 直接读顶层字段（不套 ConfigType 键）", () => {
       const values = readDeviceConfigPayload("OSDConfig", {
@@ -552,8 +539,7 @@ describe("deviceConfigPayload 表单键 ↔ 协议块翻译", () => {
         ["picture", 2],
         ["record-plan", 1],
         ["alarm-record", 1],
-        ["basic", 1],
-        ["alarm-report", 1]
+        ["basic", 1]
       ]);
     });
 

@@ -472,20 +472,6 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
         hint: "1~1000；留空 = 不下发该元素"
       }
     ]
-  },
-  {
-    key: "alarm-report",
-    label: "报警上报",
-    std: "A.2.1.18",
-    since: "2022",
-    state: "ready",
-    summary:
-      "报警上报开关。标准只定义两个开关且**都是必选**，字段名就是标准原文的 MotionDetection / FieldDetection（不是业务语义的「视频/设备报警」）。",
-    configTypes: ["AlarmReport"],
-    fields: [
-      { kind: "switch", key: "motionDetection", label: "移动侦测上报（MotionDetection）" },
-      { kind: "switch", key: "fieldDetection", label: "区域入侵上报（FieldDetection）" }
-    ]
   }
 ];
 
@@ -533,10 +519,6 @@ export const CONFIG_GROUP_DEFAULTS: Record<string, Record<string, FieldValue>> =
     expiration: "",
     heartBeatInterval: "",
     heartBeatCount: ""
-  },
-  "alarm-report": {
-    motionDetection: true,
-    fieldDetection: true
   }
 };
 
