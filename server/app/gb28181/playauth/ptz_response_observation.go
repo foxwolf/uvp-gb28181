@@ -76,7 +76,7 @@ func reconcileSourceAllowed(op gbmodels.GbPTZOperation) bool {
 	switch {
 	case op.CmdType == "DeviceControl" && op.Action == "home_position":
 		return true
-	case op.CmdType == "DeviceConfig" && (op.Action == "apply_device_config" || op.Action == "apply_video_params" || op.Action == "apply_device_configs"):
+	case op.CmdType == "DeviceConfig" && (op.Action == "apply_device_config" || op.Action == "apply_video_params" || op.Action == "apply_device_configs" || op.Action == "snapshot_config"):
 		return true
 	default:
 		return false
@@ -110,7 +110,10 @@ func (p *PTZResponseObservation) ReserveDeviceConfigReconcile(child gbmodels.GbP
 	if p == nil || p.tx == nil || child.CmdType != "ConfigDownload" || child.Action != "refresh_device_configs" || !validReconcileChild(child) {
 		return ErrDeviceIntentInvalid
 	}
-	if p.original.CmdType != "DeviceConfig" || p.original.Action != "apply_device_config" {
+	// snapshot_config 与 apply_device_config 走同一条配置族 ack/对账路径：
+	// 抓拍下发被设备确认后同样要自动回读 SnapShotConfig 对账，此前只认
+	// apply_device_config，导致抓拍 ack 被拒、operation 超时、页面收不到图片。
+	if p.original.CmdType != "DeviceConfig" || (p.original.Action != "apply_device_config" && p.original.Action != "snapshot_config") {
 		return ErrDeviceIntentInvalid
 	}
 	return p.reserveReconcileChild(child, "device-config-reconcile:"+p.original.OperationID)
