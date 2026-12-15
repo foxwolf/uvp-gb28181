@@ -148,7 +148,7 @@ async function load(channelId = props.channelId, refresh = false, operationError
     }
   } catch (loadError: any) {
     if (isStale(channelId, currentGeneration)) return;
-    error.value = [operationError, loadError?.message || "查询存储卡状态失败"].filter(Boolean).join("；");
+    error.value = operationError || loadError?.response?.data?.message || loadError?.message || "查询存储卡状态失败";
   }
   pending.value = false;
 }
@@ -315,6 +315,18 @@ const hint = computed(() => {
   return loaded.value && freshness.value === "fresh" && !cards.value.length ? "未装卡" : "";
 });
 watch(hint, value => emit("hintChange", value), { immediate: true });
+const queryProblem = computed(() => {
+  if (!error.value || pending.value) return null;
+  if (hint.value === "不支持") return { title: "当前设备不支持存储卡查询", detail: "请切换到其他通道查看。" };
+  if (hint.value === "超时") return { title: "存储卡查询超时", detail: "请检查设备连接后重新查询。" };
+  // SIP 404 不是平台接口的 HTTP 404，也不是设备明确回复未装卡。
+  if (/MESSAGE\s*应答非2xx[:：]\s*404\b/i.test(error.value)) {
+    return { title: "未能获取当前通道的存储卡状态", detail: "请确认通道选择是否正确，或切换到其他通道后重新查询。" };
+  }
+  const technical =
+    /MESSAGE\s*应答非2xx|Request failed with status code/i.test(error.value) || !/[\u4e00-\u9fff]/.test(error.value);
+  return { title: "存储卡查询失败", detail: technical ? "暂时无法读取存储卡状态，请稍后重试。" : error.value };
+});
 const emptyText = computed(() => {
   if (pending.value) return "正在查询存储卡…";
   if (hint.value === "未装卡") return "设备未安装存储卡。";
@@ -447,7 +459,12 @@ function formatCapacity(mb: number | null | undefined) {
     <section class="storage-group" data-testid="storage-card-status">
       <header class="storage-group-head">
         <span class="storage-group-title"><HardDrive :size="14" />存储卡状态</span>
-        <span class="storage-group-status" :class="{ pending: pending, error: !!error }" data-testid="storage-freshness">
+        <span
+          v-if="!queryProblem || cards.length"
+          class="storage-group-status"
+          :class="{ pending: pending, error: !!error }"
+          data-testid="storage-freshness"
+        >
           {{ freshnessText }}
         </span>
       </header>
@@ -548,19 +565,27 @@ function formatCapacity(mb: number | null | undefined) {
           <p v-else class="storage-empty" data-testid="storage-capacity-unknown">设备未上报容量，无法判断已用空间。</p>
         </div>
       </div>
-      <a-empty v-else-if="showPicker === false && !error" class="storage-blank" data-testid="storage-card-empty">
+      <a-empty
+        v-else-if="showPicker === false || queryProblem"
+        class="storage-blank"
+        data-testid="storage-card-empty"
+        role="status"
+      >
         <template #image><HardDrive :size="30" /></template>
         <template #default>
-          <strong>{{ emptyText }}</strong>
-          <p v-if="hint === '未装卡'">安装存储卡后，请重新查询容量和运行状态。</p>
+          <strong>{{ queryProblem?.title ?? emptyText }}</strong>
+          <p v-if="queryProblem" data-testid="storage-error">{{ queryProblem.detail }}</p>
+          <p v-else-if="hint === '未装卡'">安装存储卡后，请重新查询容量和运行状态。</p>
         </template>
       </a-empty>
       <p v-else-if="!error" class="storage-empty" data-testid="storage-card-empty">{{ emptyText }}</p>
       <p v-if="cards.length && !canFormat && showPicker === false" class="storage-empty">当前账号没有存储卡格式化权限。</p>
 
-      <p v-if="error" class="storage-error" data-testid="storage-error">{{ error }}</p>
+      <p v-if="queryProblem && cards.length" class="storage-error" data-testid="storage-error" role="status">
+        当前显示的是上次查询结果。{{ queryProblem.detail }}
+      </p>
 
-      <div class="storage-actions" :class="{ 'is-empty': showPicker === false && !cards.length && !error }">
+      <div class="storage-actions" :class="{ 'is-empty': showPicker === false && !cards.length }">
         <!--
           ⛔ 跟踪期间这个按钮**不能禁用**：观察窗的每一轮之间 pending 基本都是 true，
             禁用等于让用户在长达几十秒里既看不到进度、也停不掉跟踪、也没法自己查一次。
@@ -579,10 +604,10 @@ function formatCapacity(mb: number | null | undefined) {
           @click="refreshManually"
         >
           <template #icon><RefreshCcw :size="13" /></template>
-          {{ formatWatching ? "立即查询一次" : pending ? "查询中" : "向设备查询" }}
+          {{ formatWatching ? "立即查询一次" : pending ? "查询中" : queryProblem ? "重新查询" : "向设备查询" }}
         </a-button>
         <span v-if="!channelOnline" class="storage-actions-hint">通道离线，上线后可重新查询。</span>
-        <span v-else-if="cards.length || showPicker !== false || error" class="storage-actions-hint">
+        <span v-else-if="cards.length && !queryProblem" class="storage-actions-hint">
           {{
             formatWatching
               ? "正在自动跟踪格式化进度（每轮都是一次真实查询），手动查询会打断它"
@@ -636,6 +661,7 @@ function formatCapacity(mb: number | null | undefined) {
 }
 .storage-blank p {
   margin: 8px 0 0;
+  color: var(--uvp-text-secondary);
 }
 .storage-actions.is-empty {
   justify-content: center;

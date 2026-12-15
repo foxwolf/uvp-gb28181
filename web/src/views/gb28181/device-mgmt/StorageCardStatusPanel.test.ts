@@ -157,6 +157,51 @@ describe("StorageCardStatusPanel", () => {
     wrapper.unmount();
   });
 
+  it.each([false, true])("设备 MESSAGE 404 不等于未装卡或不支持，保留上次结果并可重试（有缓存：%s）", async cached => {
+    vi.useFakeTimers();
+    const list = cached ? [card()] : [];
+    api.getChannelStorageCards
+      .mockResolvedValueOnce(cardsResponse({ list }))
+      .mockResolvedValueOnce(cardsResponse({ list, refreshOperationId: "op" }))
+      .mockResolvedValue(cardsResponse({ list, freshness: "fresh" }));
+    api.getPtzOperation.mockResolvedValue({
+      code: 0,
+      data: { status: "rejected", errorMessage: "MESSAGE 应答非2xx: 404 Not Found" }
+    });
+    const wrapper = mountPanel({ showPicker: false });
+    await flushPromises();
+    const retry = wrapper.get("[data-testid='storage-refresh']");
+    await retry.trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(wrapper.text()).not.toMatch(/404|MESSAGE|Not Found|未安装|不支持|上面显示的是平台缓存/);
+    expect(wrapper.text()).toContain("请确认通道选择是否正确");
+    expect(wrapper.emitted("hintChange")?.at(-1)).toEqual(["查询失败"]);
+    expect(wrapper.text().includes("上次查询结果")).toBe(cached);
+    expect(wrapper.find("[data-testid='storage-card-1']").exists()).toBe(cached);
+    expect(retry.text()).toContain("重新查询");
+    api.getChannelStorageCards.mockResolvedValue(cardsResponse({ list: [card()], freshness: "fresh" }));
+    await retry.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("存储卡状态已同步");
+    expect(wrapper.text()).not.toContain("请确认通道");
+    wrapper.unmount();
+  });
+
+  it.each(["MESSAGE 应答非2xx: 500 Server Error", "Request failed with status code 404"])(
+    "其他查询错误不暴露协议原文，也不误判通道不存在：%s",
+    async message => {
+      api.getChannelStorageCards.mockRejectedValueOnce(new Error(message));
+      const wrapper = mountPanel({ showPicker: false });
+      await flushPromises();
+      expect(wrapper.text()).not.toContain(message);
+      expect(wrapper.text()).not.toContain("请确认通道选择是否正确");
+      expect(wrapper.text()).toContain("稍后重试");
+      wrapper.unmount();
+    }
+  );
+
   it("查询被协议校验拒绝时展示原因，不能只显示状态未知", async () => {
     vi.useFakeTimers();
     api.getChannelStorageCards
