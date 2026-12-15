@@ -13,6 +13,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
 )
 
@@ -60,8 +61,8 @@ func (s *Service) ReadVideoParams(ctx context.Context, target Target, actorID, a
 			return manscdp.BuildConfigDownloadQueryWithProfile(profile, target.ChannelCode, sn, configTypes)
 		},
 		TargetScope: gbmodels.ControlTargetScopeChannel,
-		TargetCode: target.ChannelCode,
-		Profile: profile,
+		TargetCode:  target.ChannelCode,
+		Profile:     profile,
 	})
 }
 
@@ -176,13 +177,17 @@ func (s *Service) applyDeviceConfigResponse(ctx context.Context, operation gbmod
 
 	completedAt := s.now()
 	return schedulerTransaction(ctx, s.db, func(tx *gorm.DB) error {
+		observation, err := s.beginResponseObservation(tx, operation)
+		if err != nil {
+			return err
+		}
 		applied, err := applyPTZResponseTransition(tx, operation, callID, cseq, ptzResponseTransition{
 			Status: gbmodels.PTZOperationAccepted, DeviceResult: "OK",
 		}, completedAt)
 		if err != nil || !applied {
 			return err
 		}
-		return s.createVideoParamReconcile(tx, operation, completedAt)
+		return s.createVideoParamReconcile(tx, operation, completedAt, observation)
 	})
 }
 
@@ -195,7 +200,7 @@ func (s *Service) applyDeviceConfigResponse(ctx context.Context, operation gbmod
 // ⛔ 这里**不做版本/能力门禁**。规格 §十③ 的结论是门禁只用于"平台自己决定要发"的
 // 写入动作；对账是一次**读**，最坏结果是超时烧一个 SN，而它恰好是"设备到底认不认
 // 这个配置类型"的唯一可靠判据 —— 挡掉它等于把判定手段也一起挡掉。
-func (s *Service) createVideoParamReconcile(tx *gorm.DB, parent gbmodels.GbPTZOperation, createdAt time.Time) error {
+func (s *Service) createVideoParamReconcile(tx *gorm.DB, parent gbmodels.GbPTZOperation, createdAt time.Time, observation *playauth.PTZResponseObservation) error {
 	if parent.CmdType != manscdp.CmdDeviceConfig {
 		return nil
 	}
@@ -208,6 +213,14 @@ func (s *Service) createVideoParamReconcile(tx *gorm.DB, parent gbmodels.GbPTZOp
 		return err
 	}
 	operationID := uuid.NewString()
+	if observation != nil {
+		deadline := createdAt.Add(5 * time.Second)
+		return observation.ReserveVideoParamReconcile(gbmodels.GbPTZOperation{
+			OperationID: operationID, CmdType: manscdp.CmdConfigDownload, Action: actionRefreshVideoParams,
+			PayloadJSON: payloadJSON, SN: s.nextSN(), Status: gbmodels.PTZOperationQueued,
+			ResponseRequired: true, MaxAttempts: videoParamReconcileAttempts, QueueDeadlineAt: &deadline, CreatedAt: createdAt,
+		})
+	}
 	values := map[string]interface{}{
 		"operation_id": operationID, "idempotency_key": "video-param-reconcile:" + parent.OperationID,
 		"device_id": parent.DeviceID, "device_code": parent.DeviceCode,

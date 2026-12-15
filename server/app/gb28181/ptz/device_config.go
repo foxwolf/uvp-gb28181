@@ -14,6 +14,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
 )
 
@@ -397,14 +398,33 @@ func (s *Service) applyDeviceConfigAckResponse(ctx context.Context, operation gb
 
 	completedAt := s.now()
 	return schedulerTransaction(ctx, s.db, func(tx *gorm.DB) error {
+		observation, err := s.beginResponseObservation(tx, operation)
+		if err != nil {
+			return err
+		}
 		applied, err := applyPTZResponseTransition(tx, operation, callID, cseq, ptzResponseTransition{
 			Status: gbmodels.PTZOperationAccepted, DeviceResult: "OK",
 		}, completedAt)
 		if err != nil || !applied {
 			return err
 		}
-		return s.createDeviceConfigReconcile(tx, operation, completedAt)
+		return s.createDeviceConfigReconcile(tx, operation, completedAt, observation)
 	})
+}
+
+// beginResponseObservation 为带授权绑定的操作建立观察上下文；老数据（无 epoch）
+// 返回 nil，保持原有兼容路径。
+func (s *Service) beginResponseObservation(tx *gorm.DB, operation gbmodels.GbPTZOperation) (*playauth.PTZResponseObservation, error) {
+	if (operation.DeviceEpoch == nil) != (operation.DeviceIntentID == nil) {
+		return nil, playauth.ErrDeviceIntentConflict
+	}
+	if operation.DeviceEpoch == nil {
+		return nil, nil
+	}
+	if s.intents == nil {
+		return nil, playauth.ErrDeviceIntentUnavailable
+	}
+	return s.intents.BeginPTZResponseObservation(tx, operation)
 }
 
 // createDeviceConfigReconcile 在同一个事务里追加一条回读对账子 operation。
@@ -416,7 +436,7 @@ func (s *Service) applyDeviceConfigAckResponse(ctx context.Context, operation gb
 // ⛔ 对账的 configTypes 取自**父 operation 的 payload**，不是重新推导一遍：
 // 推导等于写第二份"哪些类型属于这次下发"的判定，而它与实际发出的报文一旦不一致，
 // 对账就会去回读一组没发过的类型（结果恒为 type_absent，看起来像设备不支持）。
-func (s *Service) createDeviceConfigReconcile(tx *gorm.DB, parent gbmodels.GbPTZOperation, createdAt time.Time) error {
+func (s *Service) createDeviceConfigReconcile(tx *gorm.DB, parent gbmodels.GbPTZOperation, createdAt time.Time, observation *playauth.PTZResponseObservation) error {
 	if parent.CmdType != manscdp.CmdDeviceConfig {
 		return nil
 	}
@@ -437,6 +457,14 @@ func (s *Service) createDeviceConfigReconcile(tx *gorm.DB, parent gbmodels.GbPTZ
 		return err
 	}
 	operationID := uuid.NewString()
+	if observation != nil {
+		deadline := createdAt.Add(5 * time.Second)
+		return observation.ReserveDeviceConfigReconcile(gbmodels.GbPTZOperation{
+			OperationID: operationID, CmdType: manscdp.CmdConfigDownload, Action: actionRefreshDeviceConfigs,
+			PayloadJSON: payloadJSON, SN: s.nextSN(), Status: gbmodels.PTZOperationQueued,
+			ResponseRequired: true, MaxAttempts: deviceConfigReconcileAttempts, QueueDeadlineAt: &deadline, CreatedAt: createdAt,
+		})
+	}
 	values := map[string]interface{}{
 		"operation_id": operationID, "idempotency_key": "device-config-reconcile:" + parent.OperationID,
 		"device_id": parent.DeviceID, "device_code": parent.DeviceCode,

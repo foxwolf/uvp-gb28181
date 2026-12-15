@@ -40,7 +40,7 @@ func (s *DeviceOperationIntentStore) BeginPTZResponseObservation(tx *gorm.DB, or
 	}
 	id := DeviceOperationIntentIdentity{OperationID: *original.DeviceIntentID, DevicePK: int64(original.DeviceID), DeviceCode: original.DeviceCode,
 		DeviceEpoch: *original.DeviceEpoch, TargetScope: scope, TargetPK: pk, TargetCode: code, Kind: "ptz"}
-	if !validIntentIdentity(id) || original.ID == 0 || original.Action != "home_position" || original.CmdType != "DeviceControl" {
+	if !validIntentIdentity(id) || original.ID == 0 || !reconcileSourceAllowed(original) {
 		return nil, ErrDeviceIntentInvalid
 	}
 	devices, err := queryDeviceCleanupRows(tx, tx.Statement.Context, id.DeviceCode, true)
@@ -69,14 +69,65 @@ func (s *DeviceOperationIntentStore) BeginPTZResponseObservation(tx *gorm.DB, or
 	return &PTZResponseObservation{tx: tx, original: original, identity: id, revoked: revoked}, nil
 }
 
+// reconcileSourceAllowed 限定哪些父操作允许派生自动对账子操作。
+// 只放行"写配置/控制被设备确认后由平台自发的回读"这三类，避免任意操作借观察路径
+// 预留新授权。
+func reconcileSourceAllowed(op gbmodels.GbPTZOperation) bool {
+	switch {
+	case op.CmdType == "DeviceControl" && op.Action == "home_position":
+		return true
+	case op.CmdType == "DeviceConfig" && (op.Action == "apply_device_config" || op.Action == "apply_video_params" || op.Action == "apply_device_configs"):
+		return true
+	default:
+		return false
+	}
+}
+
+func validReconcileChild(child gbmodels.GbPTZOperation) bool {
+	return child.ID == 0 && child.OperationID != "" && child.Attempt == 0 &&
+		child.Status == gbmodels.PTZOperationQueued && child.ResponseRequired &&
+		child.MaxAttempts >= 1 && child.QueueDeadlineAt != nil
+}
+
 // ReserveHomePositionQuery atomically links one independently reserved child.
 // Fields affecting authority always come from the original operation, not the
 // current device row or the caller's proposed child.
 func (p *PTZResponseObservation) ReserveHomePositionQuery(child gbmodels.GbPTZOperation) error {
-	if p == nil || p.tx == nil || child.ID != 0 || child.OperationID == "" || child.CmdType != "HomePositionQuery" || child.Action != "refresh_home_position" ||
-		child.Attempt != 0 || child.Status != gbmodels.PTZOperationQueued || !child.ResponseRequired || child.MaxAttempts < 1 || child.QueueDeadlineAt == nil {
+	if p == nil || p.tx == nil || child.CmdType != "HomePositionQuery" || child.Action != "refresh_home_position" || !validReconcileChild(child) {
 		return ErrDeviceIntentInvalid
 	}
+	if p.original.CmdType != "DeviceControl" || p.original.Action != "home_position" {
+		return ErrDeviceIntentInvalid
+	}
+	return p.reserveReconcileChild(child, "home-reconcile:"+p.original.OperationID)
+}
+
+// ReserveDeviceConfigReconcile 为 DeviceConfig 写入确认后的自动回读预留独立授权。
+// ⛔ 子操作必须拥有自己的 device_epoch / device_intent_id：授权开启后，scheduler
+// 会拒绝没有授权绑定的 queued 操作（DEVICE_EPOCH_REVOKED），此前直接 INSERT
+// 造成"下发成功但马上读取失败"。
+func (p *PTZResponseObservation) ReserveDeviceConfigReconcile(child gbmodels.GbPTZOperation) error {
+	if p == nil || p.tx == nil || child.CmdType != "ConfigDownload" || child.Action != "refresh_device_configs" || !validReconcileChild(child) {
+		return ErrDeviceIntentInvalid
+	}
+	if p.original.CmdType != "DeviceConfig" || p.original.Action != "apply_device_config" {
+		return ErrDeviceIntentInvalid
+	}
+	return p.reserveReconcileChild(child, "device-config-reconcile:"+p.original.OperationID)
+}
+
+// ReserveVideoParamReconcile 同 ReserveDeviceConfigReconcile，作用于视频参数对账。
+func (p *PTZResponseObservation) ReserveVideoParamReconcile(child gbmodels.GbPTZOperation) error {
+	if p == nil || p.tx == nil || child.CmdType != "ConfigDownload" || child.Action != "refresh_video_params" || !validReconcileChild(child) {
+		return ErrDeviceIntentInvalid
+	}
+	if p.original.CmdType != "DeviceConfig" || p.original.Action != "apply_video_params" {
+		return ErrDeviceIntentInvalid
+	}
+	return p.reserveReconcileChild(child, "video-param-reconcile:"+p.original.OperationID)
+}
+
+func (p *PTZResponseObservation) reserveReconcileChild(child gbmodels.GbPTZOperation, idempotencyKey string) error {
 	if !p.consumed.CompareAndSwap(false, true) {
 		return ErrDeviceIntentConflict
 	}
@@ -108,7 +159,7 @@ func (p *PTZResponseObservation) ReserveHomePositionQuery(child gbmodels.GbPTZOp
 	child.TargetScope, child.TargetCode, child.ScopeKey = p.original.TargetScope, p.original.TargetCode, p.original.ScopeKey
 	child.ActorID, child.ActorDeptID = p.original.ActorID, p.original.ActorDeptID
 	child.TriggerOperationID = &p.original.OperationID
-	child.IdempotencyKey = "home-reconcile:" + p.original.OperationID
+	child.IdempotencyKey = idempotencyKey
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	parent := DeviceOperationIntent{DeviceOperationIntentIdentity: id, ContractVersion: 1, State: IntentReserved, RowVersion: 1, CreatedAt: now, UpdatedAt: now}
 	if p.revoked {
