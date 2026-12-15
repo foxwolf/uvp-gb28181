@@ -11,7 +11,13 @@ import (
 )
 
 var (
+	// UDPMTUSize 是单帧以太网可容纳的 SIP 报文阈值，供上层决定是否改走 TCP。
 	UDPMTUSize = 1500
+
+	// UDPMaxDatagramSize 是 UDP 载荷的协议上限（65535 - 20 IP - 8 UDP = 65507）。
+	// ⛔ 不要用 UDPMTUSize-200 卡发送：录像计划等 DeviceConfig XML 很容易超过 1300 字节，
+	// 卡掉会造成"平台点了下发但一个字节都没发出去"。超过 MTU 的报文交给 IP 层分片即可。
+	UDPMaxDatagramSize = 65507
 
 	ErrUDPMTUCongestion = errors.New("size of packet larger than MTU")
 )
@@ -410,8 +416,8 @@ func (c *UDPConnection) WriteMsg(msg Message) error {
 	msg.StringWrite(buf)
 	data := buf.Bytes()
 
-	if len(data) > UDPMTUSize-200 {
-		return ErrUDPMTUCongestion
+	if len(data) > UDPMaxDatagramSize {
+		return fmt.Errorf("%w: udp payload %d bytes exceeds %d", ErrUDPMTUCongestion, len(data), UDPMaxDatagramSize)
 	}
 
 	var n int
