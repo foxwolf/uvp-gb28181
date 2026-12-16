@@ -90,6 +90,17 @@ describe("RecordingScheduleEditorDialog half-hour editor", () => {
     expect(gridSource).toContain("right: 0");
   });
 
+  it("edits the recording file retention days and allows 0 to follow the global default", () => {
+    expect(source).toContain("录像保存天数（天）");
+    expect(source).toContain('v-model="form.retentionDays"');
+    expect(source).toContain(':min="0"');
+    expect(source).toContain(':max="365"');
+    expect(source).toContain(':precision="0"');
+    expect(source).toContain("0 表示沿用全局默认");
+    expect(source).toContain("录像保存天数需为 0-365 的整数");
+    expect(source).toContain("retentionDays: 0");
+  });
+
   it("renders an overnight legacy period across the current and following weekday", () => {
     expect(source).toContain("(dayIndex + 1) % dayNames.length");
     expect(source).not.toContain("runs.shift()");

@@ -99,6 +99,13 @@
                   ><span class="schedule-time"><Clock3 :size="14" />{{ record.timeSummary }}</span></template
                 >
               </a-table-column>
+              <a-table-column title="保存天数" :width="120" align="center">
+                <template #cell="{ record }">
+                  <span class="retention-days-cell">{{
+                    record.retentionDays > 0 ? `${record.retentionDays} 天` : "跟随默认"
+                  }}</span>
+                </template>
+              </a-table-column>
               <a-table-column title="已应用通道" :width="126" align="center">
                 <template #cell="{ record }">
                   <a-link
@@ -487,12 +494,12 @@ const executionPageState = reactive({ current: 1, pageSize: 10 });
    一个 `overflow-y: hidden` 的内容块 —— 表头不冻结、行数超出时最后几行直接被裁掉
    （2026-10-22 实机：10 行数据只显示 9 行半，且没有任何纵向滚动条）。
    基准写法同 `system/login-log`：空表不设 `y`（避免空白撑满一屏），有行才设。
-   ⛔ `minWidth` 必须等于各列 `width` 之和（计划表 226+132+220+126+110+172+280=1266，
+   ⛔ `minWidth` 必须等于各列 `width` 之和（计划表 226+132+220+120+126+110+172+280=1386，
    执行表 218+200+104+104+144+150+152+86=1158）：小于列宽和时 Arco 会把列**等比压缩**
    到容器宽度，操作列被压窄 ⇒ 内容溢出 ⇒ 底部常年挂一条只能拖十几像素的横向滚动条。 */
 const planTableScroll = computed(() => ({
   x: "100%",
-  minWidth: 1266,
+  minWidth: 1386,
   ...(plans.value.length ? { y: "100%" } : {})
 }));
 const executionTableScroll = computed(() => ({
@@ -823,6 +830,7 @@ function toSchedule(plan: {
   name: string;
   description: string;
   enabled: boolean;
+  retentionDays?: number;
   channelCount: number;
   periods: RecordingPlanPeriod[];
   updatedAt: string;
@@ -833,6 +841,7 @@ function toSchedule(plan: {
     name: plan.name,
     description: plan.description,
     enabled: plan.enabled,
+    retentionDays: Number(plan.retentionDays) > 0 ? Number(plan.retentionDays) : 0,
     cycle: cycleLabel(days),
     timeSummary: timeSummary(days),
     channelCount: plan.channelCount,
@@ -856,7 +865,13 @@ function toPlanInput(plan: RecordingSchedule): RecordingPlanInput {
   const periods = plan.days.flatMap((day, dayIndex) =>
     day.periods.map(period => ({ weekday: dayIndex + 1, startSlot: timeToSlot(period.start), endSlot: timeToSlot(period.end) }))
   );
-  return { name: plan.name, description: plan.description, enabled: plan.enabled, periods };
+  return {
+    name: plan.name,
+    description: plan.description,
+    enabled: plan.enabled,
+    retentionDays: Number(plan.retentionDays) > 0 ? Number(plan.retentionDays) : 0,
+    periods
+  };
 }
 
 function toScheduleChannel(channel: PlanChannelStatus): ScheduleChannel {

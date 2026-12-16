@@ -15,6 +15,8 @@ export interface RecordingSchedule {
   name: string;
   enabled: boolean;
   description: string;
+  /** 录像文件保存天数：0 表示沿用全局「云端录像默认保留天数」，1-365 覆盖全局。 */
+  retentionDays: number;
   cycle: string;
   timeSummary: string;
   channelCount: number;

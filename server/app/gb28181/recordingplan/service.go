@@ -27,10 +27,11 @@ func (e *DomainError) Is(target error) bool {
 }
 
 var (
-	ErrPlanNotFound      = &DomainError{Code: "RECORDING_PLAN_NOT_FOUND", Message: "录像计划不存在"}
-	ErrPlanNameInvalid   = &DomainError{Code: "RECORDING_PLAN_NAME_INVALID", Message: "计划名称不能为空且不能超过 128 个字符"}
-	ErrPlanPeriodInvalid = &DomainError{Code: "RECORDING_PLAN_PERIOD_INVALID", Message: "录像时段配置不合法"}
-	ErrPlanHasBindings   = &DomainError{Code: "RECORDING_PLAN_HAS_BINDINGS", Message: "录像计划仍有关联通道，不能删除"}
+	ErrPlanNotFound         = &DomainError{Code: "RECORDING_PLAN_NOT_FOUND", Message: "录像计划不存在"}
+	ErrPlanNameInvalid      = &DomainError{Code: "RECORDING_PLAN_NAME_INVALID", Message: "计划名称不能为空且不能超过 128 个字符"}
+	ErrPlanPeriodInvalid    = &DomainError{Code: "RECORDING_PLAN_PERIOD_INVALID", Message: "录像时段配置不合法"}
+	ErrPlanRetentionInvalid = &DomainError{Code: "RECORDING_PLAN_RETENTION_INVALID", Message: "录像保存天数需为 0-365 的整数（0 表示沿用全局默认）"}
+	ErrPlanHasBindings      = &DomainError{Code: "RECORDING_PLAN_HAS_BINDINGS", Message: "录像计划仍有关联通道，不能删除"}
 )
 
 type PlanInput struct {
@@ -38,29 +39,35 @@ type PlanInput struct {
 	Description string            `json:"description"`
 	Enabled     bool              `json:"enabled"`
 	Periods     []schedule.Period `json:"periods"`
+	// RetentionDays 是录像保存天数：0 表示沿用全局默认，1-365 表示覆盖全局。
+	// 用指针区分「未传」与「显式传 0」：老客户端不传该字段时，更新计划不能把
+	// 已经配置好的保存天数静默抹回全局默认。
+	RetentionDays *int `json:"retentionDays"`
 }
 
 type PlanDetail struct {
-	ID          uint64            `json:"id"`
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Enabled     bool              `json:"enabled"`
-	Version     uint64            `json:"version"`
-	OwnerDeptID uint              `json:"ownerDeptId"`
-	Periods     []schedule.Period `json:"periods"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	UpdatedAt   time.Time         `json:"updatedAt"`
+	ID            uint64            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Enabled       bool              `json:"enabled"`
+	RetentionDays int               `json:"retentionDays"`
+	Version       uint64            `json:"version"`
+	OwnerDeptID   uint              `json:"ownerDeptId"`
+	Periods       []schedule.Period `json:"periods"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 type PlanSummary struct {
-	ID           uint64            `json:"id"`
-	Name         string            `json:"name"`
-	Description  string            `json:"description"`
-	Enabled      bool              `json:"enabled"`
-	Version      uint64            `json:"version"`
-	ChannelCount int64             `json:"channelCount"`
-	Periods      []schedule.Period `json:"periods"`
-	UpdatedAt    time.Time         `json:"updatedAt"`
+	ID            uint64            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Enabled       bool              `json:"enabled"`
+	RetentionDays int               `json:"retentionDays"`
+	Version       uint64            `json:"version"`
+	ChannelCount  int64             `json:"channelCount"`
+	Periods       []schedule.Period `json:"periods"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 type Service struct {
@@ -71,12 +78,17 @@ type Service struct {
 func NewService(db *gorm.DB) *Service { return &Service{db: db, now: time.Now} }
 
 func (s *Service) Create(ctx context.Context, ownerDeptID, actorID uint, input PlanInput) (*PlanDetail, error) {
-	name, periods, err := validatePlanInput(input)
+	name, periods, retention, err := validatePlanInput(input)
 	if err != nil {
 		return nil, err
 	}
+	retentionDays := 0
+	if retention != nil {
+		retentionDays = *retention
+	}
 	plan := &models.GbRecordingPlan{
-		Name: name, Description: strings.TrimSpace(input.Description), Status: boolStatus(input.Enabled),
+		Name: name, Description: strings.TrimSpace(input.Description), RetentionDays: retentionDays,
+		Status:  boolStatus(input.Enabled),
 		Version: 1, OwnerDeptID: ownerDeptID, CreatedBy: actorID, UpdatedBy: actorID,
 	}
 	periodRows := makePeriodRows(periods)
@@ -135,16 +147,17 @@ func (s *Service) PageSummaries(ctx context.Context, ownerDeptID uint, keyword s
 		return nil, 0, err
 	}
 	var rows []struct {
-		ID           uint64
-		Name         string
-		Description  string
-		Status       int8
-		Version      uint64
-		ChannelCount int64
-		UpdatedAt    time.Time
+		ID            uint64
+		Name          string
+		Description   string
+		RetentionDays int
+		Status        int8
+		Version       uint64
+		ChannelCount  int64
+		UpdatedAt     time.Time
 	}
 	err := query.Select(`gb_recording_plan.id, gb_recording_plan.name, gb_recording_plan.description,
-		gb_recording_plan.status, gb_recording_plan.version, gb_recording_plan.updated_at,
+		gb_recording_plan.retention_days, gb_recording_plan.status, gb_recording_plan.version, gb_recording_plan.updated_at,
 		(SELECT COUNT(*) FROM gb_recording_plan_binding b WHERE b.plan_id = gb_recording_plan.id) AS channel_count`).
 		Order("gb_recording_plan.id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&rows).Error
 	if err != nil {
@@ -166,13 +179,13 @@ func (s *Service) PageSummaries(ctx context.Context, ownerDeptID uint, keyword s
 		}
 	}
 	for _, row := range rows {
-		result = append(result, PlanSummary{ID: row.ID, Name: row.Name, Description: row.Description, Enabled: row.Status == 1, Version: row.Version, ChannelCount: row.ChannelCount, Periods: periodByPlan[row.ID], UpdatedAt: row.UpdatedAt})
+		result = append(result, PlanSummary{ID: row.ID, Name: row.Name, Description: row.Description, Enabled: row.Status == 1, RetentionDays: row.RetentionDays, Version: row.Version, ChannelCount: row.ChannelCount, Periods: periodByPlan[row.ID], UpdatedAt: row.UpdatedAt})
 	}
 	return result, total, nil
 }
 
 func (s *Service) Update(ctx context.Context, ownerDeptID, actorID uint, planID uint64, input PlanInput) (*PlanDetail, error) {
-	name, periods, err := validatePlanInput(input)
+	name, periods, retention, err := validatePlanInput(input)
 	if err != nil {
 		return nil, err
 	}
@@ -183,9 +196,13 @@ func (s *Service) Update(ctx context.Context, ownerDeptID, actorID uint, planID 
 			return findErr
 		}
 		newVersion := plan.Version + 1
+		retentionDays := plan.RetentionDays
+		if retention != nil {
+			retentionDays = *retention
+		}
 		result := tx.Model(&models.GbRecordingPlan{}).
 			Where("id = ? AND owner_dept_id = ? AND version = ?", planID, ownerDeptID, plan.Version).
-			Updates(map[string]any{"name": name, "description": strings.TrimSpace(input.Description), "status": boolStatus(input.Enabled), "version": newVersion, "updated_by": actorID})
+			Updates(map[string]any{"name": name, "description": strings.TrimSpace(input.Description), "retention_days": retentionDays, "status": boolStatus(input.Enabled), "version": newVersion, "updated_by": actorID})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -212,6 +229,7 @@ func (s *Service) Update(ctx context.Context, ownerDeptID, actorID uint, planID 
 		updated = *plan
 		updated.Name = name
 		updated.Description = strings.TrimSpace(input.Description)
+		updated.RetentionDays = retentionDays
 		updated.Status = boolStatus(input.Enabled)
 		updated.Version = newVersion
 		updated.UpdatedBy = actorID
@@ -230,6 +248,7 @@ func (s *Service) SetEnabled(ctx context.Context, ownerDeptID, actorID uint, pla
 	}
 	return s.Update(ctx, ownerDeptID, actorID, planID, PlanInput{
 		Name: current.Name, Description: current.Description, Enabled: enabled, Periods: current.Periods,
+		RetentionDays: &current.RetentionDays,
 	})
 }
 
@@ -252,16 +271,24 @@ func (s *Service) Delete(ctx context.Context, ownerDeptID uint, planID uint64) e
 	})
 }
 
-func validatePlanInput(input PlanInput) (string, []schedule.Period, error) {
+func validatePlanInput(input PlanInput) (string, []schedule.Period, *int, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || utf8.RuneCountInString(name) > 128 {
-		return "", nil, ErrPlanNameInvalid
+		return "", nil, nil, ErrPlanNameInvalid
+	}
+	var retentionDays *int
+	if input.RetentionDays != nil {
+		days := *input.RetentionDays
+		if days < 0 || days > 365 {
+			return "", nil, nil, ErrPlanRetentionInvalid
+		}
+		retentionDays = &days
 	}
 	periods, err := schedule.Normalize(input.Periods, input.Enabled)
 	if err != nil {
-		return "", nil, &DomainError{Code: ErrPlanPeriodInvalid.Code, Message: err.Error()}
+		return "", nil, nil, &DomainError{Code: ErrPlanPeriodInvalid.Code, Message: err.Error()}
 	}
-	return name, periods, nil
+	return name, periods, retentionDays, nil
 }
 
 func findPlan(db *gorm.DB, ownerDeptID uint, planID uint64) (*models.GbRecordingPlan, error) {
@@ -297,7 +324,7 @@ func makePeriodRows(periods []schedule.Period) []models.GbRecordingPlanPeriod {
 }
 
 func planDetail(plan *models.GbRecordingPlan, periods []schedule.Period) *PlanDetail {
-	return &PlanDetail{ID: plan.ID, Name: plan.Name, Description: plan.Description, Enabled: plan.Status == 1, Version: plan.Version, OwnerDeptID: plan.OwnerDeptID, Periods: periods, CreatedAt: plan.CreatedAt, UpdatedAt: plan.UpdatedAt}
+	return &PlanDetail{ID: plan.ID, Name: plan.Name, Description: plan.Description, Enabled: plan.Status == 1, RetentionDays: plan.RetentionDays, Version: plan.Version, OwnerDeptID: plan.OwnerDeptID, Periods: periods, CreatedAt: plan.CreatedAt, UpdatedAt: plan.UpdatedAt}
 }
 
 func boolStatus(value bool) int8 {

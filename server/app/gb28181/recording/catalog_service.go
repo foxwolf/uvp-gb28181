@@ -65,9 +65,13 @@ type CatalogServiceConfig struct {
 	RecordingStopper CatalogRecordingStopper
 	Proxy            *ContentProxy
 	Downloads        *DownloadRegistry
-	// RetentionDays 动态返回云端录像保留天数（与服务配置页同一个值）。
+	// RetentionDays 动态返回云端录像默认保留天数（与服务配置页同一个值）。
 	// 台账的「剩余清理时间」靠它推算，改配置立即生效、不必重启。
 	RetentionDays func() int
+	// LookupChannelRetentionDays 按通道解析录像计划单独设置的保存天数。
+	// 缺失的通道 / 返回 <=0 时回落 RetentionDays；查询失败也按全局默认展示，
+	// 不能因为计划表查询异常把整页台账拖挂。
+	LookupChannelRetentionDays func(ctx context.Context, channelIDs []uint) (map[uint]int, error)
 }
 
 type CatalogService struct {
@@ -83,6 +87,7 @@ type CatalogService struct {
 	proxy            *ContentProxy
 	downloads        *DownloadRegistry
 	retentionDays    func() int
+	lookupRetention  func(ctx context.Context, channelIDs []uint) (map[uint]int, error)
 }
 
 type FileDTOPage struct {
@@ -109,10 +114,11 @@ func NewCatalogService(config CatalogServiceConfig) *CatalogService {
 		recordingStopper: config.RecordingStopper,
 		downloads:        config.Downloads,
 		retentionDays:    config.RetentionDays,
+		lookupRetention:  config.LookupChannelRetentionDays,
 	}
 }
 
-// currentRetentionDays 返回当前生效的云端录像保留天数。
+// currentRetentionDays 返回当前生效的云端录像默认保留天数。
 // 配置缺省/非法时用 DefaultRetentionDays，与配置页的出厂默认值同源。
 func (s *CatalogService) currentRetentionDays() int {
 	if s != nil && s.retentionDays != nil {
@@ -121,6 +127,42 @@ func (s *CatalogService) currentRetentionDays() int {
 		}
 	}
 	return DefaultRetentionDays
+}
+
+// channelRetentionOverrides 批量解析通道级保存天数；计划未设置/查询失败返回空表，
+// 由调用方回落全局默认值。
+func (s *CatalogService) channelRetentionOverrides(ctx context.Context, channelIDs []uint) map[uint]int {
+	if s == nil || s.lookupRetention == nil || len(channelIDs) == 0 {
+		return nil
+	}
+	unique := make([]uint, 0, len(channelIDs))
+	seen := make(map[uint]struct{}, len(channelIDs))
+	for _, id := range channelIDs {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	overrides, err := s.lookupRetention(ctx, unique)
+	if err != nil {
+		return nil
+	}
+	return overrides
+}
+
+// effectiveRetentionDays 按「录像计划优先、全局默认兜底」取一条录像的保存天数。
+func effectiveRetentionDays(defaultDays int, overrides map[uint]int, channelID uint) int {
+	if days := overrides[channelID]; days > 0 {
+		return days
+	}
+	return defaultDays
 }
 
 type DeleteFileResult struct {
@@ -459,10 +501,15 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 	}
 	list := make([]FileDTO, 0, len(page.Files))
 	retention := s.currentRetentionDays()
+	channelIDs := make([]uint, 0, len(page.Files))
+	for _, file := range page.Files {
+		channelIDs = append(channelIDs, file.ChannelID)
+	}
+	overrides := s.channelRetentionOverrides(ctx, channelIDs)
 	for _, file := range page.Files {
 		list = append(list, ApplyRetention(
 			NewFileDTO(file, nodes.dto(file.NodeID), CatalogAvailability(file, nodes.known, nodes.offline, nodes.accessible)),
-			retention,
+			effectiveRetentionDays(retention, overrides, file.ChannelID),
 		))
 	}
 	return FileDTOPage{List: list, Total: page.Total, Page: page.Page, PageSize: page.PageSize}, nil
@@ -523,9 +570,10 @@ func (s *CatalogService) FileDetail(ctx context.Context, userID uint, fileID uin
 		return FileDTO{}, err
 	}
 	nodes := s.nodeSnapshot()
+	overrides := s.channelRetentionOverrides(ctx, []uint{file.ChannelID})
 	return ApplyRetention(
 		NewFileDTO(*file, nodes.dto(file.NodeID), CatalogAvailability(*file, nodes.known, nodes.offline, nodes.accessible)),
-		s.currentRetentionDays(),
+		effectiveRetentionDays(s.currentRetentionDays(), overrides, file.ChannelID),
 	), nil
 }
 

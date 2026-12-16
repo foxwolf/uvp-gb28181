@@ -109,3 +109,57 @@ func TestServicePageSummariesFiltersStatusAndCountsBindings(t *testing.T) {
 	require.True(t, rows[0].Enabled)
 	require.EqualValues(t, 1, rows[0].ChannelCount)
 }
+
+func intPtr(value int) *int { return &value }
+
+func TestServiceStoresValidatesAndPreservesRetentionDays(t *testing.T) {
+	db := newRepositoryTestDB(t)
+	service := NewService(db)
+
+	created, err := service.Create(context.Background(), 1, 2, PlanInput{
+		Name: "保留30天", Enabled: false, RetentionDays: intPtr(30),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 30, created.RetentionDays)
+
+	loaded, err := service.Get(context.Background(), 1, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, 30, loaded.RetentionDays)
+
+	rows, _, err := service.PageSummaries(context.Background(), 1, "", nil, 1, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 30, rows[0].RetentionDays)
+
+	// 老客户端更新时没带 retentionDays：不能把已配置的 30 天静默抹回全局默认。
+	updated, err := service.Update(context.Background(), 1, 2, created.ID, PlanInput{Name: "保留30天", Enabled: false})
+	require.NoError(t, err)
+	require.Equal(t, 30, updated.RetentionDays)
+
+	// 显式传 0 才表示改回「沿用全局默认」。
+	updated, err = service.Update(context.Background(), 1, 2, created.ID, PlanInput{
+		Name: "跟随全局", Enabled: false, RetentionDays: intPtr(0),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, updated.RetentionDays)
+
+	updated, err = service.Update(context.Background(), 1, 2, created.ID, PlanInput{
+		Name: "保留7天", Enabled: false, RetentionDays: intPtr(7),
+	})
+	require.NoError(t, err)
+	// 启停开关走 SetEnabled 时也必须保留已配置的保存天数。
+	disabled, err := service.SetEnabled(context.Background(), 1, 2, created.ID, false)
+	require.NoError(t, err)
+	require.Equal(t, 7, disabled.RetentionDays)
+
+	for _, invalid := range []int{-1, 366} {
+		_, err = service.Create(context.Background(), 1, 1, PlanInput{
+			Name: "非法天数", Enabled: false, RetentionDays: intPtr(invalid),
+		})
+		require.ErrorIs(t, err, ErrPlanRetentionInvalid)
+		_, err = service.Update(context.Background(), 1, 1, created.ID, PlanInput{
+			Name: "非法天数", Enabled: false, RetentionDays: intPtr(invalid),
+		})
+		require.ErrorIs(t, err, ErrPlanRetentionInvalid)
+	}
+}

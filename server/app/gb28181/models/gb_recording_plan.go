@@ -31,17 +31,20 @@ const (
 )
 
 type GbRecordingPlan struct {
-	ID          uint64         `gorm:"primaryKey" json:"id"`
-	Name        string         `gorm:"size:128;not null" json:"name"`
-	Description string         `gorm:"size:500;not null;default:''" json:"description"`
-	Status      int8           `gorm:"not null;default:1" json:"status"`
-	Version     uint64         `gorm:"not null;default:1" json:"version"`
-	OwnerDeptID uint           `gorm:"column:owner_dept_id;not null;index" json:"ownerDeptId"`
-	CreatedBy   uint           `gorm:"column:created_by;not null;default:0" json:"createdBy"`
-	UpdatedBy   uint           `gorm:"column:updated_by;not null;default:0" json:"updatedBy"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	UpdatedAt   time.Time      `json:"updatedAt"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+	ID          uint64 `gorm:"primaryKey" json:"id"`
+	Name        string `gorm:"size:128;not null" json:"name"`
+	Description string `gorm:"size:500;not null;default:''" json:"description"`
+	// RetentionDays 是计划内录像文件的保存天数：0 表示未单独设置，沿用全局
+	// 「云端录像默认保留天数」；>0 时覆盖全局默认（范围 1-365）。
+	RetentionDays int            `gorm:"column:retention_days;not null;default:0" json:"retentionDays"`
+	Status        int8           `gorm:"not null;default:1" json:"status"`
+	Version       uint64         `gorm:"not null;default:1" json:"version"`
+	OwnerDeptID   uint           `gorm:"column:owner_dept_id;not null;index" json:"ownerDeptId"`
+	CreatedBy     uint           `gorm:"column:created_by;not null;default:0" json:"createdBy"`
+	UpdatedBy     uint           `gorm:"column:updated_by;not null;default:0" json:"updatedBy"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
+	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (GbRecordingPlan) TableName() string { return "gb_recording_plan" }

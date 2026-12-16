@@ -15,6 +15,8 @@ describe("RecordingScheduleDrawer high fidelity workflow", () => {
     expect(source).toContain("计划详情");
     expect(source).toContain("每周时段");
     expect(source).toContain("应用通道");
+    expect(source).toContain("保存天数");
+    expect(source).toContain("跟随全局默认");
     expect(source).not.toContain("执行时区");
     expect(source).not.toContain("Asia/Shanghai");
     expect(source).not.toContain("保存计划");

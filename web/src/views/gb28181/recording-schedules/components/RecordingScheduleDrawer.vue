@@ -36,6 +36,10 @@
           <span class="schedule-summary-label">执行周期</span><strong>{{ schedule.cycle }}</strong>
         </div>
         <div>
+          <span class="schedule-summary-label">保存天数</span
+          ><strong>{{ schedule.retentionDays > 0 ? `${schedule.retentionDays} 天` : "跟随全局默认" }}</strong>
+        </div>
+        <div>
           <span class="schedule-summary-label">应用通道</span><strong>{{ schedule.channelCount }} 个</strong>
         </div>
       </section>
@@ -149,6 +153,7 @@ const emptySchedule: RecordingSchedule = {
   name: "—",
   enabled: false,
   description: "",
+  retentionDays: 0,
   cycle: "未配置",
   timeSummary: "—",
   channelCount: 0,

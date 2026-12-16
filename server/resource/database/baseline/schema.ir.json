@@ -6,7 +6,7 @@
     "live_table_count": 120,
     "included_table_count": 117,
     "excluded_table_count": 20,
-    "schema_fingerprint": "merge_alarm_channels_into_gb_channel_2026_12_13",
+    "schema_fingerprint": "recording_plan_retention_days_2026_12_16",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -12192,6 +12192,15 @@
           "extra": "",
           "comment": "",
           "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "retention_days",
+          "type": "int",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
         },
         {
           "name": "status",

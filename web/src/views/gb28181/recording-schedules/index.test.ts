@@ -33,6 +33,8 @@ describe("recording schedule prototype", () => {
     expect(source).not.toContain('id: "workday"');
     expect(source).toContain("执行周期");
     expect(source).toContain("录像时段");
+    expect(source).toContain("保存天数");
+    expect(source).toContain("跟随默认");
     expect(source).toContain("已应用通道");
     expect(source).toContain("新建计划");
     expect(source).toContain("分配通道");

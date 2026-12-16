@@ -175,6 +175,7 @@ describe("RecordingPlansPanel create-to-assign handoff", () => {
     name: "新计划",
     enabled: true,
     description: "",
+    retentionDays: 0,
     cycle: "每天",
     timeSummary: "00:00-24:00",
     channelCount: 0,
@@ -192,6 +193,7 @@ describe("RecordingPlansPanel create-to-assign handoff", () => {
     name: "新计划",
     description: "",
     enabled: true,
+    retentionDays: 0,
     version: 1,
     channelCount: 0,
     periods: [{ weekday: 1, startSlot: 0, endSlot: 48 }],
@@ -228,6 +230,17 @@ describe("RecordingPlansPanel create-to-assign handoff", () => {
     expect(vm.assignmentVisible).toBe(true);
     expect(vm.assignmentPane).toBe("assign");
     expect(vm.activePlan?.id).toBe("77");
+  });
+
+  it("sends the plan's recording retention days to the API", async () => {
+    const wrapper = mountPanel();
+    await wrapper.setProps({ active: true });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { savePlan: (plan: RecordingSchedule) => Promise<void> };
+    await vm.savePlan({ ...fullPlan, retentionDays: 30 });
+
+    expect(api.createRecordingPlan).toHaveBeenCalledTimes(1);
+    expect(api.createRecordingPlan).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 30 }));
   });
 
   it("does not reopen assignment after editing an existing plan", async () => {

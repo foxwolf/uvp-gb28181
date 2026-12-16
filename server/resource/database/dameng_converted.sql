@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: merge_alarm_channels_into_gb_channel_2026_12_13
+-- Schema fingerprint: recording_plan_retention_days_2026_12_16
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -1601,6 +1601,7 @@ CREATE TABLE "gb_recording_plan" (
   "id" BIGINT IDENTITY(1,1) NOT NULL,
   "name" VARCHAR(384) NOT NULL,
   "description" VARCHAR(1500) NOT NULL DEFAULT '',
+  "retention_days" INT NOT NULL DEFAULT 0,
   "status" TINYINT NOT NULL DEFAULT 1,
   "version" BIGINT NOT NULL DEFAULT 1,
   "owner_dept_id" INT NOT NULL,

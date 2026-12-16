@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: merge_alarm_channels_into_gb_channel_2026_12_13
+-- Schema fingerprint: recording_plan_retention_days_2026_12_16
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -1501,6 +1501,7 @@ CREATE TABLE `gb_recording_plan` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `name` varchar(128) NOT NULL,
   `description` varchar(500) NOT NULL DEFAULT '',
+  `retention_days` int NOT NULL DEFAULT 0,
   `status` tinyint NOT NULL DEFAULT 1,
   `version` bigint unsigned NOT NULL DEFAULT 1,
   `owner_dept_id` int unsigned NOT NULL,

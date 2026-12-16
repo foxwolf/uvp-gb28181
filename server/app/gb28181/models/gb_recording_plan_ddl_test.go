@@ -98,3 +98,15 @@ func TestRecordingPlanDownMigrationsExist(t *testing.T) {
 		require.NotContains(t, text, "gb_recording_session")
 	}
 }
+
+func TestRecordingPlanRetentionColumnPresentInAllSnapshots(t *testing.T) {
+	_, sourceFile, _, _ := runtime.Caller(0)
+	serverRoot := filepath.Join(filepath.Dir(sourceFile), "..", "..", "..")
+	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql", "dameng_converted.sql"} {
+		t.Run(name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
+			require.NoError(t, err)
+			require.Containsf(t, strings.ToLower(string(body)), "retention_days", "%s missing retention_days", name)
+		})
+	}
+}

@@ -74,3 +74,66 @@ func TestCatalogServiceUsesLiveRetentionDays(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 90, detail.RetentionDays, "保留天数必须即时生效，否则台账上的倒计时会与配置页对不上")
 }
+
+// 通道绑定的录像计划单独设了保存天数时按计划值走；没绑定 / 计划未设置 /
+// 计划已删除 / 推流接入（channel_id=0）都回落全局默认值。
+func TestCatalogServicePrefersPlanRetentionDays(t *testing.T) {
+	db := newCatalogServiceDB(t)
+	require.NoError(t, db.AutoMigrate(&models.GbRecordingPlan{}, &models.GbRecordingPlanBinding{}))
+	start := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
+	planned := catalogFile(301, 10, 1, start, "planned.mp4") // ChannelID=301
+	fallback := catalogFile(302, 10, 1, start, "fallback.mp4")
+	require.NoError(t, db.Create(&planned).Error)
+	require.NoError(t, db.Create(&fallback).Error)
+
+	plan := models.GbRecordingPlan{Name: "保存30天", Status: 1, Version: 1, OwnerDeptID: 10, RetentionDays: 30}
+	require.NoError(t, db.Create(&plan).Error)
+	require.NoError(t, db.Create(&models.GbRecordingPlanBinding{
+		PlanID: plan.ID, ChannelID: 301, OwnerDeptID: 10, AssignedAt: start,
+	}).Error)
+
+	service := NewCatalogService(CatalogServiceConfig{
+		Repo:  NewGormRepo(db),
+		Nodes: catalogTestNodes{nodes: map[int64]*node.Node{1: {ID: 1, State: node.StateActive}}},
+		ResolveAccess: func(context.Context, uint) (CatalogAccess, error) {
+			return CatalogAccess{DeptIDs: []uint{10}}, nil
+		},
+		RetentionDays: func() int { return 7 },
+		LookupChannelRetentionDays: func(ctx context.Context, channelIDs []uint) (map[uint]int, error) {
+			return LookupChannelRetentionDays(ctx, db, channelIDs)
+		},
+	})
+
+	page, err := service.ListFiles(context.Background(), 7, FileQuery{Page: 1, PageSize: 20})
+	require.NoError(t, err)
+	require.Len(t, page.List, 2)
+	daysByID := map[string]int{}
+	for _, item := range page.List {
+		daysByID[item.ID] = item.RetentionDays
+	}
+	require.Equal(t, 30, daysByID["301"])
+	require.Equal(t, 7, daysByID["302"])
+
+	detail, err := service.FileDetail(context.Background(), 7, 301)
+	require.NoError(t, err)
+	require.Equal(t, 30, detail.RetentionDays)
+
+	// 计划改了保存天数，已经录好的文件到期时间跟着变（不缓存旧值）。
+	require.NoError(t, db.Model(&models.GbRecordingPlan{}).Where("id = ?", plan.ID).Update("retention_days", 90).Error)
+	detail, err = service.FileDetail(context.Background(), 7, 301)
+	require.NoError(t, err)
+	require.Equal(t, 90, detail.RetentionDays)
+
+	// 计划未单独设置 => 回落全局默认。
+	require.NoError(t, db.Model(&models.GbRecordingPlan{}).Where("id = ?", plan.ID).Update("retention_days", 0).Error)
+	detail, err = service.FileDetail(context.Background(), 7, 301)
+	require.NoError(t, err)
+	require.Equal(t, 7, detail.RetentionDays)
+
+	// 计划被软删除 => 回落全局默认。
+	require.NoError(t, db.Model(&models.GbRecordingPlan{}).Where("id = ?", plan.ID).Update("retention_days", 30).Error)
+	require.NoError(t, db.Delete(&models.GbRecordingPlan{}, plan.ID).Error)
+	detail, err = service.FileDetail(context.Background(), 7, 301)
+	require.NoError(t, err)
+	require.Equal(t, 7, detail.RetentionDays)
+}

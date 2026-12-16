@@ -13,6 +13,8 @@ export interface RecordingPlanSummary {
   name: string;
   description: string;
   enabled: boolean;
+  /** 录像文件保存天数：0 表示沿用全局默认，1-365 覆盖全局。 */
+  retentionDays: number;
   version: number;
   channelCount: number;
   periods: RecordingPlanPeriod[];
@@ -29,6 +31,7 @@ export interface RecordingPlanInput {
   name: string;
   description: string;
   enabled: boolean;
+  retentionDays: number;
   periods: RecordingPlanPeriod[];
 }
 

@@ -36,6 +36,16 @@
           <a-form-item label="计划说明">
             <a-input v-model="form.description" allow-clear placeholder="说明适用区域或业务场景" :max-length="120" />
           </a-form-item>
+          <a-form-item label="录像保存天数（天）">
+            <a-input-number
+              v-model="form.retentionDays"
+              class="retention-days-input"
+              :min="0"
+              :max="365"
+              :precision="0"
+              placeholder="0 表示沿用全局默认"
+            />
+          </a-form-item>
         </div>
       </a-form>
 
@@ -122,6 +132,7 @@ const emptyPlan = (): RecordingSchedule => ({
   name: "",
   enabled: true,
   description: "",
+  retentionDays: 0,
   cycle: "未配置",
   timeSummary: "—",
   channelCount: 0,
@@ -145,6 +156,7 @@ const selectedPeriodCount = computed(() => selectedPeriodGroups.value.reduce((to
 
 function syncEditor() {
   const source = clone(props.plan || emptyPlan());
+  source.retentionDays = Number(source.retentionDays) > 0 ? Math.trunc(Number(source.retentionDays)) : 0;
   Object.assign(form, source);
   weekSlots.forEach(daySlots => daySlots.fill(false));
   source.days.forEach((day, dayIndex) => {
@@ -175,7 +187,13 @@ function save() {
     Message.warning("启用计划至少需要选择一个录像时段");
     return;
   }
+  const retentionDays = Number(form.retentionDays ?? 0);
+  if (!Number.isInteger(retentionDays) || retentionDays < 0 || retentionDays > 365) {
+    Message.warning("录像保存天数需为 0-365 的整数");
+    return;
+  }
   const saved = clone(form);
+  saved.retentionDays = retentionDays;
   saved.id ||= `schedule-${Date.now()}`;
   saved.days = dayNames.map((name, dayIndex) => {
     const periods = slotsToPeriods(weekSlots[dayIndex]);
@@ -288,8 +306,11 @@ watch(
 }
 .basic-form-grid {
   display: grid;
-  grid-template-columns: minmax(260px, 1fr) 150px minmax(300px, 1.35fr);
+  grid-template-columns: minmax(220px, 1fr) 130px minmax(240px, 1.2fr) 190px;
   gap: 14px;
+}
+.retention-days-input {
+  width: 100%;
 }
 .schedule-editor-form :deep(.arco-form-item) {
   margin-bottom: 12px;

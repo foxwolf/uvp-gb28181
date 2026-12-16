@@ -37,8 +37,9 @@ type FileDTO struct {
 	DiscoveredAt  *time.Time `json:"discoveredAt"`
 	LastSeenAt    *time.Time `json:"lastSeenAt"`
 	MissingAt     *time.Time `json:"missingAt"`
-	// RetentionDays 是这条录像**生效的**保留天数（当前是全平台一个值，
-	// 将来按通道/计划下发时改这里，前端与清理任务都读它，不要再各自取配置）。
+	// RetentionDays 是这条录像**生效的**保留天数：通道所属录像计划单独设置了
+	// 保存天数就用计划值，否则回落到全局「云端录像默认保留天数」。前端与后续
+	// 清理任务都读它，不要再各自取配置。
 	RetentionDays int `json:"retentionDays"`
 	// ExpiresAt 是按保留期推算出的清理时刻，仅供台账展示「剩余清理时间」。
 	// 录像起始时间未知（元数据 partial）时为 nil —— 宁可显示「--」也不要猜。
@@ -132,8 +133,8 @@ type CatalogOptionsDTO struct {
 // 结束时间推导不出来就退回起始时间，再退回平台发现时间；三者都没有
 // （元数据 partial 且从未对账）就是未知，expiresAt 留空、前端显示「--」。
 //
-// ⛔ 不在这里读配置：保留天数由调用方传入。将来「按通道/计划设保留期」时
-// 只换这个入参，展示与清理都跟着走，不要在别处再取一次全局配置。
+// ⛔ 不在这里读配置：保留天数由调用方按「计划优先、全局兜底」解析后传入。
+// 展示与清理都跟着这个入参走，不要在别处再取一次全局配置。
 func ApplyRetention(dto FileDTO, days int) FileDTO {
 	if days <= 0 {
 		days = DefaultRetentionDays
