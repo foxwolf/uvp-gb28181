@@ -4076,24 +4076,20 @@ describe("PlayConsoleLinked 双区联动", () => {
     expect(trackIdInput.attributes("modelvalue")).toBe("21");
     const nameInput = dialog.get("[data-testid='cruise-save-name-input']");
     expect(nameInput.attributes("modelvalue")).toBe("巡航 21");
-    // 默认 1 个巡航点(预置位 1)
-    expect(dialog.findAll("[data-testid='cruise-stop-row']")).toHaveLength(1);
-    expect(dialog.get("[data-testid='cruise-stop-add-btn']").text()).toContain("添加巡航点");
-    expect(dialog.get("[data-testid='cruise-save-speed']").attributes("min")).toBe("1");
-    expect(dialog.get("[data-testid='cruise-save-speed']").attributes("max")).toBe("4095");
-    expect(dialog.get("[data-testid='cruise-save-dwell']").attributes("min")).toBe("1");
-    expect(dialog.get("[data-testid='cruise-save-dwell']").attributes("max")).toBe("4095");
-    // 速度没有统一物理单位,提示必须说出来,否则操作员会以为 128 是某种百分比
-    expect(dialog.text()).toContain("没有统一物理单位");
-    // 停留时间只有「秒」一种解释,提示要带单位
-    expect(dialog.text()).toContain("单位是秒");
-    // 速度/停留时间都是**组级**的(控制层 0x86/0x87 只带巡航组号,不带点编号),
-    // 界面必须如实说,否则操作员会一直找"逐点设置"的入口
-    expect(dialog.text()).toContain("不支持逐点设置");
+    expect(dialog.findAll("[data-testid='cruise-stop-row']")).toHaveLength(0);
+    expect(dialog.text()).toContain("按巡航顺序点击预置位");
+    expect(wrapper.get("[data-testid='cruise-submit']").attributes("disabled")).toBeDefined();
+    expect(dialog.get("[data-testid='cruise-settings-toggle']").attributes("aria-expanded")).toBe("false");
+    expect(dialog.get("[data-testid='cruise-summary']").text()).toContain("每点停留 5 秒 · 速度 128");
+    await dialog.get("[data-testid='cruise-settings-toggle']").trigger("click");
+    for (const field of ["speed", "dwell"]) {
+      const input = dialog.get(`[data-testid='cruise-save-${field}']`);
+      expect(input.attributes("min")).toBe("1");
+      expect(input.attributes("max")).toBe("4095");
+    }
     expect(dialog.text()).toContain("整条轨迹共用");
+    expect(dialog.text()).toContain("实际转速因设备而异");
     expect(dialog.text()).not.toContain("0 表示");
-    // 上界换算成人能感知的说法,免得操作员对着 4095 猜那是多久
-    expect(dialog.text()).toContain("最长约 68 分钟");
     wrapper.unmount();
   });
 
@@ -4272,30 +4268,96 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
-  it("巡航点最多 32 个且列表内部滚动,添加入口保持醒目", async () => {
+  it("巡航按点击顺序添加、允许重复，支持单步移动、拖动及删除最后一个点", async () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    const rows = () => wrapper.findAll("[data-testid='cruise-stop-row']");
+    const order = () => rows().map(row => row.get(".cruise-stop-name").text());
+    for (const id of [3, 1, 3]) await wrapper.get(`[data-testid='cruise-pick-${id}']`).trigger("click");
+    expect(order()).toEqual(["预置位 3", "预置位 1", "预置位 3"]);
+    await rows()[1].get("[aria-label='上移巡航点']").trigger("click");
+    expect(wrapper.text()).toContain("回到预置位 1，循环巡航");
+    await rows()[0].trigger("dragstart");
+    await rows()[2].trigger("drop");
+    expect(order()).toEqual(["预置位 3", "预置位 3", "预置位 1"]);
+    for (let i = 0; i < 3; i++) await rows()[0].get("[aria-label='删除巡航点']").trigger("click");
+    expect(rows()).toHaveLength(0);
+    expect(wrapper.get("[data-testid='cruise-submit']").attributes("disabled")).toBeDefined();
+    expect(api.createCruiseTrack).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("巡航点达到 32 个后所有预置位禁用，删除后可继续添加", async () => {
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
+    await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    const pick = wrapper.get("[data-testid='cruise-pick-1']");
+    for (let index = 0; index < 33; index++) await pick.trigger("click");
+    expect(wrapper.findAll("[data-testid='cruise-stop-row']")).toHaveLength(32);
+    expect(pick.attributes("disabled")).toBeDefined();
+    expect(wrapper.get("[data-testid='cruise-pick-2']").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("已达上限");
+    await wrapper.get("[aria-label='删除巡航点']").trigger("click");
+    expect(pick.attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
 
-    const addStop = wrapper.get("[data-testid='cruise-stop-add-btn']");
-    for (let index = 1; index < 32; index += 1) await addStop.trigger("click");
-
-    const dialog = wrapper.get("[data-testid='cruise-save-dialog']");
-    expect(dialog.findAll("[data-testid='cruise-stop-row']")).toHaveLength(32);
-    expect(addStop.attributes("disabled")).toBeDefined();
-    expect(addStop.text()).toContain("已达到 32 站上限");
-
-    const source = readFileSync(
-      resolve(process.cwd(), "src/views/gb28181/components/play-console/PlayConsoleDialogs.vue"),
-      "utf8"
+  it("巡航设置跟随草稿，换编号时撤销覆盖授权，非法输入不能按旧值下发", async () => {
+    api.createCruiseTrack.mockResolvedValueOnce({
+      code: 0,
+      message: "",
+      data: { channelId: "C", trackId: 22, totalStops: 1, completedStops: 1, status: "sent", steps: [] }
+    });
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-2']").trigger("click");
+    const toggle = wrapper.get("[data-testid='cruise-settings-toggle']");
+    await toggle.trigger("click");
+    await wrapper.get("[data-testid='cruise-save-dwell'] input").setValue("12");
+    expect(wrapper.get("[data-testid='cruise-summary']").text()).toContain("每点停留 12 秒");
+    await wrapper.get("[data-testid='cruise-save-replace'] input").setValue(true);
+    expect(wrapper.get("[data-testid='cruise-submit']").text()).toBe("覆盖并下发");
+    await wrapper.get("[data-testid='cruise-save-track-id'] input").setValue("22");
+    expect(wrapper.get("[data-testid='cruise-submit']").text()).toBe("创建并下发");
+    await wrapper.get("[data-testid='cruise-save-speed'] input").setValue("4096");
+    await wrapper.get("[data-testid='cruise-submit']").trigger("click");
+    expect(api.createCruiseTrack).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-testid='cruise-save-error']").text()).toContain("4095");
+    await wrapper.get("[data-testid='cruise-send-speed'] input").setValue(true);
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.get("[data-testid='cruise-summary']").text()).toContain("速度沿用设备");
+    await wrapper.get("[data-testid='cruise-submit']").trigger("click");
+    await flushPromises();
+    expect(api.createCruiseTrack).toHaveBeenCalledWith(
+      channel.id,
+      expect.objectContaining({ speed: 0, dwellSec: 12, trackId: 22 })
     );
-    expect(source).toMatch(/\.cruise-stops-list\s*\{[^}]*max-height:\s*clamp\(168px,\s*30vh,\s*260px\)[^}]*overflow-y:\s*auto/s);
-    expect(source).toMatch(/\.cruise-stop-add\.arco-btn\[type="button"\]\s*\{[^}]*width:\s*100%[^}]*min-height:\s*44px/s);
-    expect(source).toMatch(
-      // ⛔ 同上：两种媒体查询写法都接受（stylelint --fix 会把 max-width 改成 width <=）。
-      /@media \((?:max-width:\s*560px|width <= 560px)\)\s*\{[^}]*\.cruise-save-form\s*\{[^}]*max-height:\s*calc\(100dvh - 210px\)/s
-    );
+    expect((wrapper.vm as unknown as { saveCruiseDialogVisible: boolean }).saveCruiseDialogVisible).toBe(false);
+    await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    expect(wrapper.get("[data-testid='cruise-settings-toggle']").attributes("aria-expanded")).toBe("false");
+    expect(wrapper.findAll("[data-testid='cruise-stop-row']")).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it("巡航部分下发失败时指出成功范围和失败点，并保留路线供核对", async () => {
+    api.createCruiseTrack.mockResolvedValueOnce({
+      code: 4200,
+      message: "巡航建立部分失败",
+      data: { channelId: "C", trackId: 21, totalStops: 3, completedStops: 2, status: "add_stop_failed", steps: [] }
+    });
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    for (const id of [2, 3, 1]) await wrapper.get(`[data-testid='cruise-pick-${id}']`).trigger("click");
+    await wrapper.get("[data-testid='cruise-submit']").trigger("click");
+    await flushPromises();
+    const error = wrapper.get("[data-testid='cruise-save-error']").text();
+    expect(error).toContain("前 2 个巡航点已下发");
+    expect(error).toContain("第 3 个巡航点（预置位 1）下发失败");
+    expect(wrapper.findAll("[data-testid='cruise-stop-row']")).toHaveLength(3);
     wrapper.unmount();
   });
 
@@ -4303,31 +4365,21 @@ describe("PlayConsoleLinked 双区联动", () => {
     api.createCruiseTrack.mockResolvedValue({
       code: 0,
       message: "",
-      data: { channelId: "C", trackId: 21, totalStops: 1, completedStops: 1, status: "accepted", steps: [] }
+      data: { channelId: "C", trackId: 21, totalStops: 3, completedStops: 3, status: "accepted", steps: [] }
     });
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
     await flushPromises();
 
-    // 直接触发 beforeOk(a-modal 底部按钮在测试 stub 下不便点击)
-    const vm = wrapper.vm as unknown as {
-      handleSaveCruiseBeforeOk: (done: (ok: boolean) => void) => Promise<void>;
-      cruiseDraft: { trackId: number; replaceExisting: boolean };
-    };
-    expect(typeof vm.handleSaveCruiseBeforeOk).toBe("function");
-    await new Promise<void>(resolve => {
-      vm.handleSaveCruiseBeforeOk(ok => {
-        expect(ok).toBe(true);
-        resolve();
-      });
-    });
+    for (const id of [4, 2, 4]) await wrapper.get(`[data-testid='cruise-pick-${id}']`).trigger("click");
+    await wrapper.get("[data-testid='cruise-submit']").trigger("click");
     await flushPromises();
     expect(api.createCruiseTrack).toHaveBeenCalledWith(
       channel.id,
       expect.objectContaining({
         trackId: 21,
-        stops: [{ presetId: 1 }],
+        stops: [{ presetId: 4 }, { presetId: 2 }, { presetId: 4 }],
         speed: 128,
         dwellSec: 5,
         replaceExisting: false
@@ -4345,6 +4397,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-1']").trigger("click");
     await flushPromises();
 
     const vm = wrapper.vm as unknown as {
@@ -4408,6 +4461,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-1']").trigger("click");
     const vm = wrapper.vm as unknown as {
       handleSaveCruiseBeforeOk: (done: (ok: boolean) => void) => Promise<void>;
     };
@@ -4439,6 +4493,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-1']").trigger("click");
 
     const vm = wrapper.vm as unknown as {
       handleSaveCruiseBeforeOk: (done: (ok: boolean) => void) => Promise<void>;
@@ -4450,11 +4505,11 @@ describe("PlayConsoleLinked 双区联动", () => {
     const dialog = wrapper.get("[data-testid='cruise-save-dialog']");
     expect(dialog.get("[data-testid='cruise-save-track-id']").attributes("disabled")).toBeDefined();
     expect(dialog.get("[data-testid='cruise-save-name-input']").attributes("disabled")).toBeDefined();
-    expect(dialog.get("[data-testid='cruise-stop-add-btn']").attributes("disabled")).toBeDefined();
+    expect(dialog.get("[data-testid='cruise-pick-1']").attributes("disabled")).toBeDefined();
     expect(dialog.get("[data-testid='cruise-save-speed']").attributes("disabled")).toBeDefined();
     expect(dialog.get("[data-testid='cruise-save-dwell']").attributes("disabled")).toBeDefined();
-    expect(dialog.get("[data-testid='cruise-send-speed']").attributes("disabled")).toBeDefined();
-    expect(dialog.get("[data-testid='cruise-send-dwell']").attributes("disabled")).toBeDefined();
+    expect(dialog.get("[data-testid='cruise-send-speed'] input").attributes("disabled")).toBeDefined();
+    expect(dialog.get("[data-testid='cruise-send-dwell'] input").attributes("disabled")).toBeDefined();
     vm.closeSaveCruiseDialog();
     await wrapper.vm.$nextTick();
     expect(wrapper.find("[data-testid='cruise-save-dialog']").exists()).toBe(true);
@@ -4477,6 +4532,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-1']").trigger("click");
     await flushPromises();
 
     const vm = wrapper.vm as unknown as {
@@ -4552,6 +4608,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
     await wrapper.get("[data-testid='cruise-add-btn']").trigger("click");
+    await wrapper.get("[data-testid='cruise-pick-1']").trigger("click");
     await flushPromises();
 
     const vm = wrapper.vm as unknown as {

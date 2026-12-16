@@ -87,9 +87,9 @@ describe("播放控制台表单控件", () => {
       resolve(process.cwd(), "src/views/gb28181/components/play-console/PlayConsoleDialogs.vue"),
       "utf8"
     );
-    expect(hasRuleBlock(dialogs, '.cruise-stop-add.arco-btn[type="button"]', "background: var(--uvp-btn-success-soft)")).toBe(
-      true
-    );
+    // 左侧只在草稿中选择预置位，沿用系统文字按钮，写入设备由底部主按钮负责。
+    expect(dialogs).toMatch(/<a-button[^>]*type="text"[^>]*class="cruise-pick"/s);
+    expect(dialogs).toContain('data-testid="cruise-submit"');
 
     // ② 「停止跟踪」和「自动跟踪」必须是两个颜色 —— 这是控制台里最贵的一次误点。
     expect(

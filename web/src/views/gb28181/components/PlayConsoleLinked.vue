@@ -1430,7 +1430,6 @@ const cruiseDraftError = computed(() => {
 });
 function openSaveCruiseDialog() {
   if (!canControlPtzCruise.value || !props.channel || presets.value.length === 0) return;
-  const firstPreset = presets.value[0].id;
   cruiseDraft.value = {
     trackId: nextCruiseTrackId(),
     name: `巡航 ${nextCruiseTrackId()}`,
@@ -1438,7 +1437,7 @@ function openSaveCruiseDialog() {
     dwellSec: 5,
     sendSpeed: true,
     sendDwell: true,
-    stops: [newCruiseStop(firstPreset)],
+    stops: [],
     replaceExisting: false,
     submitting: false,
     idempotencyKey: newCruiseIdempotencyKey()
@@ -1457,12 +1456,10 @@ function closeSaveCruiseDialog() {
 function canCloseSaveCruiseDialog() {
   return !cruiseDraft.value?.submitting;
 }
-async function addCruiseStop() {
-  if (!cruiseDraft.value || cruiseDraft.value.submitting || cruiseDraft.value.stops.length >= 32) return;
-  const usedPresetIds = new Set(cruiseDraft.value.stops.map(stop => stop.presetId));
-  const fallback = presets.value.find(preset => !usedPresetIds.has(preset.id))?.id ?? presets.value[0]?.id;
-  if (!fallback) return;
-  cruiseDraft.value.stops.push(newCruiseStop(fallback));
+async function addCruiseStop(presetId: number) {
+  const draft = cruiseDraft.value;
+  if (!draft || draft.submitting || draft.stops.length >= 32 || !presets.value.some(p => p.id === presetId)) return;
+  draft.stops.push(newCruiseStop(presetId));
   await nextTick();
   if (cruiseStopsListEl.value) cruiseStopsListEl.value.scrollTop = cruiseStopsListEl.value.scrollHeight;
 }
@@ -1474,7 +1471,7 @@ function moveCruiseStop(index: number, delta: number) {
   if (!cruiseDraft.value || cruiseDraft.value.submitting) return;
   const stops = cruiseDraft.value.stops;
   const target = index + delta;
-  if (target < 0 || target >= stops.length) return;
+  if (index < 0 || index >= stops.length || target < 0 || target >= stops.length) return;
   const [item] = stops.splice(index, 1);
   stops.splice(target, 0, item);
 }
@@ -1512,26 +1509,31 @@ async function handleSaveCruiseBeforeOk(done: (closable?: boolean) => void) {
       return;
     }
     if (response.code === 0) {
-      Message.info(
-        `巡航 #${draft.trackId} 配置已下发,等设备回传确认(${response.data?.completedStops ?? 0}/${response.data?.totalStops ?? 0} 个巡航点)`
-      );
+      Message.info(`巡航 #${draft.trackId} 配置已下发，等待设备确认（${draft.stops.length} 个巡航点）`);
       await loadCruises(channelId, token, false);
       if (token !== sessionToken || props.channel?.id !== channelId || cruiseDraft.value !== draft) {
         done(false);
         return;
       }
       scheduleCruiseReconcilePolling(channelId, token);
+      draft.submitting = false;
+      closeSaveCruiseDialog();
       done(true);
-      cruiseDraft.value = null;
-      cruiseDraftTouched.value = false;
-      cruiseDraftSubmitError.value = "";
       return;
     }
     const data = response.data;
     const completed = data?.completedStops ?? 0;
-    const total = data?.totalStops ?? draft.stops.length;
-    cruiseDraftSubmitError.value = `已有 ${completed}/${total} 个巡航点下发成功,请关闭后刷新设备状态再重建:${response.message || data?.error || "未知原因"}`;
-    Message.warning(`巡航 #${draft.trackId} 只下发了 ${completed}/${total} 个巡航点,请先核对设备状态`);
+    const failedStop = draft.stops[completed];
+    let reason = response.message || data?.error || "巡航建立失败";
+    if (data?.status === "add_stop_failed" && failedStop) {
+      const name = presets.value.find(p => p.id === failedStop.presetId)?.name || `预置位 #${failedStop.presetId}`;
+      reason = `第 ${completed + 1} 个巡航点（${name}）下发失败`;
+    } else if (data?.status === "clear_failed") reason = "原轨迹清空失败";
+    else if (data?.status === "set_speed_failed") reason = "巡航速度下发失败";
+    else if (data?.status === "set_dwell_failed") reason = "停留时间下发失败";
+    const progress = completed ? `前 ${completed} 个巡航点已下发，` : "";
+    cruiseDraftSubmitError.value = `${progress}${reason}。请关闭弹窗，刷新设备状态后再重建。`;
+    Message.warning(cruiseDraftSubmitError.value);
     scheduleCruiseReconcilePolling(channelId, token);
     done(false);
   } catch (error: any) {
