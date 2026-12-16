@@ -876,22 +876,6 @@ onUnmounted(() => {
           <a-row :gutter="24">
             <a-col :span="isMobile ? 24 : 12">
               <a-form-item
-                field="videoShare.defaultEnabled"
-                label="新设备默认开启分享"
-                tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
-              >
-                <a-switch
-                  v-model="draft.videoShare.defaultEnabled"
-                  :loading="aggregateLoading || aggregateSaving"
-                  :disabled="!configReady || aggregateSaving"
-                >
-                  <template #checked>开启</template>
-                  <template #unchecked>关闭</template>
-                </a-switch>
-              </a-form-item>
-            </a-col>
-            <a-col :span="isMobile ? 24 : 12">
-              <a-form-item
                 field="saveMobilePositionHistory"
                 label="保存移动位置历史轨迹"
                 tooltip="关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
@@ -1279,6 +1263,22 @@ onUnmounted(() => {
                     aria-label="自定义分享有效期（分钟）"
                   />
                 </div>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="videoShare.defaultEnabled"
+                label="新设备默认开启分享"
+                tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
+              >
+                <a-switch
+                  v-model="draft.videoShare.defaultEnabled"
+                  :loading="aggregateLoading || aggregateSaving"
+                  :disabled="!configReady || aggregateSaving"
+                >
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
               </a-form-item>
             </a-col>
             <a-col :span="isMobile ? 24 : 12">

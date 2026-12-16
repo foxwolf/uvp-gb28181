@@ -1372,7 +1372,7 @@ describe("ServiceConfig edit mode", () => {
     const toggle = wrapper.get("[data-field='videoShare.defaultEnabled'] button");
     const field = wrapper.get("[data-field='videoShare.ttlSeconds']");
     expect(field.element.closest("section")?.getAttribute("data-tab-panel")).toBe("playback");
-    expect(toggle.element.closest("section")?.getAttribute("data-tab-panel")).toBe("gb");
+    expect(toggle.element.closest("section")?.getAttribute("data-tab-panel")).toBe("playback");
     expect(toggle.text()).toBe("false");
     expect(field.get("select").element).toHaveProperty("value", "300");
     expect(field.get("select").element).toHaveProperty("disabled", false);
