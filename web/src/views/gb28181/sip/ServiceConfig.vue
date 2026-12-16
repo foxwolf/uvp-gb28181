@@ -1239,50 +1239,6 @@ onUnmounted(() => {
             </a-col>
             <a-col :span="isMobile ? 24 : 12">
               <a-form-item
-                field="videoShare.ttlSeconds"
-                label="分享链接有效期"
-                tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
-                :validate-status="videoShareConfigValid ? undefined : 'error'"
-                :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
-              >
-                <div class="video-share-expiry-control">
-                  <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
-                    <a-option value="180">3 分钟</a-option>
-                    <a-option value="300">5 分钟</a-option>
-                    <a-option value="1800">30 分钟</a-option>
-                    <a-option value="3600">1 小时</a-option>
-                    <a-option value="custom">自定义</a-option>
-                  </a-select>
-                  <a-input-number
-                    v-if="draft.videoShare.ttlChoice === 'custom'"
-                    v-model="draft.videoShare.customMinutes"
-                    :min="1"
-                    :max="153722867"
-                    :precision="0"
-                    :disabled="!configReady || aggregateSaving"
-                    aria-label="自定义分享有效期（分钟）"
-                  />
-                </div>
-              </a-form-item>
-            </a-col>
-            <a-col :span="isMobile ? 24 : 12">
-              <a-form-item
-                field="videoShare.defaultEnabled"
-                label="新设备默认开启分享"
-                tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
-              >
-                <a-switch
-                  v-model="draft.videoShare.defaultEnabled"
-                  :loading="aggregateLoading || aggregateSaving"
-                  :disabled="!configReady || aggregateSaving"
-                >
-                  <template #checked>开启</template>
-                  <template #unchecked>关闭</template>
-                </a-switch>
-              </a-form-item>
-            </a-col>
-            <a-col :span="isMobile ? 24 : 12">
-              <a-form-item
                 field="fixedAddressEnabled"
                 label="固定播放地址"
                 tooltip="开启后，新建实时播放使用稳定的固定播放地址；关闭时沿用动态播放地址。"
@@ -1433,6 +1389,50 @@ onUnmounted(() => {
                   :loading="playbackSettingsLoading || playbackSettingsSaving"
                   :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
                 />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="videoShare.ttlSeconds"
+                label="分享链接有效期"
+                tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
+                :validate-status="videoShareConfigValid ? undefined : 'error'"
+                :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
+              >
+                <div class="video-share-expiry-control">
+                  <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
+                    <a-option value="180">3 分钟</a-option>
+                    <a-option value="300">5 分钟</a-option>
+                    <a-option value="1800">30 分钟</a-option>
+                    <a-option value="3600">1 小时</a-option>
+                    <a-option value="custom">自定义</a-option>
+                  </a-select>
+                  <a-input-number
+                    v-if="draft.videoShare.ttlChoice === 'custom'"
+                    v-model="draft.videoShare.customMinutes"
+                    :min="1"
+                    :max="153722867"
+                    :precision="0"
+                    :disabled="!configReady || aggregateSaving"
+                    aria-label="自定义分享有效期（分钟）"
+                  />
+                </div>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="videoShare.defaultEnabled"
+                label="新设备默认开启分享"
+                tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
+              >
+                <a-switch
+                  v-model="draft.videoShare.defaultEnabled"
+                  :loading="aggregateLoading || aggregateSaving"
+                  :disabled="!configReady || aggregateSaving"
+                >
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
               </a-form-item>
             </a-col>
           </a-row>
