@@ -78,6 +78,7 @@ func newDeviceMgmtRouter(t *testing.T, middlewares ...gin.HandlerFunc) (*gin.Eng
 		&gbmodels.GbMobilePositionHistory{},
 		&basemodels.SysParam{},
 		&gbmodels.GbDeviceSubscription{},
+		&gbmodels.GbTalkSession{},
 		&gbmodels.GbAlarmEvent{},
 		&gbmodels.GbDeviceStatusEvent{},
 		&gbmodels.GbCustomGroup{},
@@ -563,6 +564,45 @@ func TestDeviceMgmt_ListChannels_IncludesDeviceName(t *testing.T) {
 	detail := unmarshal(t, w)["data"].(map[string]any)
 	require.Equal(t, "测试 NVR", detail["deviceName"])
 	require.Equal(t, "一号楼 NVR", detail["deviceAlias"])
+}
+
+// 通道列表要带「正在广播/对讲」状态：未结束且未过期的 broadcast/talk 会话
+// 才算正在广播对讲；已结束/已过期/级联租约都不算（老板 2026-12-16 要求）。
+func TestDeviceMgmt_ListChannels_ReportsActiveTalkMode(t *testing.T) {
+	r, db := newDeviceMgmtRouter(t)
+	_, broadcastChannelID, idleChannelID := seedDevicesAndChannels(t, db)
+	now := time.Now().UTC()
+	seed := func(sessionID string, channelID uint, mode gbmodels.TalkSessionMode, state gbmodels.TalkSessionState, expiresAt time.Time) {
+		require.NoError(t, db.Create(&gbmodels.GbTalkSession{
+			SessionID: sessionID, ChannelID: channelID, DeviceID: "34020000002000000001",
+			Mode: mode, State: state, ExpiresAt: expiresAt,
+		}).Error)
+	}
+	seed("broadcast-active", broadcastChannelID, gbmodels.TalkSessionModeBroadcast, gbmodels.TalkSessionActive, now.Add(time.Minute))
+	// 已结束的会话、已过期的会话都不应在列表上显示徽标。
+	seed("talk-ended", idleChannelID, gbmodels.TalkSessionModeTalk, gbmodels.TalkSessionEnded, now.Add(time.Minute))
+	seed("talk-expired-lease", idleChannelID, gbmodels.TalkSessionModeTalk, gbmodels.TalkSessionActive, now.Add(-time.Minute))
+	// 级联取流租约（cascade）不是操作员正在广播对讲，不显示徽标。
+	cascadeChannel := &gbmodels.GbChannel{DeviceID: "34020000002000000001", ChannelID: "37011200001310000009", Name: "级联通道"}
+	require.NoError(t, db.Create(cascadeChannel).Error)
+	seed("cascade-active", cascadeChannel.ID, gbmodels.TalkSessionModeCascade, gbmodels.TalkSessionActive, now.Add(time.Minute))
+	talkChannel := &gbmodels.GbChannel{DeviceID: "34020000002000000001", ChannelID: "37011200001310000010", Name: "对讲通道"}
+	require.NoError(t, db.Create(talkChannel).Error)
+	seed("talk-active", talkChannel.ID, gbmodels.TalkSessionModeTalk, gbmodels.TalkSessionActive, now.Add(time.Minute))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/gb28181/device-mgmt/channels", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	list := unmarshal(t, w)["data"].(map[string]any)["list"].([]any)
+	byID := make(map[float64]map[string]any, len(list))
+	for _, item := range list {
+		row := item.(map[string]any)
+		byID[row["id"].(float64)] = row
+	}
+	require.Equal(t, "broadcast", byID[float64(broadcastChannelID)]["talkMode"])
+	require.Equal(t, "talk", byID[float64(talkChannel.ID)]["talkMode"])
+	require.Equal(t, "", byID[float64(idleChannelID)]["talkMode"])
+	require.Equal(t, "", byID[float64(cascadeChannel.ID)]["talkMode"])
 }
 
 // 设备行被删（或共享关系没同步过来）时，通道照常返回，只是名称留空 ——

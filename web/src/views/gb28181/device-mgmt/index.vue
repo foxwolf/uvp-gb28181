@@ -3174,6 +3174,14 @@ function isChannelPlaying(record: ChannelVO): boolean {
   return !!record.streamId && record.streamId.trim() !== "";
 }
 
+// 通道广播/对讲徽标文案：后端按 gb_talk_session 未结束会话算出 talkMode。
+// 只认两种面向操作员的模式；cascade（级联取流租约）不在其中。
+function channelTalkText(record: ChannelVO): string {
+  if (record.talkMode === "broadcast") return "广播中";
+  if (record.talkMode === "talk") return "对讲中";
+  return "";
+}
+
 // 通道级停止播放 loading 态,按 channel.id 单独存,防止用户点两下重复弹 Modal.
 const stoppingChannels = ref<Set<number>>(new Set());
 
@@ -4345,6 +4353,10 @@ onUnmounted(() => {
                       <span class="status-dot"></span>
                       <span>直播中</span>
                     </span>
+                    <span v-if="channelTalkText(record)" class="status-inline talking">
+                      <span class="status-dot"></span>
+                      <span>{{ channelTalkText(record) }}</span>
+                    </span>
                   </div>
                 </template>
               </a-table-column>
@@ -4944,10 +4956,16 @@ onUnmounted(() => {
                     <Video :size="30" />
                     <span>暂无快照</span>
                   </div>
-                  <span v-if="isChannelPlaying(item)" class="channel-snapshot-live-badge">
-                    <span class="live-dot"></span>
-                    <span>直播中</span>
-                  </span>
+                  <div v-if="isChannelPlaying(item) || channelTalkText(item)" class="channel-snapshot-badges">
+                    <span v-if="isChannelPlaying(item)" class="channel-snapshot-live-badge">
+                      <span class="live-dot"></span>
+                      <span>直播中</span>
+                    </span>
+                    <span v-if="channelTalkText(item)" class="channel-snapshot-live-badge channel-snapshot-talk-badge">
+                      <span class="live-dot"></span>
+                      <span>{{ channelTalkText(item) }}</span>
+                    </span>
+                  </div>
                 </div>
                 <div class="channel-card-body">
                   <a-tooltip :content="displayName(item)" position="top"
@@ -7220,6 +7238,14 @@ $status-online: #10b981;
   background: #d14343;
 }
 
+// 广播中 / 对讲中:橙色点 + 橙字，与「直播中」同款纯文字形态（窄列里放不下胶囊）
+.status-inline.talking {
+  color: var(--uvp-warning);
+}
+.status-inline.talking .status-dot {
+  background: var(--uvp-warning);
+}
+
 // 状态列容器:两个状态各占一行（52px 内容区放不下"在线"+"直播中"并排），左对齐
 .status-cell {
   display: inline-flex;
@@ -8051,12 +8077,19 @@ $status-online: #10b981;
   box-shadow: 0 0 0 3px rgb(16 185 129 / 14%);
 }
 
-// 卡片右上角直播中徽章:absolute 定位在快照上,深色底 + 白字保证快照亮暗背景下都可读
-.channel-snapshot-live-badge {
+// 卡片右上角徽章组:直播中 / 广播中 / 对讲中竖着叠放在一起，深色底 + 白字保证快照亮暗背景下都可读
+.channel-snapshot-badges {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.channel-snapshot-live-badge {
   display: inline-flex;
   gap: 4px;
   align-items: center;
@@ -8070,6 +8103,9 @@ $status-online: #10b981;
   background: rgb(220 38 38 / 92%);
   border-radius: 4px;
   box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+}
+.channel-snapshot-talk-badge {
+  background: rgb(217 119 6 / 92%);
 }
 .channel-snapshot-live-badge .live-dot {
   width: 6px;

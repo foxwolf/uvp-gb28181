@@ -340,6 +340,8 @@ export interface ChannelVO {
   positionUpdatedAt?: string | null;
   status: number;
   streamId: string;
+  /** 当前未结束的语音广播/对讲模式：broadcast / talk；空串或缺失 = 空闲。 */
+  talkMode?: string;
   onDemandLive: boolean; // 无人观看时是否自动关闭
   streamTransport: string; // 流传输模式: UDP / TCP-Active / TCP-Passive
   streamIdentification?: string;

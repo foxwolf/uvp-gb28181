@@ -103,6 +103,9 @@ type channelListRow struct {
 	// 只给 20 位编码老板认不出是哪台。两者都可能为空（设备行已被删/未同步），前端自行回退。
 	DeviceName  string `json:"deviceName"`
 	DeviceAlias string `json:"deviceAlias"`
+	// 当前未结束的语音广播/对讲模式（broadcast / talk），空串 = 空闲。
+	// 前端「状态」列用它渲染与「直播中」同款的徽标。
+	TalkMode string `json:"talkMode"`
 }
 
 type PlaybackSessionService interface {
@@ -722,6 +725,7 @@ func (dc *DeviceMgmtController) ListChannels(c *gin.Context) {
 		rows[i].GbChannel = &list[i]
 	}
 	dc.fillChannelDeviceNames(c, db, rows)
+	dc.fillChannelTalkStates(c, db, rows)
 	if provider, actorID := dc.videoShareBatchStatus(), dc.GetCurrentUserID(c); provider != nil && actorID != 0 && len(list) > 0 {
 		channelIDs := make([]uint, len(list))
 		for i := range list {
@@ -795,6 +799,48 @@ func (dc *DeviceMgmtController) fillChannelDeviceNames(c *gin.Context, db *gorm.
 			rows[i].DeviceName = item.Name
 			rows[i].DeviceAlias = item.Alias
 		}
+	}
+}
+
+// fillChannelTalkStates 给通道行补上「当前是否正在广播/对讲」。
+//
+// 判据是 gb_talk_session 里该通道存在未结束（非 ended/failed/expired）且尚未过期的
+// broadcast/talk 会话；cascade 是级联取流租约，不算操作员正在广播对讲，排除。
+// ⚠️ 附属展示字段：表不存在/查询失败时留空返回，不能把整页通道列表打挂。
+func (dc *DeviceMgmtController) fillChannelTalkStates(c *gin.Context, db *gorm.DB, rows []channelListRow) {
+	if len(rows) == 0 {
+		return
+	}
+	channelIDs := make([]uint, len(rows))
+	for i := range rows {
+		channelIDs[i] = rows[i].ID
+	}
+	type talkStateRow struct {
+		ChannelID uint   `gorm:"column:channel_id"`
+		Mode      string `gorm:"column:mode"`
+	}
+	var sessions []talkStateRow
+	err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbTalkSession{}).
+		Select("channel_id, mode").
+		Where("channel_id IN ? AND mode IN ? AND state NOT IN ? AND expires_at > ?",
+			channelIDs,
+			[]gbmodels.TalkSessionMode{gbmodels.TalkSessionModeBroadcast, gbmodels.TalkSessionModeTalk},
+			[]gbmodels.TalkSessionState{gbmodels.TalkSessionEnded, gbmodels.TalkSessionFailed, gbmodels.TalkSessionExpired},
+			time.Now().UTC()).
+		Order("id DESC").
+		Find(&sessions).Error
+	if err != nil {
+		return
+	}
+	byChannel := make(map[uint]string, len(sessions))
+	for _, session := range sessions {
+		if _, exists := byChannel[session.ChannelID]; exists {
+			continue
+		}
+		byChannel[session.ChannelID] = session.Mode
+	}
+	for i := range rows {
+		rows[i].TalkMode = byChannel[rows[i].ID]
 	}
 }
 

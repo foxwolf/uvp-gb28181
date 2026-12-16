@@ -749,6 +749,23 @@ describe("状态列的两个徽标不许被压成竖排", () => {
   });
 });
 
+describe("广播/对讲徽标与直播中同款", () => {
+  // 老板 2026-12-16：通道正在广播对讲时，在「直播中」旁边加个同款标识。
+  it("renders the talk badge in the status cell and stacks it with the card badge", () => {
+    expect(source).toContain("function channelTalkText(record: ChannelVO)");
+    expect(source).toContain("channelTalkText(record)");
+    expect(source).toContain('class="status-inline talking"');
+    expect(source).toContain('class="channel-snapshot-badges"');
+    expect(source).toContain("channel-snapshot-talk-badge");
+  });
+
+  it("uses the warning tone and never wraps the chip per character", () => {
+    expect(hasRuleBlock(source, ".status-inline.talking", "color: var(--uvp-warning);")).toBe(true);
+    expect(hasRuleBlock(source, ".channel-snapshot-badges", "flex-direction: column;")).toBe(true);
+    expect(hasRuleBlock(source, ".channel-snapshot-badges", "position: absolute;")).toBe(true);
+  });
+});
+
 describe("列表模式的表格高度", () => {
   // 老板 2026-12-11：只有一条通道时，表体里冒出纵向滚动条、那一行被裁掉一半，
   // 而卡片底部还空着一大片。
