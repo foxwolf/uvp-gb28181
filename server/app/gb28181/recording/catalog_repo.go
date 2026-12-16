@@ -188,7 +188,17 @@ func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.
 		db = db.Where("start_time < ?", *query.End)
 	}
 	if query.ChannelID != nil {
-		db = db.Where("channel_id = ?", *query.ChannelID)
+		// ⛔ channel_id 是 gb_channel 自增主键；通道行被目录对账删掉再建后主键会变，
+		// 老录像的 channel_id 就指向了死行（2026-12-16 实测：设备 7H0B83FRAJ1B091
+		// 12-13 的录像 channel_id=64614，当前通道行已是 64687）。国标编码
+		// channel_code 是稳定标识，所以这里按「当前主键 或 同一国标编码」匹配；
+		// 推流接入没有通道，不能因为编码碰巧相同被带进来。
+		if code := r.catalogChannelCode(ctx, *query.ChannelID); code != "" {
+			db = db.Where("(channel_id = ? OR (owner_type <> ? AND channel_code = ?))",
+				*query.ChannelID, models.RecordingOwnerPushIngest, code)
+		} else {
+			db = db.Where("channel_id = ?", *query.ChannelID)
+		}
 	}
 	if query.DeviceID != "" {
 		db = db.Where("device_id = ?", query.DeviceID)
@@ -204,6 +214,20 @@ func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.
 		db = db.Where("LOWER(file_name) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(channel_code) LIKE ? OR LOWER(device_id) LIKE ? OR LOWER(device_name) LIKE ?", like, like, like, like, like)
 	}
 	return applyAvailabilityFilter(db, query)
+}
+
+// catalogChannelCode 取通道行稳定的国标编码（gb_channel.channel_id），用于
+// 兼容主键被目录对账重建后失效的老录像。查不到返回空串，调用方退回只按主键过滤。
+func (r *GormRepo) catalogChannelCode(ctx context.Context, channelID uint) string {
+	if channelID == 0 {
+		return ""
+	}
+	var channel models.GbChannel
+	result := r.db.WithContext(ctx).Unscoped().Select("channel_id").Where("id = ?", channelID).Limit(1).Find(&channel)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return ""
+	}
+	return strings.TrimSpace(channel.ChannelID)
 }
 
 func applyAvailabilityFilter(db *gorm.DB, query FileQuery) *gorm.DB {

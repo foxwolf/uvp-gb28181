@@ -69,9 +69,11 @@ func (r *GormRepo) SaveReconcileState(ctx context.Context, state *models.GbRecor
 //
 // ⛔ 为什么需要它：归属名称只在 `loadRecordingSnapshots` **写入那一刻**快照一次。
 // 早期版本有两个缺陷叠加：
-//  ① `if result.Error == nil` 判据在装了 `MaskNotDataError` 的生产环境里恒真
-//     ⇒ 通道查不到时拿零值覆盖归属（见 file_upsert.go 的注释）；
-//  ② `channel_id` 存的是 `gb_channel` 自增主键，通道行被删后主键关联彻底失效。
+//
+//	① `if result.Error == nil` 判据在装了 `MaskNotDataError` 的生产环境里恒真
+//	   ⇒ 通道查不到时拿零值覆盖归属（见 file_upsert.go 的注释）；
+//	② `channel_id` 存的是 `gb_channel` 自增主键，通道行被删后主键关联彻底失效。
+//
 // ⇒ 存量库里已经有一批 `channel_name` / `device_name` 为空的记录，
 // 光修写入路径救不回来（那些文件不会再被重新写一遍）。
 //
@@ -84,9 +86,11 @@ func (r *GormRepo) BackfillAttribution(ctx context.Context, limit int) (int, err
 		limit = 500
 	}
 	var files []models.GbRecordingFile
-	// 条件：至少缺一项，且有 channel_code 可供反查
+	// 条件：有 channel_code 可供反查，且至少缺一项名称，或 channel_id 指向了已不存在的
+	// 通道行（名称早就填过、只是主键后来失效的行也要修）。
 	err := r.db.WithContext(ctx).
-		Where("(channel_name = '' OR device_name = '') AND channel_code <> ''").
+		Where("channel_code <> ''").
+		Where("(channel_name = '' OR device_name = '' OR NOT EXISTS (SELECT 1 FROM gb_channel c WHERE c.id = gb_recording_file.channel_id AND c.channel_id = gb_recording_file.channel_code))").
 		Order("id ASC").Limit(limit).Find(&files).Error
 	if err != nil {
 		return 0, err
@@ -113,6 +117,10 @@ func (r *GormRepo) BackfillAttribution(ctx context.Context, limit int) (int, err
 			// 主键已失效但反查到了 ⇒ 顺手修正成有效行的主键
 			if before.ChannelID != file.ChannelID {
 				updates["channel_id"] = file.ChannelID
+			}
+			// channel 归属的 owner_id 与 channel_id 同值，跟着一起修
+			if before.OwnerType != models.RecordingOwnerPushIngest && before.OwnerID != uint64(file.ChannelID) {
+				updates["owner_id"] = file.ChannelID
 			}
 			if before.DeviceID == "" && file.DeviceID != "" {
 				updates["device_id"] = file.DeviceID

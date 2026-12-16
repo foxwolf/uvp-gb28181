@@ -45,10 +45,10 @@ func TestBackfillAttributionRecoversNamesViaChannelCode(t *testing.T) {
 
 	// 一条"主键指向已删除行、名称空、编码有效"的存量录像
 	row := models.GbRecordingFile{
-		ChannelID: 9999, // 已被清理的通道行
+		ChannelID:   9999, // 已被清理的通道行
 		ChannelCode: "34020000001320000001",
-		DeviceID:  "37010301021180000007",
-		NodeID:    2, FileKey: "bk1", FilePath: "/rtp/s1/bk1.mp4", FileName: "bk1.mp4",
+		DeviceID:    "37010301021180000007",
+		NodeID:      2, FileKey: "bk1", FilePath: "/rtp/s1/bk1.mp4", FileName: "bk1.mp4",
 		Source: "hook", MetadataState: models.RecordingMetadataComplete,
 	}
 	require.NoError(t, db.Create(&row).Error)
@@ -166,4 +166,35 @@ func TestBackfillAttributionRespectsLimit(t *testing.T) {
 		require.NoError(t, db.Where("file_key = ?", "bk-lim-c").First(&got).Error)
 		return got.ChannelID
 	}())
+}
+
+// 名称早已填过、只是通道主键后来失效的行也要修：旧条件只看名称是否缺失，
+// 这类行会永远留在死主键上（2026-12-16 现场）。
+func TestBackfillAttributionRepairsStaleChannelIDEvenWhenNamesPresent(t *testing.T) {
+	db := newBackfillTestDB(t)
+	valid, _ := seedBackfillFixtures(t, db)
+	repo := NewGormRepo(db)
+
+	row := models.GbRecordingFile{
+		ChannelID: 9999, ChannelCode: valid.ChannelID,
+		ChannelName: "旧通道名", DeviceName: "UVP-Sim",
+		OwnerType: models.RecordingOwnerChannel, OwnerID: 9999,
+		DeviceID: valid.DeviceID, NodeID: 2, FileKey: "bk-stale-id", FilePath: "/rtp/s1/bk-stale-id.mp4", FileName: "bk-stale-id.mp4",
+		Source: "hook", MetadataState: models.RecordingMetadataComplete,
+	}
+	require.NoError(t, db.Create(&row).Error)
+
+	updated, err := repo.BackfillAttribution(context.Background(), 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, updated)
+
+	var got models.GbRecordingFile
+	require.NoError(t, db.Where("file_key = ?", "bk-stale-id").First(&got).Error)
+	require.Equal(t, valid.ID, got.ChannelID, "失效的主键要修正成有效行")
+	require.Equal(t, uint64(valid.ID), got.OwnerID, "channel 归属的 owner_id 要跟 channel_id 保持一致")
+	require.Equal(t, "旧通道名", got.ChannelName, "已有名称不能被覆盖")
+
+	updated, err = repo.BackfillAttribution(context.Background(), 0)
+	require.NoError(t, err)
+	require.Equal(t, 0, updated, "修完后再跑应当幂等")
 }

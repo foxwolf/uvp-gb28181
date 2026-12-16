@@ -153,8 +153,8 @@ import { availabilityPresentation, createPlaybackRecovery, recordingErrorPresent
  * 用一次性访问凭据直出。所以播放侧**没有任何会话/通道占用概念**，
  * 切段就是换一个 src。
  *
- * 已知限制（别当 bug 修）：`gb_recording_file.channel_id` 指不到活通道的老录像
- * （设备/通道被删）不会出现在这棵树里，只能在「录像文件」视图按关键词找。
+ * 通道行被目录对账删除再重建后主键会变：老录像的 channel_id 仍指向失效行，
+ * 后端按录像表里的 channel_code（稳定国标编码）兜底匹配同一路通道，所以无需前端处理。
  */
 const PAGE_SIZE = 100;
 

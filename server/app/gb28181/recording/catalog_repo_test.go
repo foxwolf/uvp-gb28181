@@ -287,3 +287,53 @@ func TestCatalogRepoAggregatesRecordingDatesWithinScopeAndWindow(t *testing.T) {
 		{Date: "2026-12-31", FileCount: 1},
 	}, allDates)
 }
+
+// 2026-12-16 现场复现：通道行被目录对账删除再重建后通道主键会变，
+// 老录像还挂在旧主键上，但 channel_code 与当前通道一致。按当前通道筛选时
+// 列表和日历打点都必须能靠国标编码找回这批老录像。
+func TestCatalogRepoChannelFilterFallsBackToChannelCodeWhenChannelRowRecreated(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:catalog-recreated-channel?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.GbChannel{}, &models.GbRecordingFile{}))
+
+	channel := models.GbChannel{ID: 64687, ChannelID: "34020000001310000001", DeviceID: "34020000001320000099", Name: "IP PTZ Camera", OwnerDeptID: 1}
+	require.NoError(t, db.Create(&channel).Error)
+
+	date := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	legacy := catalogFile(9, 1, 10, date.Add(8*time.Hour), "2026-12-13-10-34-32-0.mp4")
+	legacy.ChannelID = 64614 // 已被重建掉的旧通道主键
+	legacy.ChannelCode = channel.ChannelID
+	legacy.OwnerType = models.RecordingOwnerChannel
+	legacy.OwnerID = 64614
+	legacy.RecordDate = &date
+	require.NoError(t, db.Create(&legacy).Error)
+
+	otherDate := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	otherChannel := catalogFile(10, 1, 10, otherDate.Add(8*time.Hour), "other-channel.mp4")
+	otherChannel.ChannelID = 64615
+	otherChannel.ChannelCode = "34020000001310000002"
+	otherChannel.RecordDate = &otherDate
+	require.NoError(t, db.Create(&otherChannel).Error)
+
+	pushIngest := catalogFile(11, 1, 10, date.Add(9*time.Hour), "push-ingest.mp4")
+	pushIngest.ChannelID = 0
+	pushIngest.ChannelCode = channel.ChannelID // 即使编码碰巧相同也不能算进通道
+	pushIngest.OwnerType = models.RecordingOwnerPushIngest
+	pushIngest.RecordDate = &date
+	require.NoError(t, db.Create(&pushIngest).Error)
+
+	repo := NewGormRepo(db)
+	channelID := channel.ID
+	page, err := repo.ListCatalogFiles(context.Background(), FileQuery{
+		Page: 1, PageSize: 20, ChannelID: &channelID, FullAccess: true,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, page.Total)
+	require.Equal(t, legacy.ID, page.Files[0].ID)
+
+	dates, err := repo.ListCatalogFileDates(context.Background(), FileQuery{
+		ChannelID: &channelID, FullAccess: true,
+	}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, []FileDateCount{{Date: "2026-12-13", FileCount: 1}}, dates)
+}
