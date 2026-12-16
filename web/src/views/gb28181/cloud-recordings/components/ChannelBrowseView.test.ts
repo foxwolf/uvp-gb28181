@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
@@ -12,6 +14,11 @@ const api = vi.hoisted(() => ({
 vi.mock("../api", async importOriginal => ({ ...(await importOriginal<typeof import("../api")>()), ...api }));
 
 import ChannelBrowseView from "./ChannelBrowseView.vue";
+
+const source = readFileSync(
+  resolve(process.cwd(), "src/views/gb28181/cloud-recordings/components/ChannelBrowseView.vue"),
+  "utf8"
+);
 
 const treeStub = defineComponent({
   name: "ChannelSourceTree",
@@ -151,6 +158,17 @@ describe("channel browse view", () => {
 
     expect(api.listRecordingFiles).toHaveBeenCalledTimes(2);
     expect(api.listRecordingFiles.mock.calls[1][0].channelId).toBe("9");
+  });
+
+  it("左侧设备树用闭合边框面板，播放区与录像段也收在独立边框里", () => {
+    const treeRule = /\.channel-browse__tree\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
+    expect(treeRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
+    expect(treeRule).toMatch(/border-radius:\s*12px/);
+    expect(treeRule).not.toMatch(/border-right\s*:/);
+
+    const bodyRule = /\.channel-browse__body\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
+    expect(bodyRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
+    expect(bodyRule).toMatch(/border-radius:\s*12px/);
   });
 
   it("surfaces query failures instead of an empty list", async () => {

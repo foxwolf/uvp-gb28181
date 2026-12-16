@@ -357,6 +357,7 @@ defineExpose({ refresh });
 .channel-browse {
   display: flex;
   flex: 1;
+  gap: 12px;
   min-height: 0;
   overflow: hidden;
 }
@@ -368,8 +369,9 @@ defineExpose({ refresh });
   max-width: 280px;
   min-height: 0;
   overflow: hidden;
-  background: transparent;
-  border-right: 1px solid var(--uvp-panel-border);
+  background: var(--uvp-list-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
+  border-radius: 12px;
 }
 .channel-browse__body {
   display: grid;
@@ -378,6 +380,9 @@ defineExpose({ refresh });
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--uvp-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
+  border-radius: 12px;
 }
 .player-column {
   display: flex;
