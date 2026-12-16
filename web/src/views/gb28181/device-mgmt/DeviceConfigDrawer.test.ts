@@ -1716,16 +1716,22 @@ describe("通道配置工作区的草稿隔离", () => {
     expect((wrapper.vm as any).dirtyCount).toBe(1);
     await input.trigger("blur");
     expect((input.element as HTMLInputElement).value).toBe("新名称");
-    const interval = wrapper.get("[data-testid='dcg-field-heartBeatInterval'] .cfg-slider-input input");
+    for (const key of ["expiration", "heartBeatInterval", "heartBeatCount"]) {
+      const row = wrapper.get(`[data-testid='dcg-field-${key}']`);
+      expect(row.find("input[type='range']").exists()).toBe(false);
+      expect(row.find(".cfg-slider").exists()).toBe(false);
+    }
+    const intervalRow = wrapper.get("[data-testid='dcg-field-heartBeatInterval']");
+    const interval = intervalRow.get(".dcg-number input");
     (interval.element as HTMLInputElement).value = "";
     await interval.trigger("input");
     expect((interval.element as HTMLInputElement).value).toBe("");
     await interval.trigger("blur");
     expect((interval.element as HTMLInputElement).value).toBe("");
-    (interval.element as HTMLInputElement).value = "999999";
+    (interval.element as HTMLInputElement).value = "30";
     await interval.trigger("input");
-    await interval.trigger("keydown", { key: "Enter", keyCode: 13 });
-    expect((interval.element as HTMLInputElement).value).toBe("86400");
+    await interval.trigger("blur");
+    expect((interval.element as HTMLInputElement).value).toBe("30");
     wrapper.unmount();
   });
 

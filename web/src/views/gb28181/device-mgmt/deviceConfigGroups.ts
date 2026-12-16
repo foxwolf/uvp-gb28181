@@ -451,6 +451,7 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
       },
       {
         kind: "slider",
+        inputOnly: true,
         key: "expiration",
         label: "注册有效期",
         min: 1,
@@ -462,6 +463,7 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
       },
       {
         kind: "slider",
+        inputOnly: true,
         key: "heartBeatInterval",
         label: "心跳间隔",
         min: 1,
@@ -473,6 +475,7 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
       },
       {
         kind: "slider",
+        inputOnly: true,
         key: "heartBeatCount",
         label: "心跳超时次数",
         min: 1,
