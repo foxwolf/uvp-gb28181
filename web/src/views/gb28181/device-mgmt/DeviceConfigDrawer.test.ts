@@ -1620,13 +1620,40 @@ describe("通道配置工作区的草稿隔离", () => {
     wrapper.unmount();
   });
 
+  it("报警录像时长只保留数字输入框，不再渲染滑杆", async () => {
+    api.getChannelDeviceConfigs.mockResolvedValue(
+      deviceConfigOk([
+        {
+          configType: "VideoAlarmRecord",
+          payload: { recordEnable: 1, streamNumber: 0, recordTime: 30, preRecordTime: 10 }
+        }
+      ])
+    );
+    const wrapper = workspaceDrawer();
+    await flushPromises();
+    await wrapper.setProps({ activeGroupKey: "alarm-record" });
+    for (const [key, value] of [
+      ["recordTime", "30"],
+      ["preRecordTime", "10"]
+    ] as const) {
+      const row = wrapper.get(`[data-testid='dcg-field-${key}']`);
+      expect(row.find("input[type='range']").exists()).toBe(false);
+      expect(row.find(".cfg-slider").exists()).toBe(false);
+      expect((row.get("input").element as HTMLInputElement).value).toBe(value);
+    }
+    await wrapper.get("[data-testid='dcg-field-recordTime'] input").setValue("45");
+    expect(wrapper.vm.dirtyCount).toBe(1);
+    wrapper.unmount();
+  });
+
   it("录像码流分段选择，周计划独占一行，确认按天展示到秒，切页后旧确认失效", async () => {
     const confirm = mockConfirm();
     const wrapper = workspaceDrawer();
     await flushPromises();
     await wrapper.setProps({ activeGroupKey: "record-plan" });
     const streams = wrapper.get("[data-testid='dcg-field-streamNumber']").findAll("button");
-    expect(streams).toHaveLength(4);
+    expect(streams).toHaveLength(2);
+    expect(streams.map(button => button.text())).toEqual(["主码流", "子码流 1"]);
     await streams[1].trigger("click");
     expect(wrapper.find(".is-schedules .dcg-row-label").exists()).toBe(false);
     wrapper

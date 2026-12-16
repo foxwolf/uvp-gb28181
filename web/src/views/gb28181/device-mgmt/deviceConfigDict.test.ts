@@ -35,8 +35,9 @@ describe("设备配置码值字典 · 兜底值域锁定", () => {
       FRAME_MIRROR_LABEL_FALLBACK["2"],
       FRAME_MIRROR_LABEL_FALLBACK["3"]
     ]);
-    expect(STREAM_NUMBER_OPTIONS.map(o => o.value)).toEqual(["0", "1", "2", "3"]);
-    expect(STREAM_NUMBER_OPTIONS.map(o => o.label)).toEqual(["主码流", "子码流 1", "子码流 2", "子码流 3"]);
+    // 配置表单只给主码流 / 子码流两档（实际设备没有 2、3 路；字典兜底仍保留 0–3 供播放控制台取名）。
+    expect(STREAM_NUMBER_OPTIONS.map(o => o.value)).toEqual(["0", "1"]);
+    expect(STREAM_NUMBER_OPTIONS.map(o => o.label)).toEqual(["主码流", "子码流 1"]);
   });
 });
 
@@ -58,13 +59,13 @@ describe("applyOptionLabels · 白名单式合并", () => {
       ...STREAM_NUMBER_LABEL_FALLBACK,
       "9": "第九路码流"
     });
-    expect(merged.map(o => o.value)).toEqual(["0", "1", "2", "3"]);
+    expect(merged.map(o => o.value)).toEqual(["0", "1"]);
     expect(merged.some(o => o.label === "第九路码流")).toBe(false);
   });
 
   it("只给了部分 value ⇒ 其余从代码兜底补回（改名与补底同时成立）", () => {
     const merged = applyOptionLabels(STREAM_NUMBER_OPTIONS, { "0": "主码流（高清）" });
-    expect(merged.map(o => o.label)).toEqual(["主码流（高清）", "子码流 1", "子码流 2", "子码流 3"]);
+    expect(merged.map(o => o.label)).toEqual(["主码流（高清）", "子码流 1"]);
   });
 
   it("不修改入参（返回新数组 + 新对象）", () => {

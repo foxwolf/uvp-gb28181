@@ -309,6 +309,8 @@ interface RenderField {
   maxItems: number;
   /** 该值在协议里是可选元素（空 = 不下发该元素）。 */
   optional: boolean;
+  /** slider 字段只留数字输入框、不画滑轨。 */
+  inputOnly: boolean;
 }
 
 function toRenderField(field: ConfigField): RenderField {
@@ -326,7 +328,8 @@ function toRenderField(field: ConfigField): RenderField {
     placeholder: "",
     axes: [],
     maxItems: 0,
-    optional: false
+    optional: false,
+    inputOnly: false
   };
   switch (field.kind) {
     case "select":
@@ -339,7 +342,8 @@ function toRenderField(field: ConfigField): RenderField {
         max: field.max,
         step: field.step ?? 1,
         unit: field.unit ?? "",
-        optional: field.optional === true
+        optional: field.optional === true,
+        inputOnly: field.inputOnly === true
       };
     case "text":
       return { ...base, placeholder: field.placeholder ?? "", maxlength: field.maxlength };
@@ -3046,6 +3050,19 @@ onBeforeUnmount(() => {
                       </a-button>
                     </div>
 
+                    <div v-else-if="field.kind === 'slider' && field.inputOnly" class="dcg-number">
+                      <a-input
+                        class="dcg-input is-number"
+                        allow-clear
+                        inputmode="numeric"
+                        :model-value="textValue(activeGroup.key, field.key)"
+                        :disabled="familyFieldsDisabled || recordingDisabled"
+                        :placeholder="field.optional ? '留空 = 不下发' : ''"
+                        :aria-label="field.label"
+                        @update:model-value="setSv(activeGroup.key, field.key, $event)"
+                      />
+                      <span v-if="field.unit" class="dcg-number-unit">{{ field.unit }}</span>
+                    </div>
                     <DeviceConfigSlider
                       v-else-if="field.kind === 'slider'"
                       :model-value="textValue(activeGroup.key, field.key)"
@@ -4985,6 +5002,25 @@ onBeforeUnmount(() => {
 }
 
 .dcg-input :deep(.arco-input:disabled) {
+  color: var(--uvp-text-secondary);
+}
+
+/* 只留输入框的数值项（报警录像时长）：不给滑轨，输入框固定窄宽 + 行尾单位。 */
+.dcg-number {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.dcg-number .dcg-input {
+  width: 132px;
+  max-width: 100%;
+}
+
+.dcg-number-unit {
+  flex: none;
+  font-size: 12px;
   color: var(--uvp-text-secondary);
 }
 

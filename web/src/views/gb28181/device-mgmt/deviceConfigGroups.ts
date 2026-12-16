@@ -79,6 +79,12 @@ export interface ConfigSliderField extends ConfigFieldBase {
    * 下发时空值 = 不发这个元素 = 设备维持原值。
    */
   optional?: boolean;
+  /**
+   * 只保留数字输入框、不画滑轨与 ± 步进。
+   * 用于大范围或可留空的时长（如报警录像的录像延时/预录时长 0~86400 秒）：
+   * 拖滑杆既难落在精确秒数上，留空时还会跳回下界造成"没设却像 0"的错觉。
+   */
+  inputOnly?: boolean;
 }
 
 export interface ConfigSwitchField extends ConfigFieldBase {
@@ -271,12 +277,16 @@ export const MIRROR_OPTIONS: ConfigSelectOption[] = [
   { value: "3", label: "中心镜像（旋转 180°）", shortLabel: "中心" }
 ];
 
-/** 码流编号（0=主码流，1=子码流 1…）。 */
+/**
+ * 录像码流选项（0=主码流，1=子码流）。
+ *
+ * 标准里虽然留了 1~3 三档子码流，但实际设备几乎都只有主码流 + 1 路子码流；
+ * 把 2/3 摆出来只会让人选了之后设备忽略或回读不一致。
+ * 播放控制台按设备 <Info> 实际上报的码流数渲染，仍走 `streamNumberLabelFrom` 的兜底。
+ */
 export const STREAM_NUMBER_OPTIONS: ConfigSelectOption[] = [
   { value: "0", label: "主码流" },
-  { value: "1", label: "子码流 1" },
-  { value: "2", label: "子码流 2" },
-  { value: "3", label: "子码流 3" }
+  { value: "1", label: "子码流 1" }
 ];
 
 /** 遮挡区的坐标口径：**两个角点**（左上角 + 右下角），单位像素。 */
@@ -401,25 +411,25 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
       { kind: "select", key: "streamNumber", label: "录像码流", options: STREAM_NUMBER_OPTIONS, dictCode: "stream_number" },
       {
         kind: "slider",
+        inputOnly: true,
         key: "recordTime",
         label: "录像延时",
         min: 0,
         max: 86400,
-        step: 5,
         unit: "秒",
         optional: true,
-        hint: "报警后继续录多久；留空 = 不下发该元素"
+        hint: "0~86400 秒；报警后继续录多久；留空 = 不下发该元素"
       },
       {
         kind: "slider",
+        inputOnly: true,
         key: "preRecordTime",
         label: "预录时长",
         min: 0,
         max: 86400,
-        step: 5,
         unit: "秒",
         optional: true,
-        hint: "报警前回溯多久；留空 = 不下发该元素"
+        hint: "0~86400 秒；报警前回溯多久；留空 = 不下发该元素"
       }
     ]
   },
