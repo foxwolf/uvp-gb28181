@@ -106,30 +106,45 @@
           该通道在所选时段没有云端录像
         </div>
         <div v-else class="segment-list">
-          <button
+          <div
             v-for="(record, index) in segments"
             :key="record.id"
-            type="button"
-            :data-testid="`channel-segment-${index}`"
-            :class="['segment-item', { selected: currentRecording?.id === record.id }]"
-            :aria-current="currentRecording?.id === record.id ? 'true' : undefined"
-            :disabled="!isPlayable(record)"
-            @click="playSegment(record)"
+            :class="['segment-row', { selected: currentRecording?.id === record.id }]"
           >
-            <span class="segment-content">
-              <span class="segment-time"> <Clock3 :size="12" aria-hidden="true" />{{ timeSpan(record) }} </span>
-              <span class="segment-meta">
-                <i>{{ durationText(record) }}</i>
-                <i>{{ formatFileSize(record.fileSize) }}</i>
-                <i
-                  v-if="!isPlayable(record)"
-                  :class="['segment-flag', `is-${availabilityPresentation(record.availability).color}`]"
-                >
-                  {{ availabilityPresentation(record.availability).label }}
-                </i>
+            <button
+              type="button"
+              :data-testid="`channel-segment-${index}`"
+              :class="['segment-item', { selected: currentRecording?.id === record.id }]"
+              :aria-current="currentRecording?.id === record.id ? 'true' : undefined"
+              :disabled="!isPlayable(record)"
+              @click="playSegment(record)"
+            >
+              <span class="segment-content">
+                <span class="segment-time"> <Clock3 :size="12" aria-hidden="true" />{{ timeSpan(record) }} </span>
+                <span class="segment-meta">
+                  <i>{{ durationText(record) }}</i>
+                  <i>{{ formatFileSize(record.fileSize) }}</i>
+                  <i
+                    v-if="!isPlayable(record)"
+                    :class="['segment-flag', `is-${availabilityPresentation(record.availability).color}`]"
+                  >
+                    {{ availabilityPresentation(record.availability).label }}
+                  </i>
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+            <a-button
+              type="text"
+              :data-testid="`channel-download-${index}`"
+              class="icon-command segment-download"
+              :aria-label="`下载 ${timeSpan(record)} 录像`"
+              :title="`下载 ${timeSpan(record)} 录像`"
+              :disabled="!canDownload || !isPlayable(record)"
+              @click="downloadSegment(record)"
+            >
+              <template #icon><Download :size="15" /></template>
+            </a-button>
+          </div>
         </div>
       </aside>
     </div>
@@ -139,10 +154,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import dayjs from "dayjs";
-import { CircleAlert, Clock3, LoaderCircle, Search, Videotape } from "@lucide/vue";
+import { CircleAlert, Clock3, Download, LoaderCircle, Search, Videotape } from "@lucide/vue";
 import ChannelSourceTree from "../../components/channel-tree/ChannelSourceTree.vue";
 import type { ChannelVO } from "../../device-mgmt/api";
+import { hasPermission } from "@/hooks/usePermission";
 import { contentURL, issueRecordingAccess, listRecordingFileDates, listRecordingFiles, type RecordingFile } from "../api";
+import { recordingDownloadCoordinator } from "../recordingDownloadService";
 import { availabilityPresentation, createPlaybackRecovery, recordingErrorPresentation } from "../recordingState";
 
 /**
@@ -181,6 +198,7 @@ let accessToken = 0;
 let dateMarkToken = 0;
 
 const selectedChannelId = computed(() => selectedChannel.value?.id ?? null);
+const canDownload = computed(() => hasPermission("gb28181:recording:download"));
 const channelTitle = computed(() =>
   selectedChannel.value ? selectedChannel.value.name || selectedChannel.value.alias || selectedChannel.value.channelId : ""
 );
@@ -379,6 +397,18 @@ function playSegment(record: RecordingFile) {
   playerError.value = "";
   pendingResumeAt = null;
   void loadAccess(true);
+}
+
+/**
+ * 段内下载复用「全量表」那套下载协调器（服务端准备文件 → 浏览器原生下载），
+ * 设备录像页的段内下载按钮是入「录像缓存」队列，两回事，别混。
+ */
+function downloadSegment(record: RecordingFile) {
+  if (!canDownload.value || !isPlayable(record)) return;
+  void recordingDownloadCoordinator.enqueue({
+    fileId: record.id,
+    fileName: record.fileName || `recording-${record.id}.mp4`
+  });
 }
 
 /** 一段播完自动接下一段（跳过不可访问的），复刻设备回放的连续观感。 */
@@ -626,13 +656,16 @@ function restorePosition() {
   padding: 4px;
   overflow-y: auto;
 }
+.segment-row {
+  position: relative;
+}
 .segment-item {
   position: relative;
   display: flex;
   align-items: center;
   width: 100%;
   min-height: 62px;
-  padding: 9px 11px;
+  padding: 9px 44px 9px 11px;
   color: var(--uvp-text-primary);
   text-align: left;
   cursor: pointer;
@@ -687,6 +720,25 @@ function restorePosition() {
   font-size: 10px;
   font-style: normal;
   color: var(--uvp-text-tertiary);
+}
+
+/* 段内下载按钮：与设备录像页同款（Arco text 按钮 + 32×32 方格尺寸 + 右侧居中）。
+   底色/hover/focus 交给 Arco；尺寸类写在这里而非 .arco-btn，避免违反按钮门禁。 */
+.icon-command {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.segment-download {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+.segment-row.selected .segment-download {
+  color: var(--uvp-brand);
 }
 .segment-flag.is-green {
   color: var(--uvp-success);

@@ -11,8 +11,12 @@ const api = vi.hoisted(() => ({
   issueRecordingAccess: vi.fn(),
   contentURL: vi.fn((id: string, capability: string) => `/content/${id}?cap=${capability}`)
 }));
+const enqueueDownload = vi.hoisted(() => vi.fn());
+const account = vi.hoisted(() => ({ permissions: ["gb28181:recording:download"] as string[] }));
 
 vi.mock("../api", async importOriginal => ({ ...(await importOriginal<typeof import("../api")>()), ...api }));
+vi.mock("../recordingDownloadService", () => ({ recordingDownloadCoordinator: { enqueue: enqueueDownload } }));
+vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => ({ account }), registerUserLogoutCleanup: vi.fn() }));
 
 import ChannelBrowseView from "./ChannelBrowseView.vue";
 
@@ -87,6 +91,8 @@ describe("channel browse view", () => {
     api.issueRecordingAccess.mockReset();
     api.contentURL.mockClear();
     api.issueRecordingAccess.mockResolvedValue({ data: { capability: "cap-1" } });
+    enqueueDownload.mockReset();
+    account.permissions = ["gb28181:recording:download"];
   });
 
   it("asks the user to pick a channel before querying", async () => {
@@ -218,6 +224,42 @@ describe("channel browse view", () => {
       startDate: nextMonthStart.format("YYYY-MM-DD"),
       endDate: nextMonthStart.add(1, "month").format("YYYY-MM-DD")
     });
+  });
+
+  it("段内下载按钮交给云端下载协调器，且不会顺带开始播放", async () => {
+    api.listRecordingFiles.mockResolvedValue(pageResult([segment("1", "2026-12-05T10:00:00Z")]));
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+
+    await wrapper.get("[data-testid='channel-download-0']").trigger("click");
+    await flushPromises();
+
+    expect(enqueueDownload).toHaveBeenCalledWith({ fileId: "1", fileName: "1.mp4" });
+    expect(api.issueRecordingAccess).not.toHaveBeenCalled();
+  });
+
+  it("无下载权限或不可访问的段，下载按钮禁用", async () => {
+    api.listRecordingFiles.mockResolvedValue(
+      pageResult([segment("1", "2026-12-05T10:00:00Z", "node_offline"), segment("2", "2026-12-05T10:30:00Z")])
+    );
+    account.permissions = [];
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+
+    // 反转后顺序是 [可播(10:30), 节点离线(10:00)]：无权限时两者都禁用
+    expect(wrapper.get("[data-testid='channel-download-0']").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("[data-testid='channel-download-1']").attributes("disabled")).toBeDefined();
+    await wrapper.get("[data-testid='channel-download-0']").trigger("click");
+    expect(enqueueDownload).not.toHaveBeenCalled();
+
+    account.permissions = ["gb28181:recording:download"];
+    const allowed = mount(ChannelBrowseView, { global: { stubs } });
+    await allowed.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+    expect(allowed.get("[data-testid='channel-download-0']").attributes("disabled")).toBeUndefined();
+    expect(allowed.get("[data-testid='channel-download-1']").attributes("disabled")).toBeDefined();
   });
 
   it("surfaces query failures instead of an empty list", async () => {
