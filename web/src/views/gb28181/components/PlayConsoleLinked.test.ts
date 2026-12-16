@@ -7445,7 +7445,10 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     //    那正是遮挡侧踩过的"我画的框挡住了别的地方"。
     expect(layer.get("[data-anchor='time']").attributes("style")).not.toContain(`${(44 / 1280) * 100}`);
 
-    expect(layer.get("[data-testid='osd-layer-hint']").text()).toContain("底栏");
+    expect(layer.find("[data-testid='osd-layer-hint']").exists()).toBe(false);
+    expect(layer.findAll(".osd-anchor.is-focus")).toHaveLength(1);
+    expect(layer.get("[data-anchor='time'] .osd-anchor-tag").text()).toContain("拖动");
+    expect(first.get(".osd-anchor-tag").text()).not.toContain("拖动");
     wrapper.unmount();
   });
 
@@ -7490,22 +7493,62 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     wrapper.unmount();
   });
 
-  it("点击画面文字标记选中对应行，未拖动时不改坐标", async () => {
+  it("调整时间戳时其他文字只作参照，拖动参照不会切换目标或改写草稿", async () => {
     const wrapper = await openOsdTab();
     await enterOsdEdit(wrapper);
     stubLayerRect(wrapper.get("[data-testid='osd-overlay-layer']").element);
     const anchor = wrapper.get("[data-anchor='item-1']");
-    const point = { clientX: 120, clientY: 80, button: 0, pointerId: 2 };
-    await anchor.trigger("pointerdown", point);
-    await anchor.trigger("pointerup", point);
-    expect(wrapper.get("[data-testid='osd-text-row-1']").classes()).toContain("is-selected");
+    await anchor.trigger("pointerdown", { clientX: 120, clientY: 80, button: 0, pointerId: 2 });
+    await anchor.trigger("pointermove", { clientX: 150, clientY: 85, pointerId: 2 });
+    await anchor.trigger("pointerup", { clientX: 150, clientY: 85, pointerId: 2 });
+    expect(wrapper.get(".osd-anchor.is-focus").attributes("data-anchor")).toBe("time");
     expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it("拖拽锚点：拖动中不写草稿，松手才落到设备画布坐标并标成已定位", async () => {
+  it("可直接切换文字与时间戳，完成调整只退出定位，保留草稿且不下发", async () => {
     const wrapper = await openOsdTab();
     await enterOsdEdit(wrapper);
+    await wrapper.get("[data-testid='osd-locate-0']").trigger("click");
+    await flushPromises();
+    const time = wrapper.get("[data-testid='osd-edit-toggle']");
+    expect(time.text()).toContain("调整位置");
+    expect(wrapper.get("[data-testid='osd-locate-0']").text()).toContain("完成调整");
+    await wrapper.get("[data-testid='osd-text-row-0'] .osd-corner").trigger("click");
+    await flushPromises();
+    await time.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".osd-anchor.is-focus").attributes("data-anchor")).toBe("time");
+    expect(wrapper.find("[data-testid='osd-text-row-0'] .osd-corner").exists()).toBe(false);
+    await wrapper.get("[data-testid='osd-locate-1']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='osd-text-row-1']").classes()).toContain("is-selected");
+    expect(wrapper.get(".osd-anchor.is-focus").attributes("data-anchor")).toBe("item-1");
+    await wrapper.get("[data-testid='osd-locate-1']").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".osd-overlay-layer").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='picture-draft-summary']").text()).toContain("1 条文字");
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("删除文字时选中目标不串行，删除正在调整的行后退出", async () => {
+    const wrapper = await openOsdTab();
+    await wrapper.get("[data-testid='osd-locate-1']").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid='osd-del-0']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".osd-anchor.is-focus").text()).toContain("3 号车间");
+    await wrapper.get("[data-testid='osd-del-0']").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".osd-overlay-layer").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("拖动标签按位移换算设备坐标，松手才写草稿", async () => {
+    const wrapper = await openOsdTab();
+    await wrapper.get("[data-testid='osd-locate-0']").trigger("click");
+    await flushPromises();
     const layer = wrapper.get("[data-testid='osd-overlay-layer']");
     stubLayerRect(layer.element);
 
@@ -7518,8 +7561,10 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     await anchor.trigger("pointerup", { clientX: 110, clientY: 80, pointerId: 1 });
     await flushPromises();
 
-    // (110 / 200) × 704 = 387.2 → 387；(80 / 100) × 576 = 460.8 → 461
-    expect(leftPercent(wrapper.get("[data-anchor='item-0']").attributes("style"))).toBeCloseTo((387 / 704) * 100, 1);
+    // 标签的抓取点与实际坐标点不同。水平移动半幅，纵向超过下边界。
+    expect(leftPercent(wrapper.get("[data-anchor='item-0']").attributes("style"))).toBeCloseTo(75, 1);
+    expect(wrapper.get("[data-anchor='item-0']").attributes("style")).toContain("top: 100%");
+    expect(wrapper.get("[data-testid='picture-draft-bar']").classes()).toContain("is-top");
     expect(wrapper.get("[data-testid='picture-draft-summary']").text()).toContain("1 条文字");
     wrapper.unmount();
   });

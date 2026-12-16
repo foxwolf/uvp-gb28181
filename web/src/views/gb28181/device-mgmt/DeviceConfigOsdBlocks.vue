@@ -87,7 +87,7 @@ const emit = defineEmits<{
   "update:timeY": [value: string];
   "update:textEnable": [value: boolean];
   "update:items": [value: ConfigTextItem[]];
-  /** 请画布把对应锚点闪一下（把视线引过去）。 */
+  /** 请求画布选中对应锚点。 */
   locate: [payload: { kind: "time" | "item"; index: number }];
   /** 进 / 出「调整位置」编辑模式（状态在画面侧持有）。 */
   toggleEdit: [];
@@ -179,7 +179,8 @@ function posValue(axis: "x" | "y"): string {
 /* ─────────────── 叠加文字 ─────────────── */
 
 const textBody = ref<HTMLElement>();
-const expandedItem = ref(-1);
+const editingTime = computed(() => props.editing && !props.focusKey?.startsWith("item-"));
+const expandedItem = computed(() => (props.focusKey?.startsWith("item-") ? Number(props.focusKey.slice(5)) : -1));
 watch(
   () => props.focusKey,
   key => {
@@ -188,17 +189,10 @@ watch(
   { flush: "post" }
 );
 
-watch(
-  () => props.editing,
-  editing => {
-    if (!editing) expandedItem.value = -1;
-  }
-);
-
 function locateItem(index: number) {
   if (props.disabled) return;
-  if (isRow.value) expandedItem.value = expandedItem.value === index ? -1 : index;
-  emit("locate", { kind: "item", index });
+  if (isRow.value && expandedItem.value === index) emit("toggleEdit");
+  else emit("locate", { kind: "item", index });
 }
 
 function rows(): ConfigTextItem[] {
@@ -237,8 +231,10 @@ async function addRow() {
 }
 
 function removeRow(index: number) {
-  expandedItem.value = -1;
+  const selected = expandedItem.value;
   commitRows(rows().filter((_, position) => position !== index));
+  if (index === selected) emit("toggleEdit");
+  else if (index < selected) emit("locate", { kind: "item", index: selected - 1 });
 }
 
 function charCount(text: string): number {
@@ -320,21 +316,19 @@ function fmtKey(value: string): string {
               html-type="button"
               type="outline"
               class="osd-adjust"
-              :class="{ 'is-active': editing }"
+              :class="{ 'is-active': editingTime }"
               :disabled="disabled"
-              :aria-pressed="editing"
-              :data-active="editing ? '1' : '0'"
+              :aria-pressed="editingTime"
+              :data-active="editingTime ? '1' : '0'"
               :title="
-                editing
-                  ? '退出调整：画面上的标记重新隐藏（改动还在，点「下发」才写到设备）'
-                  : '进入调整：画面上会显示这些标记，拖动即可改位置'
+                editingTime ? '退出调整：画面上的标记重新隐藏（改动还在，点「下发」才写到设备）' : '拖动蓝色标记调整时间戳位置'
               "
               data-testid="osd-edit-toggle"
-              @click="emit('toggleEdit')"
+              @click="expandedItem >= 0 ? emit('locate', { kind: 'time', index: -1 }) : emit('toggleEdit')"
             >
-              <CheckCircle2 v-if="editing" :size="11" />
+              <CheckCircle2 v-if="editingTime" :size="11" />
               <Crosshair v-else :size="11" />
-              <span>{{ editing ? "完成调整" : "调整位置" }}</span>
+              <span>{{ editingTime ? "完成调整" : "调整位置" }}</span>
             </a-button>
             <span class="osd-pos-value" data-testid="osd-time-pos">
               X {{ posValue("x") || 0 }} · Y {{ posValue("y") || 0 }}
@@ -454,11 +448,13 @@ function fmtKey(value: string): string {
             :class="{ 'is-unplaced': isUnplaced(row) }"
             :aria-expanded="isRow ? expandedItem === index : undefined"
             :disabled="disabled"
-            :title="isUnplaced(row) ? '这一行还没在画面上定位，拖一下标记' : '在画面上定位并高亮这一行'"
+            :title="expandedItem === index ? '退出调整并保留草稿' : '在画面上定位并拖动这一行'"
             :data-testid="`osd-locate-${index}`"
             @click="locateItem(index)"
           >
-            <Crosshair :size="10" /><span>定位</span>
+            <CheckCircle2 v-if="expandedItem === index" :size="11" />
+            <Crosshair v-else :size="10" />
+            <span>{{ expandedItem === index ? "完成调整" : "定位" }}</span>
           </a-button>
           <span v-if="!isRow && isUnplaced(row)" class="osd-unplaced-tag" :data-testid="`osd-unplaced-${index}`">未定位</span>
           <a-button
@@ -602,6 +598,12 @@ export default { name: "DeviceConfigOsdBlocks" };
   .osd-locate.arco-btn[type="button"] {
     min-width: 0;
     padding: 0 5px;
+
+    &[aria-expanded="true"] {
+      color: #ffffff;
+      background: var(--uvp-brand, #165dff);
+      border-color: var(--uvp-brand, #165dff);
+    }
   }
 
   .osd-text-row .osd-input {

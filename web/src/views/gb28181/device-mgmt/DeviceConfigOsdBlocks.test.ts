@@ -77,6 +77,7 @@ describe("播放控制台 OSD 行版", () => {
     input.element.value = "南门";
     await input.trigger("input");
     expect(wrapper.props("items")[1]).toEqual({ text: "南门", x: 0, y: 0, placed: false });
+    await wrapper.setProps({ focusKey: "item-1", editing: true });
     const buttons = wrapper.get(id("text-row-1")).findAll(".osd-corner");
     expect(buttons.map(button => button.text())).toEqual(["左上", "右上", "左下", "右下"]);
     await buttons[3].trigger("click");
@@ -98,17 +99,24 @@ describe("播放控制台 OSD 行版", () => {
     const card = wrapper.get(id("block-text"));
     expect(card.findAll(".osd-corners")).toHaveLength(0);
     await card.get(id("locate-0")).trigger("click");
+    expect(wrapper.emitted("locate")?.at(-1)).toEqual([{ kind: "item", index: 0 }]);
+    await wrapper.setProps({ focusKey: "item-0", editing: true });
     expect(card.get(id("text-row-0")).findAll(".osd-corner")).toHaveLength(4);
     await card.get(id("locate-1")).trigger("click");
+    expect(wrapper.emitted("locate")?.at(-1)).toEqual([{ kind: "item", index: 1 }]);
+    await wrapper.setProps({ focusKey: "item-1" });
     expect(card.findAll(".osd-corners")).toHaveLength(1);
     expect(card.get(id("locate-1")).attributes("aria-expanded")).toBe("true");
     await card.get(id("locate-1")).trigger("click");
+    expect(wrapper.emitted("toggleEdit")).toHaveLength(1);
+    await wrapper.setProps({ focusKey: "", editing: false });
     expect(card.findAll(".osd-corners")).toHaveLength(0);
   });
 
   it("无设备画布时禁用四角，仍能请求画面定位", async () => {
     const wrapper = mount(DeviceConfigOsdBlocks, { props: { ...props, canvas: null } });
     await wrapper.get(id("locate-0")).trigger("click");
+    await wrapper.setProps({ focusKey: "item-0", editing: true });
     expect(wrapper.findAll(".osd-corner:disabled")).toHaveLength(8);
     expect(wrapper.emitted("locate")).toEqual([[{ kind: "item", index: 0 }]]);
   });

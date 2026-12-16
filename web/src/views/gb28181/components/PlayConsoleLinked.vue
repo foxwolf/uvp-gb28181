@@ -129,6 +129,7 @@ import {
   FlipVertical,
   Frame,
   Loader2,
+  Move,
   Pause,
   RefreshCcw,
   RotateCw,
@@ -4165,46 +4166,20 @@ const osdFactsMissing = computed(() => deviceConfigRef.value?.osdFactsMissing ==
 const osdError = computed(() => deviceConfigRef.value?.osdError ?? "");
 const osdFocusToken = computed(() => deviceConfigRef.value?.osdFocusToken ?? null);
 
-/**
- * OSD 锚点的**编辑模式**开关（默认关），由侧栏「时间戳」面板里的按钮驱动
- * （抽屉的 `:osd-editing` 只读显示开关态、`@toggle-osd-edit` 只发意图，状态留在这里）。
- *
- * ⛔ 默认必须是关的：锚点层盖着的就是播放器 —— 如果随时可拖，用户想点一下画面
- *    （暂停 / 全屏 / 起手拉框变焦）就可能顺手把某行字挪走。这类误操作**在画面上看不出来**
- *    （真实效果由设备决定，平台不渲染真字），只会等到下发后设备上真的换了位置才被发现。
- *    ⇒ 拖动是**显式动作**：先在侧栏点「调整位置」把自己放进编辑模式。
- *
- * ⛔⛔ 关掉时**连锚点都不画**（2026-09-20 老板第二次反馈："这个为啥还是默认显示呢，
- *    不是说的点击调整位置之后才出现吗…… 现在这个 OSD 过于混乱"）。
- *    第一版做的是"锚点照画、只降噪"，理由是"位置信息不该因为不可操作就消失" —— 这条
- *    在**侧栏**里由 `X 289 · Y 256` 那行数字已经履行了，画面上再摊四五个带引线的标签
- *    就是纯噪声，而且它盖住的正是要看的视频。⇒ 画面上的标记只服务于"正在摆位置"这件事。
- */
-const osdEditMode = ref(false);
+// 空串表示退出调整。选中项一直可拖，其他标记只用于对照位置。
+const osdFocusKey = ref("");
+const osdEditMode = computed(() => !!osdFocusKey.value);
 
 /** 拖拽状态：`key` = 正在拖的锚点（空串 = 没在拖）；`pos` = 拖动中的实时**画布像素**。 */
 const osdDragKey = ref("");
 const osdDragPos = ref<{ x: number; y: number } | null>(null);
-let osdDragStart: { x: number; y: number } | null = null;
+let osdDragStart: { x: number; y: number; clientX: number; clientY: number; pointerId: number } | null = null;
 
 /** 锚点层本身：拖动换算要拿它的 `.play-window` 命中矩形做基准。 */
 const osdLayerRef = ref<HTMLElement | null>(null);
 
-/** 侧栏点「在画面上定位」→ 对应锚点闪一下，把视线引过去。 */
-const osdFocusKey = ref("");
-let osdFocusTimer: number | undefined;
-
 watch(osdFocusToken, token => {
-  if (!token) return;
-  osdFocusKey.value = token.kind === "time" ? "time" : `item-${token.index}`;
-  // ⭐ 侧栏那个「在画面上拖动」**本身就是显式意图**（用户已经点名要挪这一行），
-  //    所以顺手进入编辑模式 —— 否则会出现"点了按钮、锚点闪了一下、却拖不动"，
-  //    而用户刚刚才被告知"拖动即可改位置"。
-  enterOsdEditMode();
-  if (osdFocusTimer !== undefined) window.clearTimeout(osdFocusTimer);
-  osdFocusTimer = window.setTimeout(() => {
-    osdFocusKey.value = "";
-  }, 1400);
+  if (token) enterOsdEditMode(token.kind === "time" ? "time" : `item-${token.index}`);
 });
 
 /**
@@ -4226,44 +4201,49 @@ const osdOverlayAnchors = computed(() => {
   //    基准，在这里另造第二个基准，同一屏上两个覆盖层就会各按各的尺画。
   const size = maskCanvasSize.value;
   if (!size) return [];
+  const focus = osdDragPos.value ?? osdAnchors.value.find(anchor => anchor.key === osdFocusKey.value);
+  let nearbyCount = 0;
   return osdAnchors.value.map(anchor => {
     // 拖动中的那一个用实时值：`pointermove` 期间**不写草稿**（脏值统计会一路抖动），
     // 但用户必须看到它跟着手指走。
     const live = osdDragKey.value === anchor.key ? osdDragPos.value : null;
     const x = live ? live.x : Number(anchor.x) || 0;
     const y = live ? live.y : Number(anchor.y) || 0;
+    const active = osdFocusKey.value === anchor.key;
+    const left = canvasRatio(x, size.width);
+    const top = canvasRatio(y, size.height);
+    // 紧邻或重叠的参考标签沿选中标签向画面内排列，坐标点仍留在原位。
+    const nearby = !active && focus && Math.abs(x - focus.x) < size.width * 0.2 && Math.abs(y - focus.y) < size.height * 0.12;
+    const nearTop = nearby ? focus.y < size.height * 0.25 : top < 25;
+    let offset: string | undefined;
+    if (nearby) {
+      // 为选中标签留出 46px，后续每行留 22px 标签高度和 4px 间距。
+      const gap = (nearTop ? 1 : -1) * (46 + 26 * nearbyCount++);
+      offset = `calc(${canvasRatio(focus.y, size.height) - top}cqh + ${gap}px)`;
+    }
     return {
       ...anchor,
+      active,
+      nearTop,
+      nearBottom: top > 72,
       dragging: osdDragKey.value === anchor.key,
       coords: `${Math.round(x)}, ${Math.round(y)}`,
       style: {
-        left: `${canvasRatio(x, size.width)}%`,
-        top: `${canvasRatio(y, size.height)}%`
+        "--osd-x": `${left}cqw`,
+        "--osd-offset": offset,
+        left: `${left}%`,
+        top: `${top}%`
       } as CSSProperties
     };
   });
 });
 
-/**
- * 锚点的悬浮说明。
- *
- * ⛔ 那句"平台无法预览真实效果"必须在这里：标量只定义「位置 + 内容 + 开关」，
- *    字体字号由设备决定 —— 说成"这就是效果"就是在承诺平台给不了的能力。
- *
- * ⭐ 不再按编辑模式分支：这一层**只在编辑模式存在**（`v-if="osdEditMode"`），
- *    那句"点哪里哪里才能拖"的只读态文案连同它的载体一起没了。
- *
- * ⛔ 曾经这里挂过一段"首次引导"（`localStorage` 记一次、按钮闪三下）。按钮搬进侧栏
- *    「时间戳」面板的「位置」行之后**删掉了**：它当时要救的是"按钮在画面角落、看不见
- *    也就不存在"，而现在按钮就贴在它控制的那个坐标读数旁边，标签自己会说话。
- *    再加一层闪烁只是又一处要解释、要换存储键、还会跟模式对不上的东西。
- */
 function osdAnchorTitle(anchor: OsdAnchorSlot): string {
   const head = anchor.kind === "time" ? "时间戳" : `文字：${anchor.label}`;
   const state = anchor.unplaced ? "（还没定位）" : anchor.draft ? "（待下发）" : "";
   return [
     `${head}${state}`,
-    `拖动可改位置 —— 落点写的是设备画布坐标 (${anchor.x}, ${anchor.y})。`,
+    `拖动调整位置 (${anchor.x}, ${anchor.y})，按 Esc 退出并保留草稿。`,
     "标记只表示位置，字体与字号由设备自己决定，平台无法预览真实效果。"
   ].join("\n");
 }
@@ -4390,36 +4370,16 @@ function maskDrawPoint(event: PointerEvent) {
 
 /* ─────────── OSD 锚点拖拽 ─────────── */
 
-/**
- * 画面上的一个指针位置 → **设备画布像素**。
- *
- * ⛔ 基准必须是设备画布：锚点画在 `left = x / Length` 上，落点当然要按同一个 `Length`
- *    反算 —— 否则"拖到哪"和"存进去是多少"是两把尺，松手那一刻锚点会自己跳走。
- */
-function osdPointToCanvas(event: PointerEvent): { x: number; y: number } | null {
-  const size = maskCanvasSize.value;
-  if (!size) return null;
-  const layer = osdLayerRef.value;
-  if (!layer) return null;
-  const rect = maskDrawRect(layer);
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-  const ratioX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-  const ratioY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-  return { x: Math.round(ratioX * size.width), y: Math.round(ratioY * size.height) };
-}
-
 function beginOsdDrag(event: PointerEvent, anchor: OsdAnchorSlot) {
   // ⛔ 三道闸门：① 必须先**显式进入编辑模式**（默认关，见 `osdEditMode`）；
   //    ② 与遮挡框选**互斥**（两层都吃 `pointerdown`，同时开着会"一边画框一边把某行字挪走"）；
   //    ③ 设备事实没读到就不许改（平台初值不是设备现状）。
-  if (!osdEditMode.value || maskDrawMode.value || !osdEditable.value) return;
-  if (event.button !== 0) return;
+  if (anchor.key !== osdFocusKey.value || maskDrawMode.value || !osdEditable.value) return;
+  if (event.button !== 0 || osdDragStart) return;
   const el = event.currentTarget as HTMLElement;
   osdDragKey.value = anchor.key;
   osdDragPos.value = { x: Number(anchor.x) || 0, y: Number(anchor.y) || 0 };
-  osdDragStart = { x: event.clientX, y: event.clientY };
-  osdFocusKey.value = anchor.key;
-  if (osdFocusTimer !== undefined) window.clearTimeout(osdFocusTimer);
+  osdDragStart = { ...osdDragPos.value, clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId };
   // 合成事件（测试）里 `setPointerCapture` 可能抛 `NotFoundError`：包住，
   // 否则 handler 会中断在这里，而外面看起来只是"拖了没反应"。
   try {
@@ -4432,21 +4392,28 @@ function beginOsdDrag(event: PointerEvent, anchor: OsdAnchorSlot) {
 
 /** 拖动中只更新**本地临时值**：`pointermove` 里写草稿会让脏值统计一路抖动。 */
 function updateOsdDrag(event: PointerEvent) {
-  if (!osdDragKey.value) return;
-  const point = osdPointToCanvas(event);
-  if (!point) return;
-  osdDragPos.value = point;
+  const start = osdDragStart;
+  const size = maskCanvasSize.value;
+  const layer = osdLayerRef.value;
+  if (!start || start.pointerId !== event.pointerId || !size || !layer) return;
+  const rect = maskDrawRect(layer);
+  if (rect.width <= 0 || rect.height <= 0) return;
+  // 整个标签都能抓取。按指针位移换算，避免起拖时坐标点跳到鼠标下方。
+  const x = start.x + ((event.clientX - start.clientX) / rect.width) * size.width;
+  const y = start.y + ((event.clientY - start.clientY) / rect.height) * size.height;
+  osdDragPos.value = {
+    x: Math.max(0, Math.min(size.width, Math.round(x))),
+    y: Math.max(0, Math.min(size.height, Math.round(y)))
+  };
 }
 
 function finishOsdDrag(event: PointerEvent) {
   const key = osdDragKey.value;
-  if (!key) return;
+  if (!osdDragStart || osdDragStart.pointerId !== event.pointerId) return;
   updateOsdDrag(event);
   const point = osdDragPos.value;
-  const moved = osdDragStart && (event.clientX !== osdDragStart.x || event.clientY !== osdDragStart.y);
-  osdDragKey.value = "";
-  osdDragPos.value = null;
-  osdDragStart = null;
+  const moved = event.clientX !== osdDragStart.clientX || event.clientY !== osdDragStart.clientY;
+  cancelOsdDrag();
   // 只是点了一下（没移动）不该改任何东西 —— 否则"点一下看看"会把某行字挪到脚下。
   if (!moved || !point) return;
   const anchor = osdAnchors.value.find(item => item.key === key);
@@ -4482,17 +4449,17 @@ function cancelOsdDrag() {
  *    侧栏那个按钮此时本来是禁用的，这里再拦一道是因为抽屉只发"意图"，
  *    真正落状态的是这里 —— 闸门不能只看按钮的 `disabled`。
  */
-function enterOsdEditMode() {
+function enterOsdEditMode(key = "time") {
   if (!osdEditable.value) return;
   if (maskDrawMode.value) cancelMaskDraw();
   if (dragZoomMode.value) exitDragZoomMode();
   if (targetTrackMode.value) exitTargetTrackMode();
-  osdEditMode.value = true;
+  cancelOsdDrag();
+  osdFocusKey.value = key;
 }
 
 function exitOsdEditMode() {
   osdFocusKey.value = "";
-  osdEditMode.value = false;
   // 拖到一半退出（按钮 / Esc / 换页签）：拖拽状态也要收干净，
   // 否则下次进编辑模式，锚点会带着上一次那个"拖到一半"的临时坐标。
   cancelOsdDrag();
@@ -5405,9 +5372,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", keepMiniPlayerInViewport);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   finishMiniPlayerDrag();
-  // OSD 锚点层剩余的那个定时器：不清理的话，组件销毁后回调仍会写 ref（Vue 会警告、测试会串味）。
-  // ⛔ 以前这里是两个 —— 首次引导那个（`osdGuideTimer`）随引导一起删了，见 `osdAnchorTitle` 注释。
-  if (osdFocusTimer !== undefined) window.clearTimeout(osdFocusTimer);
   if (copiedProtocolTimer !== undefined) window.clearTimeout(copiedProtocolTimer);
   clearProbeTimers();
   clearTimer();
@@ -5680,17 +5644,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
               </span>
             </div>
 
-            <!-- 图像叠加（OSD）的锚点层：**只在编辑模式存在**（2026-09-20 老板再反馈）。
-                 ⛔ 默认不画（`v-if="osdEditMode"`）：它不是"位置信息的载体"（那个由侧栏的
-                    `X 289 · Y 256` 承担），而是"正在摆位置"这件事的操作面。常驻的后果就是
-                    老板看到的那一幕 —— 四五个带引线的标签摊在视频上，把要看的画面盖住了。
-                 ⛔ 形态是**锚点 + 内容标签**，不是"像真字的预览" —— 标准 `OSDCfgType` 里
-                    没有字体/字号/颜色，画出来就是在承诺平台给不了的能力；而且设备**已经烧进
-                    码流**的时间戳就在这个画面里，再叠一个假字会出现**两个时间戳**。
-                 ⭐ 标签用引线偏到坐标点右上 8px（见样式），刻意**不压住**设备那个真字 ——
-                    用户可以对着真字拖锚点对齐，等于免费的精确校准。
-                 ⛔ 拖动是**显式动作**（`osdEditMode`）：锚点层盖着播放器，随时可拖的话
-                    "想点一下画面"就会顺手挪走某行字，而且画面上看不出来（平台不渲染真字）。 -->
+            <!-- 仅在调整时预览全部位置，设备实际字体和字号由码流决定。 -->
             <div
               v-if="activeTab === 'deviceconfig' && osdEditMode"
               ref="osdLayerRef"
@@ -5706,7 +5660,8 @@ provide(PLAY_CONSOLE_CONTEXT, {
                   'is-unplaced': anchor.unplaced,
                   'is-off': anchor.off,
                   'is-dragging': anchor.dragging,
-                  'is-focus': osdFocusKey === anchor.key
+                  'is-focus': anchor.active,
+                  'near-top': anchor.nearTop
                 }"
                 :data-anchor="anchor.key"
                 :data-kind="anchor.kind"
@@ -5714,29 +5669,24 @@ provide(PLAY_CONSOLE_CONTEXT, {
                 :data-unplaced="anchor.unplaced ? '1' : '0'"
                 :data-off="anchor.off ? '1' : '0'"
                 :style="anchor.style"
-                :title="osdAnchorTitle(anchor)"
+                :title="anchor.active ? osdAnchorTitle(anchor) : undefined"
                 @pointerdown="beginOsdDrag($event, anchor)"
                 @pointermove="updateOsdDrag"
                 @pointerup="finishOsdDrag"
                 @pointercancel="cancelOsdDrag"
               >
-                <span class="osd-anchor-lead"></span>
                 <span class="osd-anchor-dot"></span>
                 <span class="osd-anchor-tag">
-                  {{ anchor.label }}
-                  <!-- 状态写在标签上，不只靠颜色：色弱用户和"记不住哪个色是什么"的人
-                       一样分不出来，而这块标发不发得出去正是这里唯一要说的信息。 -->
-                  <em v-if="anchor.unplaced" class="is-unplaced">未定位</em>
-                  <em v-else-if="anchor.draft" class="is-draft">待下发</em>
-                  <em v-if="anchor.off" class="is-off">已关闭</em>
+                  <Move v-if="anchor.active" :size="18" aria-hidden="true" />
+                  <span class="osd-anchor-label">{{ anchor.label }}</span>
+                  <em v-if="anchor.unplaced">未定位</em>
+                  <em v-else-if="anchor.draft">待下发</em>
+                  <em v-if="anchor.off">已关闭</em>
+                  <span v-if="anchor.dragging" class="osd-anchor-coords" data-testid="osd-anchor-coords">
+                    {{ anchor.coords }}
+                  </span>
+                  <span v-else-if="anchor.active" class="osd-anchor-action">拖动</span>
                 </span>
-                <span v-if="anchor.dragging" class="osd-anchor-coords" data-testid="osd-anchor-coords">
-                  {{ anchor.coords }}
-                </span>
-              </span>
-
-              <span class="osd-layer-hint" data-testid="osd-layer-hint">
-                拖动标记调整位置 · 点底栏「完成调整」或按 Esc 退出
               </span>
             </div>
 
@@ -5774,6 +5724,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
             <div
               v-if="pictureDraftBarVisible"
               class="picture-draft-bar"
+              :class="{ 'is-top': osdEditMode && osdOverlayAnchors.some(anchor => anchor.active && anchor.nearBottom) }"
               data-testid="picture-draft-bar"
               role="status"
               :title="pictureCoordinateText"
@@ -6614,6 +6565,11 @@ provide(PLAY_CONSOLE_CONTEXT, {
   border-radius: 8px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
   transform: translateX(-50%);
+
+  &.is-top {
+    top: 14px;
+    bottom: auto;
+  }
 }
 
 /* 拒发原因：整行铺开，别被右侧按钮挤成省略号 —— 这句话本身就是解决办法。 */
@@ -6745,181 +6701,134 @@ provide(PLAY_CONSOLE_CONTEXT, {
   background: var(--uvp-solid-bg);
 }
 
-/* ─────────── 图像叠加（OSD）的锚点层（2026-09-20）───────────
- *
- * 形态选「锚点 + 内容标签」而不是"像真字的预览"：标准里没有字体/字号/颜色，
- * 画得像真字就是在承诺平台给不了的能力；而且设备已烧进码流的那个时间戳就在画面里，
- * 再叠一个假字会出现**两个时间戳**。
- * ⭐ 标签刻意偏到坐标点**右上 8px**（引线连过去），不压住真字的第一个字 ——
- *    这样用户能对着真字拖锚点对齐，等于免费的精确校准。
- */
+/* 标记始终钉在设备坐标。标签靠边时向画面内收，只有当前目标能接收拖动。 */
 .osd-overlay-layer {
   position: absolute;
   inset: 0;
   z-index: 5;
-
-  /* ⛔ 层本身不吃指针：它盖在整个画面上，吃掉点击会让原有操作（点画面、拖变焦）失灵。
-     只有圆点和标签两个小目标可点。
-     ⛔ 整层现在**只在编辑模式存在**（模板里的 `v-if="osdEditMode"`），所以不再需要
-     "非编辑态把子元素的 pointer-events 关掉"那组规则 —— 只读态的锚点已经不存在了。 */
   pointer-events: none;
+  container-type: size;
 }
-
-/* ⛔ 「调整位置」按钮**不在这个文件里**（2026-09-20 最终落点）：
-     画面右上角 → 画面下方工具条 → 侧栏「时间戳」面板的「位置」行。
-   它改的就是那一行的坐标，跟坐标读数放在一起才是它本来的位置，
-   见 `DeviceConfigOsdBlocks.vue` 的 `.osd-adjust`。 */
 
 .osd-anchor {
   position: absolute;
   width: 0;
   height: 0;
-  color: var(--uvp-brand);
+  user-select: none;
+}
 
-  /* 坐标点本身：锚点"钉"在哪儿，一眼可见 */
-  .osd-anchor-dot {
-    position: absolute;
-    top: -5px;
-    left: -5px;
-    box-sizing: border-box;
-    width: 10px;
-    height: 10px;
-    pointer-events: auto;
-    cursor: grab;
-    background: var(--uvp-brand);
-    border: 1.5px solid #ffffff;
-    border-radius: 50%;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--uvp-brand) 60%, transparent);
+.osd-anchor-dot {
+  position: absolute;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  background: #ffffff;
+  border: 1px solid #263448;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  transform: translate(-50%, -50%);
+}
+
+.osd-anchor-tag {
+  position: absolute;
+  bottom: 9px;
+  box-sizing: border-box;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  width: max-content;
+  max-width: min(300px, 100cqw - 16px);
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #ffffff;
+  white-space: nowrap;
+  background: rgb(10 20 36 / 72%);
+  border-radius: 5px;
+  transform: translate(clamp(8px - var(--osd-x), -50%, 100cqw - var(--osd-x) - 100% - 8px), var(--osd-offset, 0));
+
+  em {
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 400;
   }
+}
 
-  /* 引线：把标签从坐标点斜引到右上，避免盖住设备真实 OSD 的第一个字 */
-  .osd-anchor-lead {
-    position: absolute;
-    top: -4px;
-    left: 4px;
-    width: 11px;
-    height: 1px;
-    background: currentcolor;
-    opacity: 0.6;
-    transform: rotate(-42deg);
-    transform-origin: left center;
+.osd-anchor-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.osd-anchor.near-top .osd-anchor-tag {
+  top: 10px;
+  bottom: auto;
+}
+
+.osd-anchor.is-off:not(.is-focus) {
+  opacity: 0.7;
+}
+
+.osd-anchor.is-focus {
+  z-index: 1;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+
+  .osd-anchor-dot {
+    width: 16px;
+    height: 16px;
+    background: #165dff;
+    border: 3px solid #ffffff;
+    box-shadow:
+      0 0 0 2px #165dff,
+      0 2px 6px rgb(0 0 0 / 55%);
   }
 
   .osd-anchor-tag {
-    position: absolute;
-    top: -23px;
-    left: 13px;
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    padding: 2px 6px;
-    font-size: 10.5px;
+    bottom: 15px;
+    gap: 7px;
+    padding: 7px 10px;
+    font-size: 14px;
     font-weight: 600;
-    color: #ffffff;
-    white-space: nowrap;
-    pointer-events: auto;
-    cursor: grab;
-    background: var(--uvp-brand);
-    border-radius: 4px;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 30%);
-
-    em {
-      font-style: normal;
-      font-weight: 500;
-      opacity: 0.9;
-    }
+    background: #124ed8;
+    border: 2px solid #ffffff;
+    border-radius: 8px;
+    box-shadow: 0 2px 9px rgb(0 0 0 / 45%);
   }
 
-  /* 拖动中的实时坐标：`pointermove` 期间不写草稿，但用户必须看到它跟着手指走 */
-  .osd-anchor-coords {
-    position: absolute;
-    top: 3px;
-    left: 13px;
-    padding: 1px 5px;
-    font-family: ui-monospace, Menlo, monospace;
-    font-size: 10px;
-    color: #ffffff;
-    white-space: nowrap;
-    pointer-events: none;
-    background: rgb(12 22 38 / 82%);
-    border-radius: 3px;
-  }
-
-  /* 待下发 / 未定位：虚线 + 琥珀。⛔ 状态同时写进标签文字，不只靠颜色 ——
-     色弱用户分不出色相差异，而"这一块发出去没有"正是这里唯一要说的信息。 */
-  &.is-draft,
-  &.is-unplaced {
-    color: #b26a00;
-
-    .osd-anchor-dot {
-      background: #fff3d6;
-      border-color: #e08b00;
-      border-style: dashed;
-      box-shadow: 0 0 0 1px rgb(224 139 0 / 50%);
-    }
-
-    .osd-anchor-tag {
-      color: #b26a00;
-      background: #fff3d6;
-      border: 1px dashed #e08b00;
-    }
-  }
-
-  /* ⛔ 所属开关已关闭 → **淡显**，不是隐藏：与遮挡侧"设备已停用但保留区域"同构，
-     隐藏会让用户以为配置丢了（而它下次启用会一起活过来）。 */
-  &.is-off {
-    opacity: 0.45;
+  &.near-top .osd-anchor-tag {
+    top: 15px;
+    bottom: auto;
   }
 
   &.is-dragging {
-    z-index: 6;
-
-    .osd-anchor-dot,
-    .osd-anchor-tag {
-      cursor: grabbing;
-    }
-  }
-
-  /* 侧栏点「在画面上定位」→ 闪一下，把视线引过去 */
-  &.is-focus .osd-anchor-tag {
-    animation: osd-anchor-pulse 1.4s ease-out 1;
+    cursor: grabbing;
   }
 }
 
-/* ⛔ 「只读态锚点用中性玻璃」那组规则**已删**（2026-09-20）：那一版是"锚点常驻、只降噪"，
-   老板看下来仍然是"默认就显示 + OSD 太乱"。现在只读态**一个锚点都不画**，锚点只在
-   编辑模式存在 —— 编辑模式就是"正在摆位置"，此时品牌蓝是**对的**信号（可拖、是操作目标）。
-   留下一组永远匹配不到的选择器只会让下一个人以为还存在第二种锚点外观。 */
+.osd-anchor-action,
+.osd-anchor-coords {
+  padding-left: 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-left: 1px solid rgb(255 255 255 / 50%);
+}
 
-/* 锚点层的操作说明（这层只在编辑模式存在，所以它也就是"编辑模式的说明"）。
-   ⛔ 放**左上角**：左下角会被下发浮条（底部居中、最长铺满整行）压住 ——
-      "刚拖完想确认怎么退出，说明却被盖住"是最不需要它出现的时刻。 */
-.osd-layer-hint {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  padding: 4px 8px;
-  font-size: 11px;
-  color: #dbe6f5;
-  pointer-events: none;
-  background: rgb(12 22 38 / 72%);
-  border-radius: 6px;
+@media (prefers-reduced-motion: no-preference) {
+  .osd-anchor.is-focus:not(.is-dragging) .osd-anchor-dot::after {
+    position: absolute;
+    inset: -5px;
+    content: "";
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    animation: osd-anchor-pulse 0.75s ease-out 2 forwards;
+  }
 }
 
 @keyframes osd-anchor-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--uvp-brand) 55%, transparent);
-    transform: scale(1);
-  }
-
-  60% {
-    box-shadow: 0 0 0 8px rgb(22 93 255 / 0%);
-    transform: scale(1.18);
-  }
-
-  100% {
-    box-shadow: 0 0 0 0 rgb(22 93 255 / 0%);
-    transform: scale(1);
+  to {
+    opacity: 0;
+    transform: scale(2.1);
   }
 }
 
