@@ -26,7 +26,7 @@ func TestLoggingBackgroundEvents(t *testing.T) {
 	}}, nil, errors.New("device secret must stay out of logs"), ctx)
 	logAutoStartResult(autoStartJob{key: autoStartKey{
 		deviceID: "device-1", channelID: "channel-1", requiredNode: 7,
-	}}, &Result{StreamID: "stream-1"}, nil, ctx)
+	}}, &Result{StreamID: "stream-1", Reused: true}, nil, ctx)
 
 	require.Len(t, entries.All(), 2)
 	entry := entries.All()[0]
@@ -40,4 +40,5 @@ func TestLoggingBackgroundEvents(t *testing.T) {
 	success := entries.All()[1]
 	require.Equal(t, "play.auto_start.succeeded", success.ContextMap()["event"])
 	require.Equal(t, "stream-1", success.ContextMap()["stream_id"])
+	require.Equal(t, true, success.ContextMap()["reused"])
 }

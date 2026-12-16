@@ -353,10 +353,14 @@ func (s *Service) useMultiNode() bool {
 }
 
 func (s *Service) clientForNode(mediaNode *node.Node) ZLM {
+	return wrapReceiveModeClient(s.rawClientForNode(mediaNode))
+}
+
+func (s *Service) rawClientForNode(mediaNode *node.Node) ZLM {
 	if s.nodeClient != nil {
-		return wrapReceiveModeClient(s.nodeClient(mediaNode))
+		return s.nodeClient(mediaNode)
 	}
-	return wrapReceiveModeClient(zlm.NewClientForNode(mediaNode))
+	return zlm.NewClientForNode(mediaNode)
 }
 
 // clientForStream 返回操作 streamID 对应节点的 ZLM client。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/stream"
 	"uvplatform.com/uvp-gb28181/app/gb28181/uac"
@@ -173,6 +174,43 @@ func resultLiveRef(result *Result) stream.LiveRef {
 
 func (s *Service) StopIfCurrent(ctx context.Context, ref stream.LiveRef) (bool, error) {
 	return s.coordinator().StopIfCurrent(ctx, ref)
+}
+
+// fixedLiveOnline 检查建流时的节点。不能把单个协议注销或 ZLM 返回错误当成整路离线。
+func (s *Service) fixedLiveOnline(ctx context.Context, result *Result) (bool, error) {
+	if result.Node == nil || s.registry == nil {
+		return false, ErrPlaybackMediaStateUncertain
+	}
+	owner, ok := s.registry.Get(result.Node.ID)
+	if !ok || owner == nil || !owner.IsActive() || owner.MediaServerUUID != result.Node.MediaServerUUID {
+		return false, ErrPlaybackMediaStateUncertain
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	client := s.rawClientForNode(owner)
+	if lister, ok := client.(interface {
+		GetMediaListFiltered(context.Context, zlm.MediaFilter) ([]zlm.MediaInfo, error)
+	}); ok {
+		media, err := lister.GetMediaListFiltered(ctx, zlm.MediaFilter{VHost: "__defaultVhost__", App: zlmApp, Stream: result.StreamID})
+		return len(media) > 0, err
+	}
+	return client.IsMediaOnline(ctx, zlmApp, result.StreamID)
+}
+
+// StopIfOffline 钩子可能来自旧代，探测前后都必须核对捕获的会话。
+func (s *Service) StopIfOffline(ctx context.Context, ref stream.LiveRef) (bool, error) {
+	current, ok := s.coordinator().CurrentResult(ref.StreamID)
+	if !ok || current.ModeAtStart != LiveModeFixed || !resultMatchesRef(current, ref) {
+		return false, nil
+	}
+	online, err := s.fixedLiveOnline(ctx, current)
+	if err != nil || online {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return s.StopIfCurrent(ctx, ref)
 }
 
 func (s *Service) StopCurrent(ctx context.Context, streamID string) error {

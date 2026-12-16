@@ -640,3 +640,51 @@ func TestHookOnStreamNoneReaderIgnoresUnregisteredPush(t *testing.T) {
 		t.Fatalf("未登记的推流应沿用原策略(close=true),实际 %v", body["close"])
 	}
 }
+
+type fixedOfflineStopper struct {
+	mockGenerationStopper
+	checks chan stream.LiveRef
+}
+
+func (s *fixedOfflineStopper) StopIfOffline(_ context.Context, ref stream.LiveRef) (bool, error) {
+	s.checks <- ref
+	return true, nil
+}
+
+func TestHookFixedOfflineChecksCapturedOwnerOnce(t *testing.T) {
+	for _, source := range []string{"timeout", "unregister", "both"} {
+		t.Run(source, func(t *testing.T) {
+			ref := stream.LiveRef{StreamID: "34020000001320000090_37010000001320000001", SSRC: "0200000012", Generation: 12, NodeID: 2}
+			stopper := &fixedOfflineStopper{checks: make(chan stream.LiveRef, 10)}
+			stopper.current = ref
+			h := handler.NewHookController(stream.NewNotifier())
+			h.SetPlayStopper(stopper)
+			h.SetMultiNode(mockNodeResolver{uuid: "node-2", nodeID: 2}, nil)
+			e := newHookEngine(t, h)
+			if source != "unregister" {
+				postJSON(t, e, "/index/hook/on_rtp_server_timeout", gin.H{"app": "rtp", "stream_id": ref.StreamID, "ssrc": 0, "tcp_mode": 2, "mediaServerId": "node-2"})
+			}
+			if source != "timeout" {
+				for _, schema := range []string{"hls", "ts", "rtsp", "fmp4", "rtmp"} {
+					postJSON(t, e, "/index/hook/on_stream_changed", gin.H{"app": "rtp", "stream": ref.StreamID, "schema": schema, "regist": false, "mediaServerId": "node-2"})
+				}
+			}
+			select {
+			case got := <-stopper.checks:
+				if got != ref {
+					t.Fatalf("wrong ref: %+v", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing owner media check")
+			}
+			select {
+			case <-stopper.checks:
+				t.Fatal("duplicate media check")
+			case <-time.After(50 * time.Millisecond):
+			}
+			if stopper.calls.Load() != 0 || stopper.conditional.Load() != 0 {
+				t.Fatal("unverified stop")
+			}
+		})
+	}
+}

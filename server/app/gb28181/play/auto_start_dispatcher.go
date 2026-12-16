@@ -292,10 +292,10 @@ func logAutoStartResult(job autoStartJob, result *Result, err error, requestCont
 		return
 	}
 	if result != nil {
-		fields = append(fields, zap.String("stream_id", result.StreamID))
+		fields = append(fields, zap.String("stream_id", result.StreamID), zap.Bool("reused", result.Reused), zap.Uint64("generation", result.Generation))
 	}
 	fields = append(fields, zap.String("event", "play.auto_start.succeeded"))
-	logger.Info("自动点播后台启动成功", fields...)
+	logger.Info("自动点播媒体流已就绪", fields...)
 }
 
 func autoStartResultReason(err error) string {

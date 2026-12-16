@@ -265,6 +265,7 @@ type HookController struct {
 	collector                      KeepaliveCollector   // on_server_keepalive 转发目标,可为 nil(降级:仅 200 OK)
 	resolver                       NodeUUIDResolver     // M2 多节点 UUID 反查,可为 nil(降级:单节点不 Bind)
 	binder                         StreamLocationBinder // M2 LocationMap 反向 Bind(防 service.Start 漏 Bind)
+	offlineChecks                  sync.Map             // stream.LiveRef → 同一代的多协议注销只检查一次
 	restartMu                      sync.RWMutex
 	restartNotifier                RestartStartedNotifier
 	recordMP4                      RecordMP4Indexer
@@ -624,6 +625,8 @@ func (h *HookController) OnStreamChanged(c *gin.Context) {
 					app.BackgroundWork.Go(func() {
 						h.stopCleanupPending(cleanupContext, pending, "stream_unregistered")
 					})
+				} else if current, ok := stopper.CurrentLiveRef(body.Stream); ok && current.NodeID == nodeID {
+					h.checkFixedOffline(c, current)
 				}
 			}
 		}
@@ -892,7 +895,10 @@ func (h *HookController) OnRtpServerTimeout(c *gin.Context) {
 			if !ok {
 				current, ok = stopper.CleanupPendingLiveRef(body.StreamID)
 			}
-			if ok && current.NodeID == nodeID && current.SSRC == string(body.SSRC) {
+			if ok && current.NodeID == nodeID && body.SSRC == "0000000000" {
+				// TCP 监听未绑定 SSRC，0 不能当成任意代次的停播凭据。
+				h.checkFixedOffline(c, current)
+			} else if ok && current.NodeID == nodeID && current.SSRC == string(body.SSRC) {
 				asyncContext := hookAsyncContext(c)
 				app.BackgroundWork.Go(func() {
 					ctx, cancel := context.WithTimeout(asyncContext, 5*time.Second)
@@ -933,6 +939,31 @@ func (h *HookController) OnRtpServerTimeout(c *gin.Context) {
 		h.notifyPlaybackEnded(hookAsyncContext(c), body.StreamID, "rtp-timeout")
 	}
 	hookOK(c)
+}
+
+// 超时通知通常略早于各协议注销；等本批事件落定后再向所属节点核实。
+func (h *HookController) checkFixedOffline(c *gin.Context, ref stream.LiveRef) {
+	checker, ok := h.stopper.(interface {
+		StopIfOffline(context.Context, stream.LiveRef) (bool, error)
+	})
+	if !ok {
+		return
+	}
+	if _, loaded := h.offlineChecks.LoadOrStore(ref, struct{}{}); loaded {
+		return
+	}
+	base := hookAsyncContext(c)
+	if !app.BackgroundWork.Go(func() {
+		defer h.offlineChecks.Delete(ref)
+		time.Sleep(200 * time.Millisecond)
+		ctx, cancel := context.WithTimeout(base, 5*time.Second)
+		defer cancel()
+		if _, err := checker.StopIfOffline(ctx, ref); err != nil {
+			app.Log(ctx).Named("hook").Warn("固定流离线核验或清理失败", zap.String("event", "gb28181.hook.stream.offline_check_failed"), zap.String("stream_id", ref.StreamID), zap.Int64("node_id", ref.NodeID), logging.Error(err))
+		}
+	}) {
+		h.offlineChecks.Delete(ref)
+	}
 }
 
 // stopCleanupPending 的条件清理失败 → `gb28181.hook.stream.cleanup_failed`。

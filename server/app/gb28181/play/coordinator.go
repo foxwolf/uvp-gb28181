@@ -198,6 +198,7 @@ type Coordinator struct {
 	recoveryPending bool
 	start           StartFunc
 	stop            StopFunc
+	fixedOnline     func(context.Context, *Result) (bool, error)
 	beginOperation  func(context.Context, Request) (playauth.DeviceOperationLease, error)
 	cleanupJobs     map[deviceCleanupKey]*deviceCleanupJob
 }
@@ -255,15 +256,39 @@ func (c *Coordinator) ensureLive(ctx context.Context, req Request, claim *source
 
 		switch entry.state {
 		case LiveStateReady:
-			err := ownerNodeConflict(req, entry)
-			result := entry.result
-			if err == nil {
-				c.registerConsumerLocked(entry, claim)
-			}
-			c.mu.Unlock()
-			if err != nil {
+			if err := ownerNodeConflict(req, entry); err != nil {
+				c.mu.Unlock()
 				return nil, true, err
 			}
+			result := entry.result
+			if c.fixedOnline != nil && result.ModeAtStart == LiveModeFixed {
+				// 固定地址跨代复用。探活不能占用全局锁，也不能提前给旧代绑定消费者。
+				c.mu.Unlock()
+				online, err := c.fixedOnline(ctx, result)
+				if err != nil {
+					return nil, true, err
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				if !online {
+					if req.IsQualified() {
+						return nil, true, ErrQualifiedPlaybackUnavailable
+					}
+					if _, err := c.StopIfCurrent(ctx, resultLiveRef(result)); !stopReachedMediaTerminal(err) {
+						return nil, true, err
+					}
+					// 新请求只通过原有 Starting/Stopping 屏障建流；并发请求共享一次 INVITE。
+					continue
+				}
+				c.mu.Lock()
+				if c.entries[key] != entry || entry.state != LiveStateReady {
+					c.mu.Unlock()
+					continue
+				}
+			}
+			c.registerConsumerLocked(entry, claim)
+			c.mu.Unlock()
 			return result, true, entry.err
 		case LiveStateStarting:
 			if err := ownerNodeConflict(req, entry); err != nil {
@@ -652,6 +677,7 @@ func (s *Service) coordinator() *Coordinator {
 				return s.stopCurrentResult(ctx, result)
 			},
 		)
+		s.liveCoordinator.fixedOnline = s.fixedLiveOnline
 		if s.operationBarrierRequired || s.operationBarrier != nil {
 			s.liveCoordinator.beginOperation = s.beginDeviceOperation
 		}
