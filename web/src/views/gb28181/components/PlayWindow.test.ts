@@ -302,6 +302,48 @@ describe("PlayWindow playback embedding", () => {
     expect(wrapper.emitted("loading")).toEqual([[true]]);
   });
 
+  it("首帧后 MSE 报错时等待新内核出画，不重复上报首帧，也不接受旧画面", async () => {
+    vi.useFakeTimers();
+    const url = "ws://zlm/live.flv";
+    const listeners: Record<string, (error: string) => void> = {};
+    const core = () => ({ _opt: { url }, playing: true, video: { $videoElement: document.createElement("canvas") } });
+    const player = {
+      player: core(),
+      on: (name: string, fn: (error: string) => void) => (listeners[name] = fn),
+      play: vi.fn(),
+      destroy: vi.fn()
+    };
+    (globalThis as { EasyPlayerPro?: unknown }).EasyPlayerPro = class {
+      constructor() {
+        return player;
+      }
+    };
+    const wrapper = mount(PlayWindow, { props: { url } });
+    try {
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(wrapper.emitted("firstFrame")).toHaveLength(1);
+      listeners.error("mediaSourceAppendBufferError");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(wrapper.get('[data-testid="player-loading"]').text()).toContain("正在切换解码方式");
+      expect(player.destroy).not.toHaveBeenCalled();
+      player.player = core();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(wrapper.find('[data-testid="player-loading"]').exists()).toBe(false);
+      expect(wrapper.emitted("firstFrame")).toHaveLength(1);
+      expect(wrapper.emitted("playerError")).toBeUndefined();
+      expect(wrapper.emitted("error")).toBeUndefined();
+      expect(player.play).toHaveBeenCalledOnce();
+
+      listeners.error("mediaSourceAppendBufferError");
+      await wrapper.setProps({ url: "ws://zlm/next.flv" });
+      await flushPromises();
+      expect(wrapper.get('[data-testid="player-loading"]').text()).toContain("等待首帧");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("从播放器挂载开始显示等待首帧状态,直到真实解码出画面", async () => {
     vi.useFakeTimers();
     let videoInfo: { width: number; height: number } | null = null;

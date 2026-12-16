@@ -56,6 +56,7 @@ declare const EasyPlayerPro: any;
 
 // 这些 error 通知先于库内的 WASM 兜底，最终失败由 playFailedAndPaused 确认。
 const decoderFallbackErrors = new Set([
+  "mediaSourceAppendBufferError",
   "mediaSourceH265NotSupport",
   "webcodecsH265NotSupport",
   "webcodecsUnsupportedConfigurationError"
@@ -77,8 +78,11 @@ const smoothness = shallowRef<PlayerSmoothness | null>(null);
 const errorMsg = ref("");
 /** 录制相关的临时提示：录制失败不是播放失败，不进 `errorMsg`、也不销毁实例。 */
 const recordHint = ref("");
-const firstFrameReady = ref(false);
-const waitingForFirstFrame = computed(() => Boolean(props.url) && !firstFrameReady.value && !errorMsg.value);
+const firstFrameReported = ref(false);
+const switchingDecoder = ref(false);
+const showLoading = computed(
+  () => Boolean(props.url) && (!firstFrameReported.value || switchingDecoder.value) && !errorMsg.value
+);
 const userStore = useUserStoreHook();
 const canScreenshot = computed(() => {
   const permissions = userStore.account.permissions ?? [];
@@ -93,7 +97,6 @@ const videoSize = ref<VideoSize | null>(null);
 let sizeTimer: number | undefined;
 let stopFirstFrame: (() => void) | undefined;
 let playbackStartedAt = 0;
-let firstFrameReported = false;
 let playerErrorReported = false;
 
 /** 分辨率变化保持低频轮询；首帧由独立的呈现检测处理。 */
@@ -123,27 +126,33 @@ function readVideoSize() {
   emit("videosize", next);
 }
 
-function startFirstFrameDetection(instance: any, url: string, token: number) {
+function startFirstFrameDetection(instance: any, url: string, token: number, previousCore?: unknown) {
   stopFirstFrame?.();
-  stopFirstFrame = observePlayerFirstFrame(instance, url, evidence => {
-    if (token !== playToken || firstFrameReported || playerErrorReported) return;
-    firstFrameReported = true;
-    firstFrameReady.value = true;
-    readVideoSize();
-    const elapsed = Math.max(0, Math.round(performance.now() - playbackStartedAt));
-    // User Timing stays local and contains no media URL or authorization token.
-    try {
-      performance.clearMeasures("uvp-player-first-frame");
-      performance.measure("uvp-player-first-frame", {
-        start: playbackStartedAt,
-        end: performance.now(),
-        detail: { evidence, family: demuxFamily(url, props.zlmWebrtc) }
-      });
-    } catch {
-      /* Older browsers may not support User Timing options. */
-    }
-    emit("firstFrame", { event: "first_frame", clientElapsedMs: elapsed });
-  });
+  stopFirstFrame = observePlayerFirstFrame(
+    instance,
+    url,
+    evidence => {
+      if (token !== playToken || playerErrorReported) return;
+      switchingDecoder.value = false;
+      readVideoSize();
+      if (firstFrameReported.value) return;
+      firstFrameReported.value = true;
+      const elapsed = Math.max(0, Math.round(performance.now() - playbackStartedAt));
+      // User Timing stays local and contains no media URL or authorization token.
+      try {
+        performance.clearMeasures("uvp-player-first-frame");
+        performance.measure("uvp-player-first-frame", {
+          start: playbackStartedAt,
+          end: performance.now(),
+          detail: { evidence, family: demuxFamily(url, props.zlmWebrtc) }
+        });
+      } catch {
+        /* Older browsers may not support User Timing options. */
+      }
+      emit("firstFrame", { event: "first_frame", clientElapsedMs: elapsed });
+    },
+    previousCore
+  );
 }
 
 function startSizePolling() {
@@ -172,6 +181,7 @@ let pendingDestroy: Promise<void> | undefined;
  *    —— 只 `await nextTick()`（微任务）差一个量级，钉不住。
  */
 async function destroy(): Promise<void> {
+  switchingDecoder.value = false;
   stopFirstFrame?.();
   stopFirstFrame = undefined;
   stopSizePolling();
@@ -334,7 +344,13 @@ async function play(u: string, token: number) {
       discardBrokenInstance();
     };
     p.on("error", (err: any) => {
-      if (typeof err === "string" && decoderFallbackErrors.has(err)) return;
+      if (player.value !== p) return;
+      if (typeof err === "string" && decoderFallbackErrors.has(err)) {
+        // EasyPlayer 在 error 回调返回后重建内核。保留实例，等新内核真正出画再撤下提示。
+        switchingDecoder.value = true;
+        startFirstFrameDetection(p, props.url, playToken, p.player);
+        return;
+      }
       if (typeof err === "string" && nonFatalPlayerErrors.has(err)) {
         console.warn("EasyPlayerPro record error", err);
         showRecordHint("当前浏览器无法录制本路画面（不支持取流），播放不受影响");
@@ -456,8 +472,8 @@ watch(
     stopSizePolling();
     videoSize.value = null;
     playbackStartedAt = performance.now();
-    firstFrameReported = false;
-    firstFrameReady.value = false;
+    firstFrameReported.value = false;
+    switchingDecoder.value = false;
     playerErrorReported = false;
     // ⛔ 跨解复用族必须销毁重建，不能复用实例（同族之间切换仍复用）。
     //   两类已知的实例级残留（都由「顶层默认配置里没这些字段 ⇒ _replay 清不掉」造成）：
@@ -509,11 +525,11 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
 </script>
 
 <template>
-  <div :class="['play-window', { playback, 'is-loading': waitingForFirstFrame }]">
+  <div :class="['play-window', { playback, 'is-loading': showLoading }]">
     <div ref="containerRef" class="player" />
-    <div v-if="waitingForFirstFrame" class="loading" data-testid="player-loading" role="status">
+    <div v-if="showLoading" class="loading" data-testid="player-loading" role="status">
       <span class="loading-spinner" aria-hidden="true" />
-      <span>正在连接视频流，等待首帧…</span>
+      <span>{{ switchingDecoder ? "正在切换解码方式…" : "正在连接视频流，等待首帧…" }}</span>
     </div>
     <div v-if="recordHint" class="record-hint" role="status">{{ recordHint }}</div>
     <div v-if="errorMsg" class="err">{{ errorMsg }}</div>
@@ -701,7 +717,6 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   height: 16px;
   content: "";
   background-color: #f87171;
-  mask: url("../../../assets/img/player-record.png") center / 16px 16px no-repeat;
   mask: url("../../../assets/img/player-record.png") center / 16px 16px no-repeat;
   animation: uvp-record-pulse 1.2s ease-in-out infinite;
 }

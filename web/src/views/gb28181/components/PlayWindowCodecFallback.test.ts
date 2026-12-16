@@ -11,8 +11,15 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-it.each(["mediaSourceH265NotSupport", "webcodecsH265NotSupport", "webcodecsUnsupportedConfigurationError"])(
-  "allows the bundled player's %s software fallback and reports only terminal failure",
+const fallbackCodes = [
+  "mediaSourceAppendBufferError",
+  "mediaSourceH265NotSupport",
+  "webcodecsH265NotSupport",
+  "webcodecsUnsupportedConfigurationError"
+];
+
+it.each(fallbackCodes)(
+  "allows the bundled player's %s software fallback, shows the switching state and reports only terminal failure",
   async code => {
     vi.stubGlobal(
       "Worker",
@@ -53,8 +60,8 @@ it.each(["mediaSourceH265NotSupport", "webcodecsH265NotSupport", "webcodecsUnsup
       expect(wrapper.emitted("error")).toBeUndefined();
       expect(wrapper.emitted("playerError")).toBeUndefined();
       expect(destroy).not.toHaveBeenCalled();
-      expect(replay).toHaveBeenCalledWith({ useMSE: false, useWCS: false });
-      expect(wrapper.find('[data-testid="player-loading"]').exists()).toBe(true);
+      expect(replay).toHaveBeenCalledWith(expect.objectContaining({ useMSE: false, useWCS: false }));
+      expect(wrapper.get('[data-testid="player-loading"]').text()).toContain("正在切换解码方式");
 
       player.emit("playFailedAndPaused", code);
       await flushPromises();

@@ -5,7 +5,12 @@ export type FirstFrameEvidence = "video-frame-callback" | "video-playing" | "can
  * Native frame callbacks prove presentation; canvas/legacy signals remain identified proxies.
  * The library's playToRenderTimes is not sufficient: MSE/HLS can emit it before rendering.
  */
-export function observePlayerFirstFrame(host: any, url: string, ready: (evidence: FirstFrameEvidence) => void): () => void {
+export function observePlayerFirstFrame(
+  host: any,
+  url: string,
+  ready: (evidence: FirstFrameEvidence) => void,
+  previousCore?: unknown
+): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let video: HTMLVideoElement | null = null;
@@ -13,7 +18,8 @@ export function observePlayerFirstFrame(host: any, url: string, ready: (evidence
   let videoCallback: number | undefined;
   let paintCallback: number | undefined;
   const currentCore = () => host.player ?? host;
-  const matches = (core: any) => !core?._opt || core._opt.url === url;
+  // 自动降级期间，旧内核可能仍保留最后一帧及相同的播放地址。
+  const matches = (core: any) => core !== previousCore && (!core?._opt || core._opt.url === url);
 
   function cancelVideo() {
     if (videoCallback !== undefined) video?.cancelVideoFrameCallback?.(videoCallback);
