@@ -11,6 +11,7 @@ import (
 	gbplay "uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
 	"uvplatform.com/uvp-gb28181/app/openapi/auth"
+	"uvplatform.com/uvp-gb28181/app/openapi/models"
 	"uvplatform.com/uvp-gb28181/app/openapi/resource"
 )
 
@@ -29,14 +30,19 @@ type liveService interface {
 	liveStopper
 }
 
+type ViewerRuntime interface {
+	ViewerRuntimeSnapshotter
+	ResolveOpenAPIRuntimeIdentity(context.Context, string) (string, error)
+}
+
 type Dispatcher struct {
 	db      *gorm.DB
 	service liveService
 	quota   *ViewerQuota
-	runtime ViewerRuntimeSnapshotter
+	runtime ViewerRuntime
 }
 
-func NewDispatcher(db *gorm.DB, service liveService, runtime ...ViewerRuntimeSnapshotter) *Dispatcher {
+func NewDispatcher(db *gorm.DB, service liveService, runtime ...ViewerRuntime) *Dispatcher {
 	dispatcher := &Dispatcher{db: db, service: service, quota: NewViewerQuota(db, time.Now)}
 	if len(runtime) == 1 {
 		dispatcher.runtime = runtime[0]
@@ -94,8 +100,15 @@ func (d *Dispatcher) Start(ctx context.Context, request auth.PlayRequest) (any, 
 		ClientIP: request.ClientIP, DeviceEpoch: reservation.DeviceEpoch,
 		OpenAPIClientID: request.ClientID, OpenAPIGrantID: reservation.GrantID,
 	})
-	if err == nil && result != nil && result.AuthorizationExpiresAt > 0 && result.AuthorizationCorrelationID != "" {
-		return result, nil
+	if err == nil && result != nil && result.Node != nil && result.AuthorizationExpiresAt > 0 && result.AuthorizationCorrelationID != "" && d.runtime != nil {
+		identityCtx, cancel := context.WithTimeout(ctx, time.Second)
+		boot, identityErr := d.runtime.ResolveOpenAPIRuntimeIdentity(identityCtx, result.Node.MediaServerUUID)
+		cancel()
+		if identityErr == nil && d.quota.issue(ctx, request, reservation, result, boot) == nil {
+			return result, nil
+		}
+		d.failReservation(ctx, request.ClientID, reservation.GrantID, "grant_issue_failed")
+		return nil, auth.ErrPlayUnavailable
 	}
 	d.failReservation(ctx, request.ClientID, reservation.GrantID, "play_start_failed")
 	if err == nil {
@@ -148,7 +161,7 @@ func (d *Dispatcher) Stop(ctx context.Context, request auth.PlayRequest) (any, e
 		return nil, auth.ErrPlayUnavailable
 	}
 	streamID := ""
-	if grant.Stream != nil {
+	if grant.State == models.GrantStateBound && grant.Stream != nil {
 		streamID = strings.TrimSpace(*grant.Stream)
 	}
 	var stopErr error

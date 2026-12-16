@@ -11,7 +11,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	gbplay "uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
+	"uvplatform.com/uvp-gb28181/app/openapi/auth"
 	"uvplatform.com/uvp-gb28181/app/openapi/models"
 )
 
@@ -56,6 +58,13 @@ func TestViewerQuotaReservesCompensatesAndExpiresPending(t *testing.T) {
 	require.NotEqual(t, second.GrantID, third.GrantID)
 }
 
+func issueTestGrant(t *testing.T, quota *ViewerQuota, reservation Reservation) {
+	t.Helper()
+	require.NoError(t, quota.issue(context.Background(), auth.PlayRequest{ClientID: 1, DeviceID: stopDeviceCode, ChannelID: stopChannelCode}, reservation, &gbplay.Result{
+		App: "rtp", StreamID: "stream-a", Node: &gbplay.ResultNode{MediaServerUUID: "node-a"}, Generation: 9, AuthorizationExpiresAt: quotaNow.Add(time.Minute).Unix(),
+	}, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+}
+
 func TestViewerQuotaBindsIdempotentlyAndFlowReportReleasesSlot(t *testing.T) {
 	for _, protocol := range []string{"http-flv", "https-flv", "ws-flv", "wss-flv", "http-fmp4", "https-fmp4", "ws-fmp4", "wss-fmp4", "http-ts", "https-ts", "ws-ts", "wss-ts", "hls", "https-hls", "webrtc", "rtmp", "rtmps", "rtsp", "rtsps"} {
 		t.Run(protocol, func(t *testing.T) {
@@ -65,6 +74,7 @@ func TestViewerQuotaBindsIdempotentlyAndFlowReportReleasesSlot(t *testing.T) {
 				ClientID: 1, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
 			})
 			require.NoError(t, err)
+			issueTestGrant(t, quota, reservation)
 
 			claims := playauth.Claims{
 				Version: 4, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
@@ -118,6 +128,7 @@ func TestViewerQuotaReconcilesLostFlowReportFromSameMediaBoot(t *testing.T) {
 		ClientID: 1, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
 	})
 	require.NoError(t, err)
+	issueTestGrant(t, quota, reservation)
 	claims := playauth.Claims{
 		Version: 4, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
 		DeviceEpoch: 3, App: "rtp", Stream: "stream-a", MediaServerID: "node-a", MediaGeneration: 9,
@@ -151,6 +162,7 @@ func TestViewerQuotaReconcileFailsClosedForDifferentBootOrSnapshotFailure(t *tes
 			quota := NewViewerQuota(db, func() time.Time { return quotaNow })
 			reservation, err := quota.Reserve(context.Background(), ReservationRequest{ClientID: 1, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006"})
 			require.NoError(t, err)
+			issueTestGrant(t, quota, reservation)
 			binding := playauth.OpenAPIViewerBinding{NodeUUID: "node-a", BootNonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Identifier: "session-a", Protocol: "http-flv", Schema: "http", VHost: "__defaultVhost__", App: "rtp", Stream: "stream-a", MediaGeneration: 9}
 			require.NoError(t, quota.BindViewer(context.Background(), playauth.Claims{Version: 4, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006", DeviceEpoch: 3, App: "rtp", Stream: "stream-a", MediaServerID: "node-a", MediaGeneration: 9, OpenAPIClientID: 1, OpenAPIGrantID: reservation.GrantID}, binding))
 			closed, reconcileErr := quota.ReconcileViewers(context.Background(), tc.snapshot, 100)
@@ -171,6 +183,7 @@ func TestViewerQuotaReconcilesFromAuthoritativeTargetWithoutBootIdentity(t *test
 	quota := NewViewerQuota(db, func() time.Time { return quotaNow })
 	reservation, err := quota.Reserve(context.Background(), ReservationRequest{ClientID: 1, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006"})
 	require.NoError(t, err)
+	issueTestGrant(t, quota, reservation)
 	binding := playauth.OpenAPIViewerBinding{NodeUUID: "node-a", BootNonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Identifier: "session-a", Protocol: "http-flv", Schema: "rtmp", VHost: "__defaultVhost__", App: "rtp", Stream: "stream-a", MediaGeneration: 9}
 	require.NoError(t, quota.BindViewer(context.Background(), playauth.Claims{Version: 4, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006", DeviceEpoch: 3, App: "rtp", Stream: "stream-a", MediaServerID: "node-a", MediaGeneration: 9, OpenAPIClientID: 1, OpenAPIGrantID: reservation.GrantID}, binding))
 
@@ -189,6 +202,7 @@ func TestViewerQuotaRejectsGrantReplayAsAnotherConnection(t *testing.T) {
 		ClientID: 1, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
 	})
 	require.NoError(t, err)
+	issueTestGrant(t, quota, reservation)
 	claims := playauth.Claims{
 		Version: 4, DeviceID: "37010301021320000018", ChannelID: "37010301021320000006",
 		DeviceEpoch: 3, App: "rtp", Stream: "stream-a", MediaServerID: "node-a", MediaGeneration: 9,

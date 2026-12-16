@@ -61,6 +61,7 @@ type openAPIViewerRuntimeClient interface {
 }
 
 type openAPIViewerRuntimeSnapshotter struct {
+	*openAPIHookRuntimeIdentityResolver
 	registry  openAPIViewerNodeResolver
 	newClient func(*node.Node) openAPIViewerRuntimeClient
 }

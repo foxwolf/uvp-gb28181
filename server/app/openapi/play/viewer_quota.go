@@ -11,13 +11,17 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	gbplay "uvplatform.com/uvp-gb28181/app/gb28181/play"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playauth"
+	"uvplatform.com/uvp-gb28181/app/openapi/auth"
 	"uvplatform.com/uvp-gb28181/app/openapi/models"
 )
 
 const (
 	playLiveScope         = "play:live"
 	pendingReservationTTL = 30 * time.Second
+	// One grant covers all returned URLs until the first hook selects a transport.
+	multiProtocol = "multi"
 )
 
 var (
@@ -164,41 +168,57 @@ func (q *ViewerQuota) Fail(ctx context.Context, clientID int64, grantID, reason 
 	return normalizeQuotaError(err)
 }
 
+// issue replaces the short preparation deadline with the signed entry deadline.
+// The node lookup has already completed, outside the quota transaction.
+func (q *ViewerQuota) issue(ctx context.Context, request auth.PlayRequest, reservation Reservation, result *gbplay.Result, boot string) error {
+	if !validBootNonce(boot) || !validField(result.Node.MediaServerUUID, 64) || !validField(result.App, 64) || !validField(result.StreamID, 255) || result.Generation == 0 {
+		return ErrQuotaDenied
+	}
+	expires := time.Unix(result.AuthorizationExpiresAt, 0).UTC()
+	return normalizeQuotaError(q.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		grant, err := lockCurrentGrant(tx, request.ClientID, request.DeviceID, request.ChannelID, reservation)
+		if err != nil {
+			return err
+		}
+		now, err := q.currentTime()
+		if err != nil {
+			return err
+		}
+		if grant.State != models.GrantStatePending || !now.Before(grant.ExpiresAt) || !now.Before(expires) {
+			return ErrQuotaDenied
+		}
+		updated := tx.Model(&models.PlayGrant{}).Where("grant_id = ? AND state = ?", grant.GrantID, models.GrantStatePending).Updates(map[string]any{
+			"state": models.GrantStateIssued, "issued_at": now, "expires_at": expires, "updated_at": now,
+			"node_uuid": result.Node.MediaServerUUID, "boot_nonce": boot, "media_generation": result.Generation,
+			"app": result.App, "stream": result.StreamID, "vhost": "__defaultVhost__", "schema": multiProtocol, "protocol": multiProtocol,
+		})
+		if updated.Error != nil || updated.RowsAffected != 1 {
+			return ErrQuotaFailed
+		}
+		return nil
+	}))
+}
+
 func (q *ViewerQuota) BindViewer(ctx context.Context, claims playauth.Claims, binding playauth.OpenAPIViewerBinding) error {
 	if q == nil || q.db == nil || q.now == nil || ctx == nil || !validClaimsBinding(claims, binding) {
 		return ErrQuotaDenied
 	}
-	now, err := q.currentTime()
-	if err != nil {
-		return err
-	}
-	err = q.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		client, err := lockClient(tx, claims.OpenAPIClientID)
+	err := q.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		grant, err := lockCurrentGrant(tx, claims.OpenAPIClientID, claims.DeviceID, claims.ChannelID, Reservation{GrantID: claims.OpenAPIGrantID, DeviceEpoch: claims.DeviceEpoch})
 		if err != nil {
 			return err
 		}
-		if client.Status != models.StatusActive || client.AuthEpoch <= 0 {
-			return ErrQuotaDenied
-		}
-		scope, err := lockScope(tx, client.ID)
-		if err != nil || !scope.Enabled || scope.ScopeEpoch <= 0 {
-			return ErrQuotaDenied
-		}
-		deviceEpoch, err := lockDeviceEpoch(tx, claims.DeviceID)
+		now, err := q.currentTime()
 		if err != nil {
 			return err
-		}
-		grant, err := lockGrant(tx, claims.OpenAPIGrantID)
-		if err != nil || !grantMatchesAuthority(grant, client, scope, claims, deviceEpoch) {
-			return ErrQuotaDenied
 		}
 		existing, exists, err := lockViewerByGrant(tx, grant.GrantID)
 		if err != nil {
 			return err
 		}
 		switch grant.State {
-		case models.GrantStatePending:
-			if exists || !now.Before(grant.ExpiresAt) {
+		case models.GrantStateIssued:
+			if exists || !now.Before(grant.ExpiresAt) || !grantMatchesViewer(grant, binding) {
 				return ErrQuotaDenied
 			}
 			viewer := models.Viewer{
@@ -211,11 +231,9 @@ func (q *ViewerQuota) BindViewer(ctx context.Context, claims playauth.Claims, bi
 				return ErrQuotaFailed
 			}
 			updates := map[string]any{
-				"state": models.GrantStateBound, "node_uuid": binding.NodeUUID, "boot_nonce": binding.BootNonce,
-				"schema": binding.Schema, "vhost": binding.VHost, "app": binding.App, "stream": binding.Stream,
-				"media_generation": binding.MediaGeneration, "protocol": binding.Protocol, "updated_at": now,
+				"state": models.GrantStateBound, "schema": binding.Schema, "protocol": binding.Protocol, "updated_at": now,
 			}
-			result := tx.Model(&models.PlayGrant{}).Where("grant_id = ? AND state = ?", grant.GrantID, models.GrantStatePending).Updates(updates)
+			result := tx.Model(&models.PlayGrant{}).Where("grant_id = ? AND state = ?", grant.GrantID, models.GrantStateIssued).Updates(updates)
 			if result.Error != nil || result.RowsAffected != 1 {
 				return ErrQuotaFailed
 			}
@@ -352,11 +370,17 @@ func (q *ViewerQuota) ActiveLiveGrant(ctx context.Context, clientID int64, devic
 	if q == nil || q.db == nil || ctx == nil || clientID <= 0 || !validGBID(deviceID) || !validGBID(channelID) {
 		return models.PlayGrant{}, false, ErrQuotaDenied
 	}
+	now, err := q.currentTime()
+	if err != nil {
+		return models.PlayGrant{}, false, err
+	}
 	var grants []models.PlayGrant
-	result := q.db.WithContext(ctx).
-		Where("client_id = ? AND device_id = ? AND channel_id = ? AND state IN ?", clientID, deviceID, channelID,
-			[]models.GrantState{models.GrantStatePending, models.GrantStateIssued, models.GrantStateBound}).
-		Order("created_at DESC, grant_id DESC").Limit(1).Find(&grants)
+	result := q.db.WithContext(ctx).Table("gb_openapi_play_grant AS g").Select("g.*").
+		Joins(liveViewerJoin).
+		Where("g.client_id = ? AND g.device_id = ? AND g.channel_id = ?", clientID, deviceID, channelID).
+		Where("(g.state IN ? AND g.expires_at > ?) OR (g.state = ? AND v.state = ?)",
+			[]models.GrantState{models.GrantStatePending, models.GrantStateIssued}, now, models.GrantStateBound, models.ViewerStateActive).
+		Order("g.created_at DESC, g.grant_id DESC").Limit(1).Find(&grants)
 	if result.Error != nil {
 		return models.PlayGrant{}, false, ErrQuotaFailed
 	}
@@ -553,9 +577,28 @@ func validBootNonce(value string) bool {
 	return true
 }
 
-func grantMatchesAuthority(grant models.PlayGrant, client models.Client, scope models.ClientScope, claims playauth.Claims, deviceEpoch int64) bool {
-	return grant.ClientID == client.ID && grant.Scope == playLiveScope && grant.ClientEpoch == client.AuthEpoch && grant.ScopeEpoch == scope.ScopeEpoch &&
-		grant.DeviceEpoch == deviceEpoch && grant.DeviceEpoch == claims.DeviceEpoch && deref(grant.DeviceID) == claims.DeviceID && deref(grant.ChannelID) == claims.ChannelID
+func lockCurrentGrant(tx *gorm.DB, clientID int64, deviceID, channelID string, reservation Reservation) (models.PlayGrant, error) {
+	client, err := lockClient(tx, clientID)
+	if err != nil {
+		return models.PlayGrant{}, err
+	}
+	if client.Status != models.StatusActive || client.AuthEpoch <= 0 {
+		return models.PlayGrant{}, ErrQuotaDenied
+	}
+	scope, err := lockScope(tx, client.ID)
+	if err != nil || !scope.Enabled || scope.ScopeEpoch <= 0 {
+		return models.PlayGrant{}, ErrQuotaDenied
+	}
+	epoch, err := lockDeviceEpoch(tx, deviceID)
+	if err != nil {
+		return models.PlayGrant{}, err
+	}
+	grant, err := lockGrant(tx, reservation.GrantID)
+	if err != nil || grant.ClientID != client.ID || grant.Scope != playLiveScope || grant.ClientEpoch != client.AuthEpoch || grant.ScopeEpoch != scope.ScopeEpoch ||
+		grant.DeviceEpoch != epoch || epoch != reservation.DeviceEpoch || deref(grant.DeviceID) != deviceID || deref(grant.ChannelID) != channelID {
+		return models.PlayGrant{}, ErrQuotaDenied
+	}
+	return grant, nil
 }
 
 func sameViewer(viewer models.Viewer, binding playauth.OpenAPIViewerBinding) bool {
@@ -564,9 +607,11 @@ func sameViewer(viewer models.Viewer, binding playauth.OpenAPIViewerBinding) boo
 }
 
 func grantMatchesViewer(grant models.PlayGrant, binding playauth.OpenAPIViewerBinding) bool {
-	return deref(grant.NodeUUID) == binding.NodeUUID && deref(grant.BootNonce) == binding.BootNonce && deref(grant.Schema) == binding.Schema &&
+	return deref(grant.NodeUUID) == binding.NodeUUID && deref(grant.BootNonce) == binding.BootNonce &&
 		deref(grant.VHost) == binding.VHost && deref(grant.App) == binding.App && deref(grant.Stream) == binding.Stream &&
-		grant.MediaGeneration != nil && *grant.MediaGeneration == binding.MediaGeneration && deref(grant.Protocol) == binding.Protocol
+		grant.MediaGeneration != nil && *grant.MediaGeneration == binding.MediaGeneration &&
+		((grant.State == models.GrantStateIssued && deref(grant.Schema) == multiProtocol && deref(grant.Protocol) == multiProtocol) ||
+			(deref(grant.Schema) == binding.Schema && deref(grant.Protocol) == binding.Protocol))
 }
 
 func flowMatches(viewer models.Viewer, grant models.PlayGrant, report playauth.OpenAPIFlowReport) bool {

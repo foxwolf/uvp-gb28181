@@ -11,6 +11,8 @@ import (
 	"uvplatform.com/uvp-gb28181/app/openapi/resource"
 )
 
+const liveViewerJoin = "LEFT JOIN gb_openapi_viewer AS v ON v.grant_id = g.grant_id AND v.node_uuid = g.node_uuid AND v.boot_nonce = g.boot_nonce AND v.schema = g.schema AND v.vhost = g.vhost AND v.app = g.app AND v.stream = g.stream AND v.media_generation = g.media_generation"
+
 // LiveView describes this client's current authorization and its observed
 // viewer state. A lease is not evidence that the shared stream is still live;
 // no fresh media-server check is implied by this read-only ledger snapshot.
@@ -130,8 +132,10 @@ func (d *Dispatcher) liveReadQuery(ctx context.Context, request auth.PlayRequest
 		Joins("JOIN gb_device AS d ON d.device_id = g.device_id AND d.deleted_at IS NULL AND d.access_epoch = g.device_epoch AND d.cleanup_completed_epoch = d.access_epoch").
 		Joins("JOIN sys_department AS dept ON dept.id = d.owner_dept_id AND dept.status = ? AND dept.deleted_at IS NULL", 1).
 		Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.channel_id = g.channel_id AND c.owner_dept_id = d.owner_dept_id AND c.deleted_at IS NULL AND c.catalog_present = ?", true).
-		Joins("LEFT JOIN gb_openapi_viewer AS v ON v.grant_id = g.grant_id AND v.node_uuid = g.node_uuid AND v.boot_nonce = g.boot_nonce AND v.schema = g.schema AND v.vhost = g.vhost AND v.app = g.app AND v.stream = g.stream AND v.media_generation = g.media_generation").
-		Where("g.client_id = ? AND g.scope = ? AND g.state IN ? AND g.expires_at > ?", request.ClientID, auth.PlayLiveScope, []models.GrantState{models.GrantStatePending, models.GrantStateIssued, models.GrantStateBound}, now).
+		Joins(liveViewerJoin).
+		Where("g.client_id = ? AND g.scope = ?", request.ClientID, auth.PlayLiveScope).
+		Where("(g.state IN ? AND g.expires_at > ?) OR (g.state = ? AND v.state = ?)",
+			[]models.GrantState{models.GrantStatePending, models.GrantStateIssued, models.GrantStateBound}, now, models.GrantStateBound, models.ViewerStateActive).
 		Where("client.owner_dept_id = ? AND client.data_scope = ? AND d.owner_dept_id IN ? AND d.owner_dept_id <> 0", request.OwnerDeptID, request.DataScope, departments).
 		Where("g.client_epoch > 0 AND g.scope_epoch > 0 AND g.device_epoch > 0").
 		Where("NOT EXISTS (SELECT 1 FROM gb_device AS d2 WHERE d2.device_id = d.device_id AND d2.deleted_at IS NULL AND d2.id <> d.id)").
@@ -152,7 +156,11 @@ func liveView(row liveReadRow) LiveView {
 		}
 		return *p
 	}
-	return LiveView{DeviceID: value(row.DeviceID), ChannelID: value(row.ChannelID), StreamID: value(row.Stream), App: value(row.App), Protocol: value(row.Protocol), AuthorizationState: string(row.State), ViewerState: row.ViewerState, LastSeenAt: row.LastSeenAt, CreatedAt: row.CreatedAt, IssuedAt: row.IssuedAt, ExpiresAt: row.ExpiresAt}
+	protocol := value(row.Protocol)
+	if row.State == models.GrantStateIssued && protocol == multiProtocol {
+		protocol = ""
+	}
+	return LiveView{DeviceID: value(row.DeviceID), ChannelID: value(row.ChannelID), StreamID: value(row.Stream), App: value(row.App), Protocol: protocol, AuthorizationState: string(row.State), ViewerState: row.ViewerState, LastSeenAt: row.LastSeenAt, CreatedAt: row.CreatedAt, IssuedAt: row.IssuedAt, ExpiresAt: row.ExpiresAt}
 }
 
 func (r *RuntimeRoot) Read(ctx context.Context, request auth.PlayRequest) (any, error) {

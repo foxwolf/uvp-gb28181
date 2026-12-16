@@ -1320,11 +1320,13 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 		app.ZapLog.Warn("GB28181 UAC 不可用,点播 service 跳过装配")
 	}
 	if playSvc != nil {
-		openAPIDispatcher := openapiplay.NewDispatcher(deviceDB, playSvc, &openAPIViewerRuntimeSnapshotter{registry: zlmRegistry})
+		identityResolver := &openAPIHookRuntimeIdentityResolver{registry: zlmRegistry}
+		openAPIDispatcher := openapiplay.NewDispatcher(deviceDB, playSvc, &openAPIViewerRuntimeSnapshotter{
+			registry: zlmRegistry, openAPIHookRuntimeIdentityResolver: identityResolver,
+		})
 		if err := openAPIPlayRoot.Replace(openAPIDispatcher); err != nil {
 			return fmt.Errorf("发布 OpenAPI 实时播放运行时失败: %w", err)
 		}
-		identityResolver := &openAPIHookRuntimeIdentityResolver{registry: zlmRegistry}
 		gbroutes.SetOpenAPIViewerLifecycle(openAPIDispatcher, openAPIDispatcher, identityResolver)
 	} else {
 		openAPIPlayRoot.Clear()
