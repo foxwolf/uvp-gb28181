@@ -4093,76 +4093,103 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
-  it("自动扫描卡片:开始/停止走 89H,运行态只说「已下发」", async () => {
+  async function mountScan() {
     api.controlPtzScan.mockReset();
-    api.controlPtzScan.mockResolvedValue({ code: 0, message: "", data: { operationId: "scan-op-1", status: "sent" } });
+    api.controlPtzScan.mockResolvedValue({ code: 0, message: "", data: { operationId: "scan-op", status: "sent" } });
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();
+    const get = (id: string) => wrapper.get(`[data-testid='scan-${id}']`);
+    const click = async (id: string) => {
+      await get(id).trigger("click");
+      await flushPromises();
+    };
+    return { wrapper, get, click };
+  }
 
-    // 第 4 张卡在云台详情区,默认组号 1
-    const card = wrapper.get("[data-testid='scan-card']");
-    // 原生 input 的 v-model 落在 DOM property 上,不是 attribute。
-    expect((card.get("[data-testid='scan-group-input']").element as HTMLInputElement).value).toBe("1");
-    expect(card.get("[data-testid='scan-toggle']").text()).toContain("开始扫描");
-
-    await card.get("[data-testid='scan-toggle']").trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).toHaveBeenCalledWith(channel.id, { action: "scan_start", id: 1, value: 60 });
-
-    // HTTP 成功 ≠ 设备正在扫描:chip 说的是「启动已下发」
-    const chip = wrapper.get("[data-testid='scan-running-chip']");
-    expect(chip.text()).toContain("启动已下发");
-    expect(wrapper.get("[data-testid='scan-toggle']").text()).toContain("停止扫描");
-
-    // 停止没有专用指令码,复用全零停止帧 —— 前端发的是 scan_stop
-    await chip.trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_stop", id: 1 });
-    expect(wrapper.find("[data-testid='scan-running-chip']").exists()).toBe(false);
+  it("自动扫描允许接班直接停止，启动沿用设备速度，仅显示下发结果", async () => {
+    const { wrapper, get, click } = await mountScan();
+    expect(get("card").text()).toContain("扫描组 1");
+    expect(get("card").find("input").exists()).toBe(false);
+    expect(get("card").find('[data-testid="scan-set-left"]').exists()).toBe(false);
+    await click("stop");
+    expect(api.controlPtzScan).toHaveBeenCalledWith(channel.id, { action: "scan_stop", id: 1 });
+    await click("start");
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_start", id: 1 });
+    expect(get("card").text()).toContain("启动指令已发送");
+    expect(get("card").text()).not.toContain("扫描中");
+    expect(get("stop").classes()).toContain("is-stop");
+    await click("stop");
+    expect(get("card").text()).toContain("停止指令已发送");
     wrapper.unmount();
   });
 
-  it("扫描边界是「把当前朝向写进去」,速度只在 set_speed 时带 value", async () => {
-    api.controlPtzScan.mockReset();
-    api.controlPtzScan.mockResolvedValue({ code: 0, message: "", data: { operationId: "scan-op-2", status: "sent" } });
-    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
-    await flushPromises();
-
-    await wrapper.get("[data-testid='scan-group-input']").setValue("3");
-    await wrapper.get("[data-testid='scan-set-left']").trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_left", id: 3 });
-
-    await wrapper.get("[data-testid='scan-set-right']").trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_right", id: 3 });
-
-    await wrapper.get("[data-testid='scan-speed-input']").setValue("120");
-    await wrapper.get("[data-testid='scan-set-speed']").trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_speed", id: 3, value: 120 });
+  it("自动扫描切组后分步设界，失败保持原步骤，允许只修改右侧", async () => {
+    const { wrapper, get, click } = await mountScan();
+    await click("group");
+    await get("group-input").setValue("0");
+    await click("switch");
+    await click("range");
+    expect(get("card").text()).toContain("覆盖");
+    expect(api.controlPtzScan).not.toHaveBeenCalled();
+    api.controlPtzScan.mockResolvedValueOnce({ code: 0, message: "设备拒绝", data: { status: "rejected" } });
+    await click("set-left");
+    expect(get("error").text()).toContain("设备拒绝");
+    await click("set-left");
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_left", id: 0 });
+    expect(get("card").text()).toContain("左边界指令已发送");
+    await click("set-right");
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_right", id: 0 });
+    expect(get("start").text()).toContain("开始扫描");
+    await click("range");
+    await click("other");
+    await click("set-right");
+    expect(api.controlPtzScan).toHaveBeenCalledTimes(4);
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_right", id: 0 });
     wrapper.unmount();
   });
 
-  it("扫描组号/速度越界时不下发,并给出人能读懂的取值范围", async () => {
-    api.controlPtzScan.mockReset();
-    api.controlPtzScan.mockResolvedValue({ code: 0, message: "", data: { operationId: "scan-op-3", status: "sent" } });
-    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+  it("自动扫描仅主动调速时带 value，按组记录下发值，换通道清空", async () => {
+    const { wrapper, get, click } = await mountScan();
+    await click("speed");
+    await get("speed-input").setValue("120");
+    await click("set-speed");
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_set_speed", id: 1, value: 120 });
+    expect(get("card").text()).toContain("上次下发 120");
+    await click("start");
+    expect(api.controlPtzScan).toHaveBeenLastCalledWith(channel.id, { action: "scan_start", id: 1 });
+    await click("stop");
+    for (const id of [3, 1]) {
+      await click("group");
+      await get("group-input").setValue(String(id));
+      await click("switch");
+      expect(get("card").text()).toContain(id === 3 ? "沿用设备" : "上次下发 120");
+    }
+    await click("range");
+    await wrapper.setProps({ channel: { ...channel, id: channel.id + 1, channelId: "34020000001320000999" } });
     await flushPromises();
+    expect(get("card").text()).toContain("沿用设备");
+    wrapper.unmount();
+  });
 
-    // 12 位参数域:与巡航速度同一个量纲(1-4095)
-    const speedInput = wrapper.get("[data-testid='scan-speed-input']");
-    expect(speedInput.attributes("type")).toBe("text");
-    expect(speedInput.attributes("inputmode")).toBe("numeric");
-    await speedInput.setValue("5000");
-    await wrapper.get("[data-testid='scan-set-speed']").trigger("click");
-    await flushPromises();
+  it("自动扫描空组号不会变成 0，非法调速不影响停止", async () => {
+    const { wrapper, get, click } = await mountScan();
+    await click("group");
+    for (const bad of ["300", "", "1.2"]) {
+      await get("group-input").setValue(bad);
+      await click("switch");
+      expect(get("error").text()).toContain("255");
+    }
+    await click("back");
+    await click("speed");
+    expect(get("speed-input").attributes("inputmode")).toBe("numeric");
+    for (const bad of ["5000", "0", "", "-1"]) {
+      await get("speed-input").setValue(bad);
+      await click("set-speed");
+      expect(get("error").text()).toContain("4095");
+    }
     expect(api.controlPtzScan).not.toHaveBeenCalled();
-
-    await wrapper.get("[data-testid='scan-group-input']").setValue("300");
-    await wrapper.get("[data-testid='scan-toggle']").trigger("click");
-    await flushPromises();
-    expect(api.controlPtzScan).not.toHaveBeenCalled();
+    await click("stop");
+    expect(api.controlPtzScan).toHaveBeenCalledWith(channel.id, { action: "scan_stop", id: 1 });
     wrapper.unmount();
   });
 
@@ -4175,10 +4202,10 @@ describe("PlayConsoleLinked 双区联动", () => {
     await nextTick();
 
     const card = wrapper.get("[data-testid='scan-card']");
-    for (const id of ["scan-toggle", "scan-set-left", "scan-set-right", "scan-set-speed"]) {
+    for (const id of ["scan-start", "scan-stop", "scan-group", "scan-speed", "scan-range"]) {
       expect(card.get(`[data-testid='${id}']`).attributes("disabled")).toBeDefined();
     }
-    await card.get("[data-testid='scan-toggle']").trigger("click");
+    await card.get("[data-testid='scan-start']").trigger("click");
     await flushPromises();
     expect(api.controlPtzScan).not.toHaveBeenCalled();
     wrapper.unmount();

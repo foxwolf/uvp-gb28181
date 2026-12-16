@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
 import { hasRuleBlock, ruleBlocks } from "@/test/source-assert";
 import PtzCruiseCard from "./PtzCruiseCard.vue";
 import PtzPresetCard from "./PtzPresetCard.vue";
@@ -79,29 +79,25 @@ describe("播放控制台 PTZ 控件", () => {
     wrapper.unmount();
   });
 
-  it("扫描卡保留开始、边界和速度命令", async () => {
-    const wrapper = mount(PtzScanCard, {
-      props: {
-        group: 1,
-        speed: 2,
-        groupMin: 1,
-        groupMax: 255,
-        speedMin: 1,
-        speedMax: 255,
-        state: "stopped",
-        activeGroup: null,
-        canSend: true,
-        speedInvalid: false,
-        error: ""
-      }
-    });
-
-    await wrapper.get('[data-testid="scan-toggle"]').trigger("click");
-    await wrapper.get('[data-testid="scan-set-left"]').trigger("click");
-    await wrapper.get('[data-testid="scan-set-right"]').trigger("click");
-    await wrapper.get('[data-testid="scan-set-speed"]').trigger("click");
-
-    expect(wrapper.emitted("command")).toEqual([["scan_start"], ["scan_set_left"], ["scan_set_right"], ["scan_set_speed"]]);
+  it("扫描卡等待设界成功再进入下一步，重复点击不发两次，返回不改另一侧", async () => {
+    let finish!: () => void;
+    const sendCommand = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
+    const wrapper = mount(PtzScanCard, { props: { canSend: true, sendCommand } });
+    await wrapper.get('[data-testid="scan-range"]').trigger("click");
+    const left = wrapper.get('[data-testid="scan-set-left"]');
+    await left.trigger("click");
+    expect(left.attributes("disabled")).toBeDefined();
+    await left.trigger("click");
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    finish();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="scan-set-right"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="scan-back"]').trigger("click");
+    expect(wrapper.text()).toContain("左边界指令已发送");
+    await wrapper.get('[data-testid="scan-range"]').trigger("click");
+    await wrapper.get('[data-testid="scan-other"]').trigger("click");
+    expect(wrapper.text()).not.toContain("左边界指令已发送");
+    expect(sendCommand).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 

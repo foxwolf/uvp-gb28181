@@ -700,31 +700,67 @@
   border-color: var(--uvp-danger-border);
 }
 
+.scan-card {
+  gap: 6px;
+  min-height: 158px;
+  overflow: auto;
+  container-type: inline-size;
+}
+
 .scan-panel {
-  display: grid;
-  gap: 5px;
-  align-content: start;
-  height: 100%;
-  padding-top: 2px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: space-evenly;
 }
 
 .scan-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
+  justify-content: space-between;
 }
 
-.scan-label {
-  flex: 0 0 auto;
-  font-size: 10px;
+.scan-actions > * {
+  flex: 1 0 auto;
+}
+
+.scan-actions > :first-child {
+  flex-grow: 2;
+}
+
+.scan-footer {
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--uvp-panel-border);
+}
+
+.scan-label,
+.scan-panel .scan-hint {
+  font-size: 11px;
   color: var(--uvp-text-secondary);
+}
+
+.scan-panel .scan-error {
+  font-size: 11px;
+}
+
+.scan-target {
+  font-size: 12px;
+  color: var(--uvp-text-primary);
+}
+
+@container (width < 232px) {
+  .scan-footer .scan-label {
+    flex-basis: 100%;
+  }
 }
 
 .scan-number {
   box-sizing: border-box;
   flex: 0 0 auto;
-  width: 88px;
+  width: 112px;
   height: 26px;
   font-family: ui-monospace, Menlo, monospace;
   font-size: 12px;
@@ -739,14 +775,6 @@
   padding: 0 8px;
   font: inherit;
   color: inherit;
-}
-
-.scan-toggle {
-  margin-left: auto;
-}
-
-.scan-bound-btn {
-  flex: 1 1 auto;
 }
 
 .wiper-panel .scan-toggle {

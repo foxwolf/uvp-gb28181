@@ -97,6 +97,7 @@ import {
   type PlayResult,
   type PlaybackClientFact,
   type ProbeSnapshot,
+  type PtzScanAction,
   type PTZOperation,
   type PTZResourceFreshness,
   type StreamMonitorSnapshot,
@@ -999,34 +1000,6 @@ const cruiseSyncTitle = computed(() => {
   const reason = cruiseRefreshError.value || cruiseLoadError.value;
   return `${reason ? `${reason}。` : ""}从设备重新读取巡航轨迹清单,并逐条回读各自的点位链`;
 });
-
-// 自动扫描(PTZCmd 89H 开始/左边界/右边界,8AH 速度)
-//
-// ⭐ 扫描与巡航是两件不同的事,别做成「巡航的另一种形态」:
-//    巡航 = 一串**有序预置位** + 停留时间,循环走;扫描 = 只有**左右两个边界**,在两点之间来回。
-//    ⇒ 没有点位列表可回读,也不需要「从设备同步」:边界是设备上的一组状态,由操作员把云台
-//      转到目标位置后下发 `scan_set_left` / `scan_set_right` 写入,而标准里扫描**没有查询命令**,
-//      平台无从得知当前值。所以这张卡片是**纯下发**,不回读、不展示"设备上的扫描配置"。
-type ScanAction = "scan_start" | "scan_stop" | "scan_set_left" | "scan_set_right" | "scan_set_speed";
-const SCAN_GROUP_MIN = 0;
-const SCAN_GROUP_MAX = 255;
-/** 与巡航速度同一个量纲:8AH 的参数域是 12 位(01H-FFFH)。 */
-const SCAN_SPEED_MIN = 1;
-const SCAN_SPEED_MAX = 4095;
-const scanGroup = ref<number>(1);
-const scanSpeed = ref<number>(60);
-/** 与巡航一致:HTTP 成功只表示指令已发出,不能据此宣称设备正在扫描。 */
-const scanState = ref<"stopped" | "start-sent">("stopped");
-const scanBusy = ref(false);
-const scanError = ref("");
-const scanActiveGroup = ref<number | null>(null);
-const scanGroupInvalid = computed(
-  () => !Number.isInteger(scanGroup.value) || scanGroup.value < SCAN_GROUP_MIN || scanGroup.value > SCAN_GROUP_MAX
-);
-const scanSpeedInvalid = computed(
-  () => !Number.isInteger(scanSpeed.value) || scanSpeed.value < SCAN_SPEED_MIN || scanSpeed.value > SCAN_SPEED_MAX
-);
-const scanCanSend = computed(() => canControlPtz.value && Boolean(props.channel) && !scanBusy.value && !scanGroupInvalid.value);
 
 // 雨刷(GB/T 28181 **A.3.7 表 A.11**:`8CH` 开 / `8DH` 关,字节5 = 辅助开关编号)
 //
@@ -2506,11 +2479,6 @@ function resetSessionState() {
   cruiseDraftSubmitError.value = "";
   activeCruiseId.value = null;
   cruiseState.value = "stopped";
-  // 扫描是纯下发状态,换通道后旧的运行态必须清掉(否则会显示"上一路通道正在扫描")。
-  scanState.value = "stopped";
-  scanActiveGroup.value = null;
-  scanBusy.value = false;
-  scanError.value = "";
   // 雨刷同样是纯下发状态:换通道后不能把上一路通道的"已下发"带过去。
   wiperState.value = "off";
   wiperBusy.value = false;
@@ -3196,61 +3164,17 @@ async function stopCruise() {
     Message.error(error?.message || "停止巡航失败");
   }
 }
-/**
- * 下发一条扫描指令(89H / 8AH)。
- *
- * ⛔ 「停止」没有专用指令码:字节 4-7 全零就是全族通用的停止帧,与巡航停止同一形态。
- * ⛔ 边界设置是**就地写入当前云台位置**,平台拿不到设备的当前边界值 —— 所以这两个按钮
- *    只做「把现在这个朝向记为左/右边界」,不做任何回显或确认。
- */
-async function sendScanCommand(action: ScanAction) {
-  if (!canControlPtz.value || !props.channel || scanBusy.value) return;
-  if (scanGroupInvalid.value) {
-    Message.error(`扫描组号必须在 ${SCAN_GROUP_MIN}-${SCAN_GROUP_MAX} 之间`);
-    return;
-  }
-  if ((action === "scan_set_speed" || action === "scan_start") && scanSpeedInvalid.value) {
-    Message.error(`扫描速度必须在 ${SCAN_SPEED_MIN}-${SCAN_SPEED_MAX} 之间`);
-    return;
-  }
-  const group = scanGroup.value;
-  const value = action === "scan_set_speed" || action === "scan_start" ? scanSpeed.value : undefined;
-  const channelId = props.channel.id;
-  const token = sessionToken;
-  scanBusy.value = true;
-  scanError.value = "";
-  try {
-    const payload: { action: ScanAction; id: number; value?: number } = { action, id: group };
-    if (typeof value === "number") payload.value = value;
-    const response = await controlPtzScan(channelId, payload);
-    if (token !== sessionToken || props.channel?.id !== channelId) return;
-    if (response.code !== 0) throw new Error(response.message || "扫描指令失败");
-    if (["rejected", "timeout", "cancelled"].includes(String(response.data?.status))) {
-      throw new Error(response.message || "扫描指令未被设备接受");
-    }
-    if (action === "scan_start") {
-      scanState.value = "start-sent";
-      scanActiveGroup.value = group;
-      Message.info(`扫描组 #${group} 启动指令已发送,请观察设备是否开始扫描`);
-    } else if (action === "scan_stop") {
-      scanState.value = "stopped";
-      scanActiveGroup.value = null;
-      Message.info(`扫描组 #${group} 停止指令已发送`);
-    } else if (action === "scan_set_left") {
-      Message.success(`已把当前朝向设为扫描组 #${group} 的左边界`);
-    } else if (action === "scan_set_right") {
-      Message.success(`已把当前朝向设为扫描组 #${group} 的右边界`);
-    } else {
-      Message.success(`扫描组 #${group} 速度已下发(${value})`);
-    }
-  } catch (error: any) {
-    if (token !== sessionToken) return;
-    scanError.value = error?.message || "扫描指令失败";
-    Message.error(scanError.value);
-  } finally {
-    if (token === sessionToken) scanBusy.value = false;
+// 启动时携带 value 会触发后端先写速度。只有明确调速时才允许带这个字段。
+async function sendScanCommand(action: PtzScanAction, id: number, value?: number) {
+  if (!canControlPtz.value || !props.channel) throw new Error("当前通道不可控制");
+  const payload = action === "scan_set_speed" ? { action, id, value } : { action, id };
+  const response = await controlPtzScan(props.channel.id, payload);
+  if (response.code !== 0) throw new Error(response.message || "扫描指令失败");
+  if (["rejected", "timeout", "cancelled"].includes(String(response.data?.status))) {
+    throw new Error(response.message || "扫描指令未被设备接受");
   }
 }
+
 /**
  * 下发雨刷开 / 关(A.3.7 表 A.11:`8CH` / `8DH`,编号固定 [WIPER_AUXILIARY_ID])。
  *
@@ -5920,22 +5844,8 @@ provide(PLAY_CONSOLE_CONTEXT, {
               @refresh="refreshHomePosition"
             />
 
-            <PtzScanCard
-              :group="scanGroup"
-              :speed="scanSpeed"
-              :group-min="SCAN_GROUP_MIN"
-              :group-max="SCAN_GROUP_MAX"
-              :speed-min="SCAN_SPEED_MIN"
-              :speed-max="SCAN_SPEED_MAX"
-              :state="scanState"
-              :active-group="scanActiveGroup"
-              :can-send="scanCanSend"
-              :speed-invalid="scanSpeedInvalid"
-              :error="scanError"
-              @update:group="scanGroup = $event"
-              @update:speed="scanSpeed = $event"
-              @command="sendScanCommand($event as ScanAction)"
-            />
+            <!-- 每次播放独立记录扫描组和下发反馈，旧会话响应不会更新新卡片。 -->
+            <PtzScanCard :key="sessionToken" :can-send="canControlPtz && !!channel" :send-command="sendScanCommand" />
           </PlayConsolePtzPanel>
 
           <!-- 画面设置：功能拆成并列卡片铺在底栏（原「图像叠加/画面处理」两个二级 tab 取消） -->
@@ -7311,14 +7221,6 @@ provide(PLAY_CONSOLE_CONTEXT, {
 
 /* `.home-hint` 与警告/错误同一排版,只是语气不同:提示是「还缺前置条件」,
  * 不是「你填错了」,所以用次级文字色而不是红/黄,免得跟真正的校验失败混在一起。 */
-
-/* ── 自动扫描卡片(89H 开始/边界,8AH 速度)──
- *
- * ⛔ 卡片是详情条的四等分之一 —— 加了第 4 张卡之后每张更窄了。所以每行都允许换行:
- *    组号/速度输入框固定窄宽,按钮吃掉剩余空间;窄到放不下时整行 wrap,
- *    绝不能让按钮被压成一条线(卡片是 overflow: hidden,压不下就**裁掉**而不是换行)。
- * ⛔ 高度同样是硬预算:详情条 148px,三行控件 + 一行提示刚好卡在上限内,
- *    再加一行就会被裁(见 .preset-empty 那条注释里的算法)。 */
 
 /* ── 雨刷卡片(A.3.7 表 A.11)──
  * 复用扫描卡的栅格/行/提示样式,只改按钮的对齐:这张卡**只有这一个动作**,
