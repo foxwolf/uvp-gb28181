@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Message } from "@arco-design/web-vue";
-import { Check, Clock, MonitorPlay, Network, RadioTower, RotateCcw } from "lucide-vue-next";
+import { Check, Clock, MonitorPlay, Network, RotateCcw } from "lucide-vue-next";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
@@ -18,6 +18,7 @@ import { useDevicesSize } from "@/hooks/useDevicesSize";
 import SNumberField from "@/components/s-number-field/index.vue";
 import { PLAYBACK_PROTOCOL_DICT_CODE, playbackProtocolOptionsFromDictionary } from "../playbackProtocol";
 import DeviceTimeSyncPanel from "./DeviceTimeSyncPanel.vue";
+import GbTabIcon from "./components/GbTabIcon.vue";
 import {
   createCascadeSettingsDraft,
   createStaticServiceConfigDraft,
@@ -48,7 +49,7 @@ const channelTypeFilterOptions = [
 ];
 /** 页签定义：切换条与「推拉流管理」同款（系统侧栏下的下划线页签）。 */
 const serviceConfigTabs = [
-  { key: "gb", title: "国标相关", icon: RadioTower },
+  { key: "gb", title: "国标相关", icon: GbTabIcon },
   { key: "playback", title: "播放相关", icon: MonitorPlay },
   { key: "cascade", title: "国标级联", icon: Network },
   { key: "time-sync", title: "设备校时", icon: Clock }
