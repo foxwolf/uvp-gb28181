@@ -19,6 +19,9 @@ type routeCatalogService struct{ contentHasDeadline bool }
 func (*routeCatalogService) ListFiles(context.Context, uint, gbrecording.FileQuery) (gbrecording.FileDTOPage, error) {
 	return gbrecording.FileDTOPage{}, nil
 }
+func (*routeCatalogService) FileDates(context.Context, uint, gbrecording.FileQuery, time.Time, time.Time) (gbrecording.FileDatesDTO, error) {
+	return gbrecording.FileDatesDTO{}, nil
+}
 func (*routeCatalogService) FileOptions(context.Context, uint, gbrecording.FileQuery) (gbrecording.CatalogOptionsDTO, error) {
 	return gbrecording.CatalogOptionsDTO{}, nil
 }
@@ -82,6 +85,7 @@ func TestCloudRecordingCatalogRoutesAndContentTimeoutBoundary(t *testing.T) {
 
 	want := map[string]bool{
 		"GET /api/gb28181/cloud-recordings/files":                     false,
+		"GET /api/gb28181/cloud-recordings/files/dates":               false,
 		"GET /api/gb28181/cloud-recordings/files/options":             false,
 		"GET /api/gb28181/cloud-recordings/files/:id":                 false,
 		"DELETE /api/gb28181/cloud-recordings/files/:id":              false,

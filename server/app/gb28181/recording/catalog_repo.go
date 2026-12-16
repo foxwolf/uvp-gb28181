@@ -46,10 +46,44 @@ type FilePage struct {
 	PageSize int
 }
 
+// FileDateCount 是按录像索引登记日期聚合后的结果（日期 + 当日可见录像条数）。
+type FileDateCount struct {
+	Date      string `json:"date"`
+	FileCount int64  `json:"fileCount"`
+}
+
 type CatalogOptions struct {
 	NodeIDs []int64
 }
 
+// ListCatalogFileDates 按 record_date 聚合 [startDate, endDate) 区间内有录像的日期。
+// 走和列表同一套可见性过滤（部门隔离 / 排除缓存分片），保证日历上的点与点开后能看到的段一致。
+func (r *GormRepo) ListCatalogFileDates(ctx context.Context, query FileQuery, startDate, endDate time.Time) ([]FileDateCount, error) {
+	query = normalizeFileQuery(query)
+	rows := make([]struct {
+		RecordDate *time.Time `gorm:"column:record_date"`
+		FileCount  int64      `gorm:"column:file_count"`
+	}, 0)
+	err := r.catalogFileQuery(ctx, query).
+		Where("record_date IS NOT NULL AND record_date >= ? AND record_date < ?", startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).
+		Select("record_date, COUNT(*) AS file_count").
+		Group("record_date").
+		Order("record_date ASC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	result := make([]FileDateCount, 0, len(rows))
+	for _, row := range rows {
+		if row.RecordDate == nil {
+			continue
+		}
+		result = append(result, FileDateCount{Date: row.RecordDate.Format("2006-01-02"), FileCount: row.FileCount})
+	}
+	return result, nil
+}
+
+// ListCatalogFiles 按时间倒序分页返回目录索引。
 func (r *GormRepo) ListCatalogFiles(ctx context.Context, query FileQuery) (FilePage, error) {
 	query = normalizeFileQuery(query)
 	base := r.catalogFileQuery(ctx, query)

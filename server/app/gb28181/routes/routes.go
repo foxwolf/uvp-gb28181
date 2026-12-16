@@ -784,6 +784,7 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 		cloudRecordings := gb.Group("/cloud-recordings")
 		{
 			cloudRecordings.GET("/files", func(c *gin.Context) { currentCloudRecordingCatalogController().ListFiles(c) })
+			cloudRecordings.GET("/files/dates", func(c *gin.Context) { currentCloudRecordingCatalogController().FileDates(c) })
 			cloudRecordings.GET("/files/options", func(c *gin.Context) { currentCloudRecordingCatalogController().FileOptions(c) })
 			cloudRecordings.POST("/files/batch-delete", func(c *gin.Context) { currentCloudRecordingCatalogController().DeleteFiles(c) })
 			cloudRecordings.GET("/files/:id", func(c *gin.Context) { currentCloudRecordingCatalogController().FileDetail(c) })

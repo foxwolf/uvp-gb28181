@@ -18,6 +18,7 @@ import (
 
 type CloudRecordingCatalogAPI interface {
 	ListFiles(context.Context, uint, gbrecording.FileQuery) (gbrecording.FileDTOPage, error)
+	FileDates(context.Context, uint, gbrecording.FileQuery, time.Time, time.Time) (gbrecording.FileDatesDTO, error)
 	FileOptions(context.Context, uint, gbrecording.FileQuery) (gbrecording.CatalogOptionsDTO, error)
 	FileDetail(context.Context, uint, uint64) (gbrecording.FileDTO, error)
 	DeleteFile(context.Context, uint, uint64) (gbrecording.DeleteFileResult, error)
@@ -47,6 +48,20 @@ func (c *CloudRecordingCatalogController) ListFiles(ctx *gin.Context) {
 		return
 	}
 	result, err := c.requireService().ListFiles(ctx.Request.Context(), common.GetCurrentUserID(ctx), query)
+	if err != nil {
+		respondCatalogError(ctx, err)
+		return
+	}
+	catalogSuccess(ctx, http.StatusOK, result)
+}
+
+func (c *CloudRecordingCatalogController) FileDates(ctx *gin.Context) {
+	query, startDate, endDate, err := bindCatalogDateQuery(ctx)
+	if err != nil {
+		catalogFailure(ctx, http.StatusBadRequest, "查询参数不合法")
+		return
+	}
+	result, err := c.requireService().FileDates(ctx.Request.Context(), common.GetCurrentUserID(ctx), query, startDate, endDate)
 	if err != nil {
 		respondCatalogError(ctx, err)
 		return
@@ -279,6 +294,10 @@ type unavailableCloudRecordingCatalogService struct{}
 func (unavailableCloudRecordingCatalogService) ListFiles(context.Context, uint, gbrecording.FileQuery) (gbrecording.FileDTOPage, error) {
 	return gbrecording.FileDTOPage{}, gbrecording.ErrCatalogAccessUnavailable
 }
+func (unavailableCloudRecordingCatalogService) FileDates(context.Context, uint, gbrecording.FileQuery, time.Time, time.Time) (gbrecording.FileDatesDTO, error) {
+	return gbrecording.FileDatesDTO{}, gbrecording.ErrCatalogAccessUnavailable
+}
+
 func (unavailableCloudRecordingCatalogService) FileOptions(context.Context, uint, gbrecording.FileQuery) (gbrecording.CatalogOptionsDTO, error) {
 	return gbrecording.CatalogOptionsDTO{}, gbrecording.ErrCatalogAccessUnavailable
 }
@@ -381,6 +400,26 @@ func validCatalogAvailability(value string) bool {
 	default:
 		return false
 	}
+}
+
+// bindCatalogDateQuery 解析「有录像日期」查询：按通道查某个月（最多 366 天）。
+func bindCatalogDateQuery(ctx *gin.Context) (gbrecording.FileQuery, time.Time, time.Time, error) {
+	query := gbrecording.FileQuery{Page: 1, PageSize: 20}
+	channelID, err := strconv.ParseUint(strings.TrimSpace(ctx.Query("channelId")), 10, 64)
+	if err != nil || channelID == 0 || channelID > uint64(^uint(0)) {
+		return query, time.Time{}, time.Time{}, errors.New("invalid channel")
+	}
+	parsedChannelID := uint(channelID)
+	query.ChannelID = &parsedChannelID
+	start, err := time.Parse("2006-01-02", strings.TrimSpace(ctx.Query("startDate")))
+	if err != nil {
+		return query, time.Time{}, time.Time{}, errors.New("invalid startDate")
+	}
+	end, err := time.Parse("2006-01-02", strings.TrimSpace(ctx.Query("endDate")))
+	if err != nil || !start.Before(end) || end.Sub(start) > 366*24*time.Hour {
+		return query, time.Time{}, time.Time{}, errors.New("invalid endDate")
+	}
+	return query, start, end, nil
 }
 
 func parseCatalogTime(value string) (*time.Time, error) {

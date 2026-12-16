@@ -45,6 +45,7 @@ type CatalogScheduler interface {
 
 type CatalogQueryRepository interface {
 	ListCatalogFiles(context.Context, FileQuery) (FilePage, error)
+	ListCatalogFileDates(context.Context, FileQuery, time.Time, time.Time) ([]FileDateCount, error)
 	CatalogOptions(context.Context, FileQuery) (CatalogOptions, error)
 	GetCatalogFile(context.Context, uint64, []uint, bool) (*models.GbRecordingFile, error)
 	DeleteCatalogFile(context.Context, uint64) error
@@ -89,6 +90,10 @@ type FileDTOPage struct {
 	Total    int64     `json:"total"`
 	Page     int       `json:"page"`
 	PageSize int       `json:"pageSize"`
+}
+
+type FileDatesDTO struct {
+	Dates []string `json:"dates"`
 }
 
 func NewCatalogService(config CatalogServiceConfig) *CatalogService {
@@ -461,6 +466,27 @@ func (s *CatalogService) ListFiles(ctx context.Context, userID uint, query FileQ
 		))
 	}
 	return FileDTOPage{List: list, Total: page.Total, Page: page.Page, PageSize: page.PageSize}, nil
+}
+
+// FileDates 返回 [startDate, endDate) 内登记过录像的日期集合（升序）。
+// 只按索引登记的 record_date 聚合，不扫文件内容；调用方按「一次一个月」查询。
+func (s *CatalogService) FileDates(ctx context.Context, userID uint, query FileQuery, startDate, endDate time.Time) (FileDatesDTO, error) {
+	access, err := s.access(ctx, userID)
+	if err != nil {
+		return FileDatesDTO{}, err
+	}
+	query.AllowedDeptIDs, query.FullAccess = access.DeptIDs, access.FullAccess
+	nodes := s.nodeSnapshot()
+	query.KnownNodeIDs, query.OfflineNodeIDs, query.AccessibleNodeIDs = nodes.known, nodes.offline, nodes.accessible
+	rows, err := s.repo.ListCatalogFileDates(ctx, query, startDate, endDate)
+	if err != nil {
+		return FileDatesDTO{}, err
+	}
+	dates := make([]string, 0, len(rows))
+	for _, row := range rows {
+		dates = append(dates, row.Date)
+	}
+	return FileDatesDTO{Dates: dates}, nil
 }
 
 func (s *CatalogService) FileOptions(ctx context.Context, userID uint, query FileQuery) (CatalogOptionsDTO, error) {

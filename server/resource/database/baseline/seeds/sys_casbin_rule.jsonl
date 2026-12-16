@@ -539,3 +539,5 @@
 {"id": 10374, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id/reset", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 10375, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 10376, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id/stop", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10377, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/cloud-recordings/files/dates", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10378, "ptype": "p", "v0": "role_3", "v1": "/api/gb28181/cloud-recordings/files/dates", "v2": "GET", "v3": "*", "v4": "", "v5": ""}

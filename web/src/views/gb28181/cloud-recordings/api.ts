@@ -162,6 +162,23 @@ export function listRecordingFiles(query: RecordingFileQuery, signal?: AbortSign
   });
 }
 
+export interface RecordingFileDates {
+  dates: string[];
+}
+
+export interface RecordingFileDateQuery {
+  channelId: string;
+  startDate: string;
+  endDate: string;
+}
+
+export function listRecordingFileDates(query: RecordingFileDateQuery, signal?: AbortSignal) {
+  return http.request<BaseResult<RecordingFileDates>>("get", baseUrlApi("gb28181/cloud-recordings/files/dates"), {
+    params: suppliedQuery(query),
+    ...(signal ? { signal } : {})
+  });
+}
+
 export function listRecordingOptions(query: Pick<RecordingFileQuery, "start" | "end">) {
   return http.request<BaseResult<RecordingOptions>>("get", baseUrlApi("gb28181/cloud-recordings/files/options"), {
     params: suppliedQuery(query)

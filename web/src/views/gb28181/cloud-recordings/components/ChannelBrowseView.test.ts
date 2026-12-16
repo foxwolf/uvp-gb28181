@@ -7,6 +7,7 @@ import dayjs from "dayjs";
 
 const api = vi.hoisted(() => ({
   listRecordingFiles: vi.fn(),
+  listRecordingFileDates: vi.fn(),
   issueRecordingAccess: vi.fn(),
   contentURL: vi.fn((id: string, capability: string) => `/content/${id}?cap=${capability}`)
 }));
@@ -27,9 +28,25 @@ const treeStub = defineComponent({
     "<div><button data-testid='pick-channel' @click=\"$emit('select', { id: 9, name: '东门', alias: '', channelId: '34020000001320000001', deviceId: '34020000001110000001' })\">东门</button></div>"
 });
 
+const rangeStub = defineComponent({
+  name: "a-range-picker",
+  props: ["modelValue"],
+  emits: ["update:modelValue", "picker-value-change"],
+  setup() {
+    return {
+      markedProbe: dayjs().startOf("month"),
+      plainProbe: dayjs().startOf("month").add(1, "month")
+    };
+  },
+  template: `<div data-testid="range-picker">
+    <span data-testid="cell-marked"><slot name="cell" :date="markedProbe" /></span>
+    <span data-testid="cell-unmarked"><slot name="cell" :date="plainProbe" /></span>
+  </div>`
+});
+
 const stubs = {
   ChannelSourceTree: treeStub,
-  "a-range-picker": { template: "<div data-testid='range-picker' />" },
+  "a-range-picker": rangeStub,
   "a-button": { template: "<button><slot /></button>" }
 };
 
@@ -65,6 +82,8 @@ function pageResult(list: unknown[], total = list.length) {
 describe("channel browse view", () => {
   beforeEach(() => {
     api.listRecordingFiles.mockReset();
+    api.listRecordingFileDates.mockReset();
+    api.listRecordingFileDates.mockResolvedValue({ data: { dates: [] } });
     api.issueRecordingAccess.mockReset();
     api.contentURL.mockClear();
     api.issueRecordingAccess.mockResolvedValue({ data: { capability: "cap-1" } });
@@ -165,6 +184,40 @@ describe("channel browse view", () => {
 
   it("不再对外暴露刷新入口（按通道没有顶部刷新按钮）", () => {
     expect(source).not.toMatch(/defineExpose\(\{\s*refresh/);
+  });
+
+  it("只按月查询当前展示月份有录像的日期，并在日期格上打点", async () => {
+    const monthStart = dayjs().startOf("month");
+    const nextMonthStart = monthStart.add(1, "month");
+    api.listRecordingFiles.mockResolvedValue(pageResult([segment("1", "2026-12-05T10:00:00Z")]));
+    api.listRecordingFileDates.mockResolvedValue({ data: { dates: [monthStart.format("YYYY-MM-DD")] } });
+    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
+
+    await wrapper.get("[data-testid='pick-channel']").trigger("click");
+    await flushPromises();
+
+    expect(api.listRecordingFileDates).toHaveBeenCalledTimes(1);
+    expect(api.listRecordingFileDates).toHaveBeenCalledWith({
+      channelId: "9",
+      startDate: monthStart.format("YYYY-MM-DD"),
+      endDate: nextMonthStart.format("YYYY-MM-DD")
+    });
+    expect(wrapper.find("[data-testid='cell-marked'] .recording-date-dot").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='cell-unmarked'] .recording-date-dot").exists()).toBe(false);
+
+    // 翻到其他月份时才查那个月，不预扫整年
+    const picker = wrapper.findComponent(rangeStub);
+    picker.vm.$emit("picker-value-change", [
+      nextMonthStart.format("YYYY-MM-DDTHH:mm:ssZ"),
+      nextMonthStart.format("YYYY-MM-DDTHH:mm:ssZ")
+    ]);
+    await flushPromises();
+    expect(api.listRecordingFileDates).toHaveBeenCalledTimes(2);
+    expect(api.listRecordingFileDates.mock.calls[1][0]).toEqual({
+      channelId: "9",
+      startDate: nextMonthStart.format("YYYY-MM-DD"),
+      endDate: nextMonthStart.add(1, "month").format("YYYY-MM-DD")
+    });
   });
 
   it("surfaces query failures instead of an empty list", async () => {

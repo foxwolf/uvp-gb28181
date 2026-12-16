@@ -31,6 +31,7 @@ type fakeCloudRecordingCatalogService struct {
 	triggered  []int64
 	deletedIDs []uint64
 	stoppedIDs []uint64
+	datesRange [2]time.Time
 }
 
 func (s *fakeCloudRecordingCatalogService) StopActiveSession(_ context.Context, _ uint, id uint64) (gbrecording.StopActiveSessionResult, error) {
@@ -41,6 +42,12 @@ func (s *fakeCloudRecordingCatalogService) StopActiveSession(_ context.Context, 
 func (s *fakeCloudRecordingCatalogService) ListFiles(_ context.Context, userID uint, query gbrecording.FileQuery) (gbrecording.FileDTOPage, error) {
 	s.userID, s.query = userID, query
 	return gbrecording.FileDTOPage{List: []gbrecording.FileDTO{{ID: "41", FileName: "camera.mp4"}}, Total: 1, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+func (s *fakeCloudRecordingCatalogService) FileDates(_ context.Context, userID uint, query gbrecording.FileQuery, start, end time.Time) (gbrecording.FileDatesDTO, error) {
+	s.userID, s.query = userID, query
+	s.datesRange = [2]time.Time{start, end}
+	return gbrecording.FileDatesDTO{Dates: []string{"2026-12-01", "2026-12-16"}}, nil
 }
 
 func (*fakeCloudRecordingCatalogService) FileOptions(context.Context, uint, gbrecording.FileQuery) (gbrecording.CatalogOptionsDTO, error) {
@@ -125,6 +132,32 @@ func TestCloudRecordingCatalogControllerListBindsFilters(t *testing.T) {
 	require.Equal(t, int64(7), *service.query.NodeID)
 	require.Equal(t, "D1", service.query.DeviceID)
 	require.Contains(t, recorder.Body.String(), `"id":"41"`)
+}
+
+func TestCloudRecordingCatalogControllerFileDatesBindsChannelAndMonth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	app.Response = response.NewResponseHandler()
+	service := &fakeCloudRecordingCatalogService{}
+	controller := NewCloudRecordingCatalogController(service)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/gb28181/cloud-recordings/files/dates?channelId=9&startDate=2026-12-01&endDate=2027-01-01", nil)
+	ctx.Set(consts.BindContextKeyName, &app.Claims{ClaimsUser: app.ClaimsUser{UserID: 88}})
+
+	controller.FileDates(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, uint(88), service.userID)
+	require.Equal(t, uint(9), *service.query.ChannelID)
+	require.Equal(t, "2026-12-01", service.datesRange[0].Format("2006-01-02"))
+	require.Equal(t, "2027-01-01", service.datesRange[1].Format("2006-01-02"))
+	require.Contains(t, recorder.Body.String(), `"dates":["2026-12-01","2026-12-16"]`)
+
+	badRecorder := httptest.NewRecorder()
+	badCtx, _ := gin.CreateTestContext(badRecorder)
+	badCtx.Request = httptest.NewRequest(http.MethodGet, "/api/gb28181/cloud-recordings/files/dates?channelId=9&startDate=2026-12-31&endDate=2026-12-01", nil)
+	badCtx.Set(consts.BindContextKeyName, &app.Claims{ClaimsUser: app.ClaimsUser{UserID: 88}})
+	controller.FileDates(badCtx)
+	require.Equal(t, http.StatusBadRequest, badRecorder.Code)
 }
 
 func TestCloudRecordingCatalogControllerDeletesSingleAndBatchFiles(t *testing.T) {

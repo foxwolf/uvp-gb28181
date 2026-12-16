@@ -3803,7 +3803,8 @@ INSERT INTO [sys_api] ([id], [title], [path], [method], [api_group], [created_at
 (701, N'编辑推流接入', N'/api/gb28181/zlm/push-ingests/:id', N'PUT', N'流媒体管理', N'2026-12-05 16:10:00.000000', N'2026-12-05 16:10:00.000000', NULL, 1),
 (702, N'重置推流接入密钥', N'/api/gb28181/zlm/push-ingests/:id/reset', N'POST', N'流媒体管理', N'2026-12-05 16:10:00.000000', N'2026-12-05 16:10:00.000000', NULL, 1),
 (703, N'删除推流接入', N'/api/gb28181/zlm/push-ingests/:id', N'DELETE', N'流媒体管理', N'2026-12-05 16:10:00.000000', N'2026-12-05 16:10:00.000000', NULL, 1),
-(704, N'断开推流接入', N'/api/gb28181/zlm/push-ingests/:id/stop', N'POST', N'流媒体管理', N'2026-12-05 16:52:00.000000', N'2026-12-05 16:52:00.000000', NULL, 1);
+(704, N'断开推流接入', N'/api/gb28181/zlm/push-ingests/:id/stop', N'POST', N'流媒体管理', N'2026-12-05 16:52:00.000000', N'2026-12-05 16:52:00.000000', NULL, 1),
+(705, N'查询云端录像有录像日期', N'/api/gb28181/cloud-recordings/files/dates', N'GET', N'云端录像', N'2026-12-16 15:10:00.000000', N'2026-12-16 15:10:00.000000', NULL, 1);
 SET IDENTITY_INSERT [sys_api] OFF;
 SET IDENTITY_INSERT [sys_casbin_rule] ON;
 INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]) VALUES
@@ -4351,7 +4352,9 @@ INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]
 (10373, N'p', N'role_1', N'/api/gb28181/zlm/push-ingests/:id', N'PUT', N'*', N'', N''),
 (10374, N'p', N'role_1', N'/api/gb28181/zlm/push-ingests/:id/reset', N'POST', N'*', N'', N''),
 (10375, N'p', N'role_1', N'/api/gb28181/zlm/push-ingests/:id', N'DELETE', N'*', N'', N''),
-(10376, N'p', N'role_1', N'/api/gb28181/zlm/push-ingests/:id/stop', N'POST', N'*', N'', N'');
+(10376, N'p', N'role_1', N'/api/gb28181/zlm/push-ingests/:id/stop', N'POST', N'*', N'', N''),
+(10377, N'p', N'role_1', N'/api/gb28181/cloud-recordings/files/dates', N'GET', N'*', N'', N''),
+(10378, N'p', N'role_3', N'/api/gb28181/cloud-recordings/files/dates', N'GET', N'*', N'', N'');
 SET IDENTITY_INSERT [sys_casbin_rule] OFF;
 INSERT INTO [sys_civil_code] ([code], [name], [short_name], [parent_code], [level], [pinyin], [created_at], [updated_at]) VALUES
 (N'110000', N'北京市', N'北京市', N'', 1, N'', N'2026-07-18 17:27:38.000000', N'2026-07-18 17:27:38.000000'),
@@ -8735,7 +8738,8 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140418, 701),
 (140418, 702),
 (140418, 703),
-(140418, 704);
+(140418, 704),
+(140373, 705);
 INSERT INTO [sys_openapi_security_state] ([id], [must_auth_locked], [locked_at], [lock_version]) VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT [sys_role] ON;

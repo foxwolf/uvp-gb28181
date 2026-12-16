@@ -232,3 +232,58 @@ func catalogFile(id uint64, dept uint, nodeID int64, start time.Time, name strin
 }
 
 func ptrTime(value time.Time) *time.Time { return &value }
+
+func TestCatalogRepoAggregatesRecordingDatesWithinScopeAndWindow(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:catalog-dates?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.GbRecordingFile{}))
+
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.UTC)
+	}
+	mk := func(id uint64, channelID uint, dept uint, date time.Time, name string) models.GbRecordingFile {
+		file := catalogFile(id, dept, 10, date.Add(8*time.Hour), name)
+		file.ChannelID = channelID
+		recordDate := date
+		file.RecordDate = &recordDate
+		return file
+	}
+	files := []models.GbRecordingFile{
+		mk(1, 9, 10, day(time.December, 1), "a.mp4"),
+		mk(2, 9, 10, day(time.December, 1), "b.mp4"),
+		mk(3, 9, 10, day(time.December, 16), "c.mp4"),
+		mk(4, 9, 10, day(time.December, 31), "d.mp4"),
+		mk(5, 9, 10, time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC), "next-month.mp4"),
+		mk(6, 10, 10, day(time.December, 5), "other-channel.mp4"),
+		mk(7, 9, 20, day(time.December, 6), "other-dept.mp4"),
+	}
+	cacheSegment := mk(8, 0, 10, day(time.December, 7), "cache-fragment.mp4")
+	cacheSegment.OwnerType = models.RecordingOwnerChannel
+	files = append(files, cacheSegment)
+	for i := range files {
+		require.NoError(t, db.Create(&files[i]).Error)
+	}
+
+	repo := NewGormRepo(db)
+	channelID := uint(9)
+	start, end := day(time.December, 1), time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	dates, err := repo.ListCatalogFileDates(context.Background(), FileQuery{
+		ChannelID: &channelID, AllowedDeptIDs: []uint{10},
+	}, start, end)
+	require.NoError(t, err)
+	require.Equal(t, []FileDateCount{
+		{Date: "2026-12-01", FileCount: 2},
+		{Date: "2026-12-16", FileCount: 1},
+		{Date: "2026-12-31", FileCount: 1},
+	}, dates)
+
+	// 全量视角也只多出自己部门 + 推流接入，缓存分片/别的通道仍不进来
+	allDates, err := repo.ListCatalogFileDates(context.Background(), FileQuery{ChannelID: &channelID, FullAccess: true}, start, end)
+	require.NoError(t, err)
+	require.Equal(t, []FileDateCount{
+		{Date: "2026-12-01", FileCount: 2},
+		{Date: "2026-12-06", FileCount: 1},
+		{Date: "2026-12-16", FileCount: 1},
+		{Date: "2026-12-31", FileCount: 1},
+	}, allDates)
+}

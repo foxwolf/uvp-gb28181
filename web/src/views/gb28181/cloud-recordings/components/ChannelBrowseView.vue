@@ -72,7 +72,17 @@
             format="MM-DD HH:mm"
             :allow-clear="false"
             :disabled="!selectedChannel || loading"
-          />
+            @picker-value-change="handlePickerValueChange"
+          >
+            <template #cell="{ date }">
+              <div class="arco-picker-date">
+                <div class="arco-picker-date-value">
+                  {{ dayjs(date).date() }}
+                  <i v-if="hasRecording(date)" class="recording-date-dot" aria-hidden="true" />
+                </div>
+              </div>
+            </template>
+          </a-range-picker>
           <button
             type="button"
             class="query-submit uvp-btn-primary"
@@ -132,7 +142,7 @@ import dayjs from "dayjs";
 import { CircleAlert, Clock3, LoaderCircle, Search, Videotape } from "@lucide/vue";
 import ChannelSourceTree from "../../components/channel-tree/ChannelSourceTree.vue";
 import type { ChannelVO } from "../../device-mgmt/api";
-import { contentURL, issueRecordingAccess, listRecordingFiles, type RecordingFile } from "../api";
+import { contentURL, issueRecordingAccess, listRecordingFileDates, listRecordingFiles, type RecordingFile } from "../api";
 import { availabilityPresentation, createPlaybackRecovery, recordingErrorPresentation } from "../recordingState";
 
 /**
@@ -154,6 +164,9 @@ const total = ref(0);
 const range = ref<string[]>(todayRange());
 const loading = ref(false);
 const queryError = ref("");
+/** 日历上打点的日期（YYYY-MM-DD），只覆盖当前面板展示的月份，不预扫整段历史。 */
+const markedDates = ref<Set<string>>(new Set());
+const dateMarkCache = new Map<string, string[]>();
 
 const currentRecording = ref<RecordingFile | null>(null);
 const sourceUrl = ref("");
@@ -165,6 +178,7 @@ const recovery = createPlaybackRecovery();
 let pendingResumeAt: number | null = null;
 let queryToken = 0;
 let accessToken = 0;
+let dateMarkToken = 0;
 
 const selectedChannelId = computed(() => selectedChannel.value?.id ?? null);
 const channelTitle = computed(() =>
@@ -189,6 +203,56 @@ const summary = computed(() => {
 
 function todayRange(): string[] {
   return [dayjs().startOf("day").format("YYYY-MM-DDTHH:mm:ssZ"), dayjs().endOf("day").format("YYYY-MM-DDTHH:mm:ssZ")];
+}
+
+function monthRange(monthKey: string) {
+  const start = dayjs(`${monthKey}-01`);
+  return { startDate: start.format("YYYY-MM-DD"), endDate: start.add(1, "month").format("YYYY-MM-DD") };
+}
+
+function hasRecording(date: unknown) {
+  const parsed = dayjs(date as string | Date);
+  return parsed.isValid() && markedDates.value.has(parsed.format("YYYY-MM-DD"));
+}
+
+/**
+ * 只查「日历面板当前展示的月份」有录像的日期，用于日期格打点。
+ * 结果按「通道 + 月份」缓存，翻月回来不重复请求；查询失败不打断主流程（大不了没点）。
+ */
+async function loadDateMarks(months: string[]) {
+  const channel = selectedChannel.value;
+  if (!channel) return;
+  const uniqueMonths = [...new Set(months.filter(Boolean))];
+  if (!uniqueMonths.length) return;
+  const token = ++dateMarkToken;
+  const channelId = String(channel.id);
+  const missing = uniqueMonths.filter(month => !dateMarkCache.has(`${channelId}:${month}`));
+  if (missing.length) {
+    await Promise.all(
+      missing.map(async month => {
+        const cacheKey = `${channelId}:${month}`;
+        try {
+          const response = await listRecordingFileDates({ channelId, ...monthRange(month) });
+          dateMarkCache.set(cacheKey, response.data?.dates ?? []);
+        } catch {
+          dateMarkCache.set(cacheKey, []);
+        }
+      })
+    );
+  }
+  if (token !== dateMarkToken) return;
+  const next = new Set<string>();
+  for (const month of uniqueMonths) {
+    for (const date of dateMarkCache.get(`${channelId}:${month}`) ?? []) next.add(date);
+  }
+  markedDates.value = next;
+}
+
+function handlePickerValueChange(values: Array<string | undefined>) {
+  const months = (values ?? [])
+    .map(value => (value ? dayjs(value).format("YYYY-MM") : ""))
+    .filter(month => month && month !== "Invalid Date");
+  void loadDateMarks(months.length ? months : [dayjs().format("YYYY-MM")]);
 }
 
 function formatDateTime(value: string | null | undefined) {
@@ -281,9 +345,12 @@ function resetPlayback() {
 function handleSelectChannel(channel: ChannelVO) {
   if (selectedChannel.value?.id === channel.id) return;
   selectedChannel.value = channel;
+  dateMarkCache.clear();
+  markedDates.value = new Set();
   resetPlayback();
   range.value = todayRange();
   void loadSegments();
+  void loadDateMarks([dayjs().format("YYYY-MM")]);
 }
 
 async function loadAccess(resetRecovery = false) {
@@ -502,6 +569,26 @@ function restorePosition() {
   padding: 8px 10px;
   background: var(--uvp-list-toolbar-bg);
   border-bottom: 1px solid var(--uvp-list-panel-border);
+}
+
+/* 自定义日期格：保留 Arco 自身的选中/悬停样式，只在有录像的日期底部加一个点 */
+.arco-picker-date-value {
+  position: relative;
+}
+.recording-date-dot {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  pointer-events: none;
+  content: "";
+  background: var(--uvp-brand);
+  border-radius: 50%;
+}
+.arco-picker-cell-selected .recording-date-dot {
+  background: #ffffff;
 }
 
 /* ⛔ a-range-picker 的根元素拿不到 scoped 属性，样式必须 :deep() */
