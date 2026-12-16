@@ -147,28 +147,24 @@ describe("channel browse view", () => {
     expect(api.issueRecordingAccess).toHaveBeenNthCalledWith(2, "2", "play");
   });
 
-  it("keeps the current channel query when refresh() is called by the host page", async () => {
-    api.listRecordingFiles.mockResolvedValue(pageResult([segment("1", "2026-12-05T10:00:00Z")]));
-    const wrapper = mount(ChannelBrowseView, { global: { stubs } });
-    await wrapper.get("[data-testid='pick-channel']").trigger("click");
-    await flushPromises();
+  it("左侧设备树与播放区直接相连，共用一张闭合边框卡片", () => {
+    const rootRule = /\.channel-browse\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
+    expect(rootRule).toMatch(/gap:\s*0/);
+    expect(rootRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
+    expect(rootRule).toMatch(/border-radius:\s*12px/);
 
-    (wrapper.vm as unknown as { refresh: () => void }).refresh();
-    await flushPromises();
-
-    expect(api.listRecordingFiles).toHaveBeenCalledTimes(2);
-    expect(api.listRecordingFiles.mock.calls[1][0].channelId).toBe("9");
-  });
-
-  it("左侧设备树用闭合边框面板，播放区与录像段也收在独立边框里", () => {
     const treeRule = /\.channel-browse__tree\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
-    expect(treeRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
-    expect(treeRule).toMatch(/border-radius:\s*12px/);
-    expect(treeRule).not.toMatch(/border-right\s*:/);
+    expect(treeRule).toMatch(/border-right:\s*1px solid var\(--uvp-list-panel-border\)/);
+    expect(treeRule).not.toMatch(/\bborder:\s*1px/);
+    expect(treeRule).not.toMatch(/border-radius/);
 
     const bodyRule = /\.channel-browse__body\s*\{([^}]*)\}/s.exec(source)?.[1] ?? "";
-    expect(bodyRule).toMatch(/border:\s*1px solid var\(--uvp-list-panel-border\)/);
-    expect(bodyRule).toMatch(/border-radius:\s*12px/);
+    expect(bodyRule).not.toMatch(/border:\s*1px/);
+    expect(bodyRule).not.toMatch(/border-radius/);
+  });
+
+  it("不再对外暴露刷新入口（按通道没有顶部刷新按钮）", () => {
+    expect(source).not.toMatch(/defineExpose\(\{\s*refresh/);
   });
 
   it("surfaces query failures instead of an empty list", async () => {

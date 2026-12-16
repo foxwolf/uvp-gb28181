@@ -344,23 +344,21 @@ function restorePosition() {
     pendingResumeAt = null;
   }
 }
-
-/** 供宿主页顶部「刷新」按钮调用：只重拉列表，不打断正在播放的画面。 */
-function refresh() {
-  void loadSegments();
-}
-
-defineExpose({ refresh });
 </script>
 
 <style scoped>
 .channel-browse {
   display: flex;
   flex: 1;
-  gap: 12px;
+  gap: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--uvp-panel-bg);
+  border: 1px solid var(--uvp-list-panel-border);
+  border-radius: 12px;
 }
+
+/* 外层统一一张闭合卡片：左树只留右侧分隔线，不再自带四边框与圆角 */
 .channel-browse__tree {
   display: flex;
   flex: 0 0 280px;
@@ -370,8 +368,7 @@ defineExpose({ refresh });
   min-height: 0;
   overflow: hidden;
   background: var(--uvp-list-panel-bg);
-  border: 1px solid var(--uvp-list-panel-border);
-  border-radius: 12px;
+  border-right: 1px solid var(--uvp-list-panel-border);
 }
 .channel-browse__body {
   display: grid;
@@ -381,8 +378,6 @@ defineExpose({ refresh });
   min-height: 0;
   overflow: hidden;
   background: var(--uvp-panel-bg);
-  border: 1px solid var(--uvp-list-panel-border);
-  border-radius: 12px;
 }
 .player-column {
   display: flex;

@@ -497,6 +497,8 @@ describe("CloudRecordings", () => {
 
     expect(wrapper.get("[data-testid='channel-tab']").attributes("aria-pressed")).toBe("true");
     expect(wrapper.find("[data-testid='channel-browse']").exists()).toBe(true);
+    // 按通道是手动查询节奏，顶部「刷新」按钮在该视图下不展示。
+    expect(wrapper.find("[data-testid='recording-refresh']").exists()).toBe(false);
     // 切到按通道后不再预拉全量表：那条查询只在「录像文件」视图发。
     expect(wrapper.find("[data-testid='recording-table']").exists()).toBe(false);
   });

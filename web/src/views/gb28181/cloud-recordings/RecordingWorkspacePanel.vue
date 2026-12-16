@@ -88,6 +88,7 @@
               对账
             </a-button>
             <a-button
+              v-if="activeView !== 'channel'"
               class="uvp-page-action-btn uvp-refresh-btn"
               data-testid="recording-refresh"
               :loading="loading || activeLoading"
@@ -351,7 +352,7 @@
 
         <!-- 按通道浏览：自己按通道 + 时段查询，不参与下面这张全量表的自动刷新节奏 -->
         <template v-else-if="activeView === 'channel'">
-          <ChannelBrowseView ref="channelBrowse" />
+          <ChannelBrowseView />
         </template>
 
         <template v-else-if="activeView === 'active'">
@@ -522,7 +523,6 @@ const options = reactive<RecordingOptions>({ channels: [], devices: [], nodes: [
 const activeRecordings = ref<ActiveRecording[]>([]);
 const reconciliations = ref<RecordingReconciliation[]>([]);
 const activeView = ref<RecordingWorkspaceView>(props.mode === "tasks" ? "active" : "files");
-const channelBrowse = ref<{ refresh: () => void } | null>(null);
 const runtimeControl = ref<{ refresh: () => void } | null>(null);
 const loading = ref(false);
 const activeLoading = ref(false);
@@ -764,9 +764,10 @@ function resetFilters() {
 function refreshCurrent() {
   if (!props.active || !canView.value) return;
   resetAutoRefreshCountdown();
+  // 按通道视图是「选通道 + 时段查询」的手动节奏，没有顶部刷新按钮，也不吃自动刷新。
+  if (activeView.value === "channel") return;
   if (activeView.value === "active") void loadActive();
   else if (activeView.value === "runtime") runtimeControl.value?.refresh();
-  else if (activeView.value === "channel") channelBrowse.value?.refresh();
   else void loadFiles();
   if (activeView.value === "files") void loadReconciliationStates();
 }
