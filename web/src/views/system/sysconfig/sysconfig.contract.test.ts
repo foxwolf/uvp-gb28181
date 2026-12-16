@@ -6,12 +6,21 @@ const sysconfigSource = readFileSync(resolve(process.cwd(), "src/views/system/sy
 
 describe("系统配置日志清理页签", () => {
   it("提供六类保留天数输入并从真实系统配置路由定位到该页签", () => {
-    expect(sysconfigSource).toContain('key="logCleanup" title="日志清理"');
+    expect(sysconfigSource).toContain('key: "logCleanup", title: "日志清理"');
     expect(sysconfigSource).toContain("route.query.tab === logCleanupPageRoute.query.tab");
     expect(sysconfigSource).toContain("logCleanupPageRoute");
     expect(sysconfigSource.match(/key: "\w+RetentionDays"/g)).toHaveLength(6);
     expect(sysconfigSource).toContain(':min="1"');
     expect(sysconfigSource).toContain(':max="365"');
+  });
+
+  it("页签与保存按钮在独立工具条上，内容只保留内容卡片、不再套外层容器", () => {
+    expect(sysconfigSource).not.toContain("snow-fill-inner");
+    expect(sysconfigSource).not.toContain("<a-tabs");
+    expect(sysconfigSource).toContain('class="sysconfig-toolbar"');
+    expect(sysconfigSource).toContain('class="sysconfig-tabs"');
+    expect(sysconfigSource.match(/role="tab"/g)).toHaveLength(1);
+    expect(sysconfigSource).toContain('data-tab-panel="logCleanup"');
   });
 
   it("提交失败时展示后端原因，不会用成功提示覆盖热应用错误", () => {
