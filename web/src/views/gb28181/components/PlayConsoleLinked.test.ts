@@ -6258,6 +6258,80 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
+  it("巡航同步:待验证轨迹即使本地有乐观点位也要补发详情查询", async () => {
+    // 刚创建的轨迹 detail_json 里带 stops(平台提交的乐观值),parseCruiseDetail 能解析出
+    // points,但 source 仍是 reconcile-pending。只按 points===null 筛选会跳过它,点“同步”
+    // 只发列表查询、不发 CruiseTrackQuery → 永远停在「未验证」。
+    const success = vi.spyOn(Message, "success");
+    api.getPtzOperation.mockResolvedValue(operationResponse("accepted", "any-op", null));
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    api.listCruiseTracks.mockClear();
+    api.getCruiseTrack.mockClear();
+    api.getCruiseTrack.mockResolvedValue({
+      code: 0,
+      message: "",
+      data: { track: {}, freshness: "fresh", refreshOperationId: "cruise-detail-1" }
+    });
+    api.listCruiseTracks
+      .mockResolvedValueOnce({
+        code: 0,
+        message: "",
+        data: {
+          list: [
+            {
+              trackId: 1,
+              name: "车间巡检",
+              enabled: null,
+              detail: { source: "reconcile-pending", stops: [{ presetId: 2 }] }
+            }
+          ],
+          freshness: "stale",
+          refreshOperationId: "cruise-sync-op"
+        }
+      })
+      .mockResolvedValueOnce({
+        code: 0,
+        message: "",
+        data: {
+          list: [
+            {
+              trackId: 1,
+              name: "车间巡检",
+              enabled: null,
+              detail: { source: "reconcile-pending", stops: [{ presetId: 2 }] }
+            }
+          ],
+          freshness: "fresh"
+        }
+      })
+      .mockResolvedValueOnce({
+        code: 0,
+        message: "",
+        data: {
+          list: [
+            {
+              trackId: 1,
+              name: "车间巡检",
+              enabled: null,
+              detail: { trackId: 1, name: "车间巡检", sumNum: 1, cruisePoints: [{ presetIndex: 4, stayTime: 30, speed: 128 }] }
+            }
+          ],
+          freshness: "fresh"
+        }
+      });
+
+    await wrapper.get("[data-testid='cruise-sync-btn']").trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    expect(api.getCruiseTrack).toHaveBeenCalledWith(channel.id, 1, true);
+    expect(wrapper.get("[data-testid='cruise-tile-tooltip-1']").attributes("content")).toContain("预置位 4");
+    expect(wrapper.get("[data-testid='cruise-sync-btn']").text()).toContain("已同步");
+    expect(success).toHaveBeenCalledWith("巡航轨迹同步成功");
+    wrapper.unmount();
+  });
+
   it("设备不答时收敛为「同步失败」,并把原因写进悬浮提示", async () => {
     const error = vi.spyOn(Message, "error");
     vi.useFakeTimers();

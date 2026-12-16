@@ -665,6 +665,19 @@ func queryOperationCanStillRespond(operation gbmodels.GbPTZOperation, now time.T
 	}
 }
 
+func cruiseDetailPending(detailJSON string) bool {
+	if strings.TrimSpace(detailJSON) == "" {
+		return false
+	}
+	var detail struct {
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(detailJSON), &detail); err != nil {
+		return false
+	}
+	return detail.Source == "reconcile-pending" || detail.Source == "optimistic-pending"
+}
+
 func upsertCruiseTrack(db *gorm.DB, operation gbmodels.GbPTZOperation, item manscdp.CruiseTrack, body []byte, now time.Time, includePoints bool) error {
 	detailPayload := map[string]interface{}{"trackId": item.ID, "name": item.Name}
 	if includePoints {
@@ -695,7 +708,25 @@ func upsertCruiseTrack(db *gorm.DB, operation gbmodels.GbPTZOperation, item mans
 	// 原来在 `item.Enabled == nil` 时**默认 true** 再落库 —— 那是在替设备编状态:
 	// 平台创建时乐观写 false、对账一跑就自己翻成 true,前端还拿它渲染 tile。
 	// 现在设备没报就保持库里原值(新行落 NULL = "设备未上报")。
-	updateColumns := []string{"device_id", "raw_summary", "updated_at"}
+	// ⛔ 列表查询只证明轨迹存在，不含点位内容；它不能把待对账标记提前清掉。
+	// 库里已有行的 raw_summary 仍是 reconcile-pending 时保留原值，等详情应答
+	// (includePoints=true)带来真实点位再把 detail_json 与 raw_summary 一起替换，
+	// 否则 openapi 路径会在详情未确认前就把乐观点位当成设备已观测缓存。
+	preservePendingSummary := false
+	if !includePoints {
+		var existing gbmodels.GbPTZCruiseTrack
+		result := db.Where("channel_id = ? AND track_id = ?", operation.ChannelID, item.ID).Limit(1).Find(&existing)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected > 0 && (existing.RawSummary == "reconcile-pending" || cruiseDetailPending(existing.DetailJSON)) {
+			preservePendingSummary = true
+		}
+	}
+	updateColumns := []string{"device_id", "updated_at"}
+	if !preservePendingSummary {
+		updateColumns = append(updateColumns, "raw_summary")
+	}
 	if item.Enabled != nil {
 		updateColumns = append(updateColumns, "enabled")
 	}

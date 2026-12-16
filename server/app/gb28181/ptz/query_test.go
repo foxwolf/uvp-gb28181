@@ -642,6 +642,11 @@ func TestServiceOnPTZMessage_CruiseReconcileKeepsPlatformTrackClickable(t *testi
 		`</SN><DeviceID>C</DeviceID><SumNum>1</SumNum><CruiseTrackList Num="1"><CruiseTrack><Number>1</Number><Name>巡航 1</Name></CruiseTrack></CruiseTrackList></Response>`)
 	require.NoError(t, svc.OnPTZMessage(context.Background(), "D", "reply", "2", listBody))
 
+	var listConfirmed gbmodels.GbPTZCruiseTrack
+	require.NoError(t, db.Where("channel_id = ? AND track_id = ?", 1, 1).First(&listConfirmed).Error)
+	require.Equal(t, "reconcile-pending", listConfirmed.RawSummary, "列表只确认轨迹存在、不含点位内容，待对账标记不能提前清掉")
+	require.Contains(t, listConfirmed.DetailJSON, `"source":"reconcile-pending"`, "列表确认不得把乐观点位替换或去掉待对账标记")
+
 	// ② 详情对账:点位链落库(前端据此解除「未验证」),但同样不得碰 enabled
 	detailOp, err := svc.Refresh(context.Background(), testTarget(), QueryCruiseTrack, 1, "reconcile-cruise-detail")
 	require.NoError(t, err)
@@ -658,6 +663,7 @@ func TestServiceOnPTZMessage_CruiseReconcileKeepsPlatformTrackClickable(t *testi
 	require.Contains(t, track.DetailJSON, `"cruisePoints"`, "详情对账要把点位链抓回来")
 	require.Contains(t, track.DetailJSON, `"presetIndex":2`)
 	require.NotContains(t, track.DetailJSON, "reconcile-pending", "设备已确认,待对账标记该被真实详情替换")
+	require.NotEqual(t, "reconcile-pending", track.RawSummary, "详情对账成功后 raw_summary 也要脱离待对账状态")
 }
 
 func TestServiceOnPTZMessage_CruisePartialListPreservesUnreturnedTracks(t *testing.T) {

@@ -1234,7 +1234,12 @@ async function syncCruises() {
     await loadCruises(channelId, token, false);
     if (token !== sessionToken || props.channel?.id !== channelId) return;
 
-    const needDetail = cruiseTracks.value.filter(track => track.points === null).slice(0, CRUISE_DETAIL_SYNC_MAX);
+    // ⛔ `points === null` 不够:刚创建的待验证轨迹在 detail_json 里带着客户端提交的
+    //    `stops`,解析后 points 非空,但那是平台乐观值不是设备回传。不同样补发详情
+    //    查询的话,旧轨迹点同步永远停在「未验证」。pending 的轨迹必须重新问设备。
+    const needDetail = cruiseTracks.value
+      .filter(track => track.points === null || track.pending)
+      .slice(0, CRUISE_DETAIL_SYNC_MAX);
     if (needDetail.length > 0) {
       const operationIds = (await Promise.all(needDetail.map(track => requestCruiseDetail(channelId, track.id)))).filter(
         operationId => operationId !== ""
