@@ -317,6 +317,7 @@ var recordingSvc *gbrecording.Service
 var recordingRepo *gbrecording.GormRepo
 var recordingReconciler *gbrecording.Reconciler
 var recordingCatalogScheduler *gbrecording.CatalogReconcileScheduler
+var recordingCatalogCleanup *gbrecording.CatalogCleanupScheduler
 var recordingCatalogService *gbrecording.CatalogService
 var recordingPlanEngine *recordingplan.Engine
 var recordingPlanLeases *play.SourceLeaseRegistry
@@ -1832,6 +1833,16 @@ func setupRecordingRuntime(cfg gbconfig.Config) {
 		},
 	})
 	recordingCatalogService = catalogService
+	if cfg.Recording.CatalogCleanupIntervalSec > 0 {
+		cleanupInterval := time.Duration(cfg.Recording.CatalogCleanupIntervalSec) * time.Second
+		recordingCatalogCleanup = gbrecording.NewCatalogCleanupScheduler(catalogService, cleanupInterval)
+		recordingCatalogCleanup.Start(context.Background())
+		app.ZapLog.Info("GB28181 云端录像保留期清理已启动",
+			zap.String("event", "gb28181.lifecycle.recording_catalog_cleanup_started"),
+			zap.Duration("interval", cleanupInterval))
+	} else {
+		app.ZapLog.Info("GB28181 云端录像保留期清理未启用(catalog_cleanup_interval_sec=0)")
+	}
 	gbroutes.SetCloudRecordingCatalogService(catalogService)
 	app.ZapLog.Info("GB28181 云端录像目录对账已装配", zap.String("event", "gb28181.lifecycle.recording_catalog_assembled"), zap.Duration("interval", catalogInterval))
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
@@ -51,6 +52,9 @@ type CatalogQueryRepository interface {
 	DeleteCatalogFile(context.Context, uint64) error
 	ListActiveCatalogSessions(context.Context, []uint, bool) ([]ActiveCatalogSession, error)
 	ListCatalogReconcileStates(context.Context) ([]models.GbRecordingReconcileState, error)
+	// 保留期清理：按 id 游标粗筛可能已到期的云端录像，以及计划里最短的保存天数。
+	ListCatalogFilesForRetention(context.Context, time.Time, uint64, int) ([]models.GbRecordingFile, error)
+	MinChannelRetentionDays(context.Context) (int, error)
 }
 
 type CatalogServiceConfig struct {
@@ -88,6 +92,8 @@ type CatalogService struct {
 	downloads        *DownloadRegistry
 	retentionDays    func() int
 	lookupRetention  func(ctx context.Context, channelIDs []uint) (map[uint]int, error)
+	// cleanupMu 保证同一时刻只有一轮保留期清理在跑（定时任务与手动触发撞车时后者直接跳过）。
+	cleanupMu sync.Mutex
 }
 
 type FileDTOPage struct {
@@ -187,35 +193,43 @@ func (s *CatalogService) DeleteFile(ctx context.Context, userID uint, fileID uin
 	if err != nil {
 		return result, err
 	}
-	if file.MissingAt == nil {
-		if s.newFileClient == nil {
-			return result, ErrCatalogAccessUnavailable
-		}
-		n, ok := s.nodes.Get(file.NodeID)
-		if !ok {
-			return result, ErrCatalogNodeMissing
-		}
-		if n.State == node.StateOffline {
-			return result, ErrCatalogNodeOffline
-		}
-		period, ok := recordingFilePeriod(file)
-		if !ok {
-			return result, zlm.ErrRecordingPathInvalid
-		}
-		if err := s.newFileClient(n).DeleteMP4RecordFile(ctx, file.VHost, file.App, file.Stream, period, file.FileName); err != nil {
-			// ZLM 明确回报"文件已不在"时按幂等删除处理：目标状态已达成，
-			// 必须把目录索引一起清掉，否则这条记录永远删不掉（重复点击只会继续报错）。
-			// 其它失败仍然保留索引，物理文件还在就不该丢索引。
-			if !errors.Is(err, zlm.ErrRecordingNotFound) {
-				return result, err
-			}
-		}
-	}
-	if err := s.repo.DeleteCatalogFile(ctx, file.ID); err != nil {
+	if err := s.deleteCatalogFileRecord(ctx, file); err != nil {
 		return result, err
 	}
 	result.Deleted = true
 	return result, nil
+}
+
+// deleteCatalogFileRecord 删除一条录像的物理文件与台账索引（手动删除与保留期
+// 清理共用同一条路径：谁都不该绕过 ZLM 直接把物理文件留在节点盘上）。
+//
+//   - 已被对账标记缺失（MissingAt != nil）的文件不再请求节点，只清索引；
+//   - ZLM 明确回报"文件已不在"时按幂等删除处理，索引一起清掉，否则这条记录
+//     永远删不掉（重复点击只会继续报错）；
+//   - 其它失败保留索引，物理文件还在就不该丢索引，留给下一轮重试。
+func (s *CatalogService) deleteCatalogFileRecord(ctx context.Context, file *models.GbRecordingFile) error {
+	if file.MissingAt == nil {
+		if s.newFileClient == nil {
+			return ErrCatalogAccessUnavailable
+		}
+		n, ok := s.nodes.Get(file.NodeID)
+		if !ok {
+			return ErrCatalogNodeMissing
+		}
+		if n.State == node.StateOffline {
+			return ErrCatalogNodeOffline
+		}
+		period, ok := recordingFilePeriod(file)
+		if !ok {
+			return zlm.ErrRecordingPathInvalid
+		}
+		if err := s.newFileClient(n).DeleteMP4RecordFile(ctx, file.VHost, file.App, file.Stream, period, file.FileName); err != nil {
+			if !errors.Is(err, zlm.ErrRecordingNotFound) {
+				return err
+			}
+		}
+	}
+	return s.repo.DeleteCatalogFile(ctx, file.ID)
 }
 
 func (s *CatalogService) DeleteFiles(ctx context.Context, userID uint, fileIDs []uint64) DeleteBatchResult {

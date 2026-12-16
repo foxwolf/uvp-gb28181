@@ -965,7 +965,9 @@ type RecordingConfig struct {
 	CatalogReconcileIntervalSec int
 	CatalogPeriodicLookbackDays int
 	CatalogManualLookbackDays   int
-	CapabilityKeyEnv            string
+	// CatalogCleanupIntervalSec 云端录像保留期清理周期（秒），<=0 不启用定时清理。
+	CatalogCleanupIntervalSec int
+	CapabilityKeyEnv          string
 }
 
 // SIPConfig SIP 服务配置
@@ -1087,6 +1089,7 @@ func loadFrom(c valueSource) (Config, error) {
 			CatalogReconcileIntervalSec: intValue(c, "gb28181.recording.catalog_reconcile_interval_sec", 6*60*60),
 			CatalogPeriodicLookbackDays: intValue(c, "gb28181.recording.catalog_periodic_lookback_days", 2),
 			CatalogManualLookbackDays:   intValue(c, "gb28181.recording.catalog_manual_lookback_days", 7),
+			CatalogCleanupIntervalSec:   intValue(c, "gb28181.recording.catalog_cleanup_interval_sec", 10*60),
 			CapabilityKeyEnv:            stringValue(c, "gb28181.recording.capability_key_env", "UVP_CLOUD_RECORDING_CAPABILITY_KEY"),
 		},
 		RecordQuery: RecordQueryConfig{

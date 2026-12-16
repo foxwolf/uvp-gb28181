@@ -133,6 +133,48 @@ func (r *GormRepo) DeleteCatalogFile(ctx context.Context, id uint64) error {
 	return nil
 }
 
+// ListCatalogFilesForRetention 按 id 游标批量取「可能已过保存期」的云端录像，
+// 供保留期清理粗筛用。
+//
+// 粗筛条件刻意只比较开始时间 / 发现时间，不做日期加减（跨 MySQL / PostgreSQL /
+// SQL Server / 达梦 / SQLite 的日期函数写法不统一）：真正是否到期由调用方按
+// 每条录像的生效保存天数（含录像时长）精确判断。范围与云端录像台账一致：
+// 排除 channel_id=0 的录像缓存分片（它们归 recordcache 自己的保留期清理管）。
+func (r *GormRepo) ListCatalogFilesForRetention(ctx context.Context, cutoff time.Time, afterID uint64, limit int) ([]models.GbRecordingFile, error) {
+	if r == nil || r.db == nil {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = CatalogCleanupBatchSize
+	}
+	rows := make([]models.GbRecordingFile, 0, limit)
+	err := r.db.WithContext(ctx).Model(&models.GbRecordingFile{}).
+		Where("id > ?", afterID).
+		Where("(channel_id <> 0 OR owner_type = ?)", models.RecordingOwnerPushIngest).
+		Where("((start_time IS NOT NULL AND start_time <= ?) OR (start_time IS NULL AND discovered_at <= ?))", cutoff, cutoff).
+		Order("id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+// MinChannelRetentionDays 返回所有录像计划里单独设置的保存天数最小值；
+// 没有计划单独设置时返回 0。粗筛必须用「最短生效保存天数」：计划可以把保存
+// 天数设得比全局默认更短，用全局值粗筛会把那些更早该清的录像漏掉。
+func (r *GormRepo) MinChannelRetentionDays(ctx context.Context) (int, error) {
+	if r == nil || r.db == nil {
+		return 0, nil
+	}
+	var minDays *int
+	if err := r.db.WithContext(ctx).Model(&models.GbRecordingPlan{}).
+		Where("retention_days > 0").
+		Select("MIN(retention_days)").Scan(&minDays).Error; err != nil {
+		return 0, err
+	}
+	if minDays == nil || *minDays <= 0 {
+		return 0, nil
+	}
+	return *minDays, nil
+}
+
 func (r *GormRepo) ListActiveCatalogSessions(ctx context.Context, allowedDeptIDs []uint, fullAccess bool) ([]ActiveCatalogSession, error) {
 	query := r.db.WithContext(ctx).
 		Table("gb_recording_session AS recording_session").

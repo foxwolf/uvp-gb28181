@@ -75,6 +75,7 @@ type sipShutdownSnapshot struct {
 
 	recordingReconciler       *gbrecording.Reconciler
 	recordingCatalogScheduler *gbrecording.CatalogReconcileScheduler
+	recordingCatalogCleanup   *gbrecording.CatalogCleanupScheduler
 	recordingCatalogService   *gbrecording.CatalogService
 	talkService               *gbtalk.Service
 	talkCleanupWorker         *gbtalk.CleanupWorker
@@ -166,6 +167,7 @@ func captureSIPShutdownSnapshot() sipShutdownSnapshot {
 		positionPruneCancel:     positionHistoryPruneCancel, positionPruneDone: positionHistoryPruneDone,
 		streamProbeCancel:   streamProbeWorkerCancel,
 		recordingReconciler: recordingReconciler, recordingCatalogScheduler: recordingCatalogScheduler,
+		recordingCatalogCleanup: recordingCatalogCleanup,
 		recordingCatalogService: recordingCatalogService, talkService: talkSvc,
 		talkCleanupWorker: talkCleanupWorker, background: sipGenerationBackground,
 	}
@@ -591,6 +593,9 @@ func stopRecordingSnapshot(ctx context.Context, r sipShutdownSnapshot) error {
 	gbroutes.SetRecordingPlanStreamObserver(nil)
 	executors.SetRecordingPlanRuntime(nil)
 	gbroutes.SetRecordingPlanSourceLeaseChecker(nil)
+	if r.recordingCatalogCleanup != nil {
+		stopErr = errors.Join(stopErr, shutdownComponentError("recording.catalog_cleanup", r.recordingCatalogCleanup.Stop()))
+	}
 	if r.recordingCatalogService != nil {
 		r.recordingCatalogService.CloseDownloads()
 	}
@@ -692,7 +697,7 @@ func clearSIPShutdownGlobals() {
 	positionHistoryPruneCancel, positionHistoryPruneDone = nil, nil
 	streamProbeWorkerCancel = nil
 	recordingSvc, recordingRepo = nil, nil
-	recordingReconciler, recordingCatalogScheduler, recordingCatalogService = nil, nil, nil
+	recordingReconciler, recordingCatalogScheduler, recordingCatalogCleanup, recordingCatalogService = nil, nil, nil, nil
 	recordingPlanEngine, recordingPlanLeases = nil, nil
 	talkSvc, talkRepo, talkCleanupWorker = nil, nil, nil
 	sipGenerationBackground = nil
