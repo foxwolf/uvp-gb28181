@@ -3,6 +3,7 @@ package sipclient
 import (
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,7 +12,12 @@ import (
 	"github.com/emiago/sipgo/sip"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
+	"uvplatform.com/uvp-gb28181/app/global/app"
 )
+
+const defaultUserAgent = "UVP-GB28181"
+
+var productVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$`)
 
 type Identity struct {
 	UpstreamServerID  string
@@ -80,7 +86,7 @@ func NewRequestFactory(identity Identity) (*RequestFactory, error) {
 	}
 	identity.UserAgent = strings.TrimSpace(identity.UserAgent)
 	if identity.UserAgent == "" {
-		identity.UserAgent = "UVP-GB28181"
+		identity.UserAgent = defaultUserAgent
 	}
 	transport := strings.ToUpper(strings.TrimSpace(identity.Transport))
 	if !validGBID(identity.UpstreamServerID) || !validGBID(identity.LocalDeviceID) {
@@ -206,13 +212,19 @@ func (f *RequestFactory) SetProfile(profile protocol.Version) error {
 }
 
 func (f *RequestFactory) userAgent() string {
+	agent := f.identity.UserAgent
 	if f.identity.UserAgentProvider != nil {
 		value := strings.TrimSpace(f.identity.UserAgentProvider())
 		if value != "" && !strings.ContainsAny(value, "\r\n\x00") {
-			return value
+			agent = value
 		}
 	}
-	return f.identity.UserAgent
+	// 仅在发包时给默认标识追加版本，避免把旧版本写回配置或覆盖定制标识。
+	version := strings.TrimSpace(app.AppVersion.Version)
+	if agent == defaultUserAgent && productVersionPattern.MatchString(version) {
+		return agent + "/" + version
+	}
+	return agent
 }
 
 func validGBID(value string) bool {

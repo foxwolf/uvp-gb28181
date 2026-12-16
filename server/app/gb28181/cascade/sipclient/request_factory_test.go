@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
+	"uvplatform.com/uvp-gb28181/app/global/app"
 )
 
 func TestRequestFactoryKeepsPlatformIdentitiesIsolated(t *testing.T) {
@@ -64,6 +65,34 @@ func TestRequestFactoryRejectsInvalidIdentity(t *testing.T) {
 	for i, identity := range cases {
 		if _, err := NewRequestFactory(identity); err == nil {
 			t.Fatalf("case %d must fail", i)
+		}
+	}
+}
+
+func TestRequestFactoryVersionsDefaultUserAgent(t *testing.T) {
+	previous := app.AppVersion
+	t.Cleanup(func() { app.AppVersion = previous })
+	configured := "UVP-GB28181"
+	factory := mustFactory(t, Identity{
+		UpstreamServerID: "34020000002000000001", UpstreamDomain: "3402000000", Host: "192.0.2.10", Port: 5060,
+		LocalDeviceID: "34020000001320000001", LocalDomain: "3402000000", LocalIP: "192.0.2.20", LocalPort: 5061,
+		Transport: "UDP", Profile: protocol.Version2022, UserAgentProvider: func() string { return configured },
+	})
+	for _, tc := range []struct{ version, agent, want string }{
+		{"1.2.0", "UVP-GB28181", "UVP-GB28181/1.2.0"},
+		{"1.3.0-rc.2", "", "UVP-GB28181/1.3.0-rc.2"},
+		{"1.2.0", "RegionalGateway/1.0", "RegionalGateway/1.0"},
+		{"", "UVP-GB28181", "UVP-GB28181"},
+		{"1.2.0\r\nVia: injected", "UVP-GB28181", "UVP-GB28181"},
+	} {
+		app.AppVersion.Version, configured = tc.version, tc.agent
+		register, err := factory.BuildRegister(3600, "register")
+		require.NoError(t, err)
+		heartbeat, err := factory.BuildMessage([]byte("<Notify><CmdType>Keepalive</CmdType></Notify>"), "heartbeat")
+		require.NoError(t, err)
+		for _, request := range []*sip.Request{register, heartbeat} {
+			require.Equal(t, tc.want, request.GetHeader("User-Agent").Value())
+			require.Equal(t, "3.0", request.GetHeader("X-GB-Ver").Value())
 		}
 	}
 }
