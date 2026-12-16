@@ -197,8 +197,9 @@ let unmounted = false;
  *
  * ⛔ 不能只绑 `loading`：静默刷新不置 loading（否则会盖遮罩），手动刷新的请求
  *    在内网又常常几十毫秒就回来 —— 按钮要么永远不动、要么只闪一下就停。
- * ⭐ 与设备列表（`DirectoryPanel`）同一套：`refreshing` 只驱动图标转圈，
- *    「用户主动点刷新」额外保底 `REFRESH_MIN_SPIN_MS` 的可见时长。
+ * ⭐ 与设备列表（`DirectoryPanel`）同一套：`refreshing` 只驱动图标转圈；
+ *    定时静默刷新也算一次真实刷新，同样保底 `REFRESH_MIN_SPIN_MS` 的可见时长，
+ *    否则每 10 秒那一轮请求太快，按钮一闪而过等于看不到任何动画。
  */
 const REFRESH_MIN_SPIN_MS = 600;
 const refreshing = ref(false);
@@ -817,7 +818,7 @@ async function refresh(silent = false) {
     return;
   }
   refreshInFlight = true;
-  beginRefreshSpin(silent ? 0 : REFRESH_MIN_SPIN_MS);
+  beginRefreshSpin(REFRESH_MIN_SPIN_MS);
   try {
     await loadRoot(view.value, true, silent);
   } finally {
@@ -1975,7 +1976,11 @@ defineExpose({ openFavoriteDialogForChannels });
   border-top: 1px solid var(--uvp-panel-border);
 }
 .spin {
-  animation: source-tree-spin 0.9s linear infinite;
+  transform-origin: center;
+
+  /* 0.7s 一圈：配合刷新时最短 600ms 的可见时长，至少能看出「转了将近一整圈」。
+     0.9s 那种慢转会让人以为动画卡住了。 */
+  animation: source-tree-spin 0.7s linear infinite;
 }
 
 @keyframes source-tree-spin {

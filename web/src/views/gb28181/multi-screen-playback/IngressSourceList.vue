@@ -242,7 +242,8 @@ onMounted(() => {
   // 只在页签激活期间（组件挂载期）轮询：切走就卸载，定时器一起清掉。
   pollTimer = window.setInterval(() => {
     if (loading.value) return;
-    void load({ silent: true });
+    // 静默轮询同样保底可见时长，否则内网几十毫秒就返回，刷新按钮闪一下等于没动。
+    void load({ silent: true, minVisibleMs: REFRESH_MIN_SPIN_MS });
   }, POLL_MS);
 });
 

@@ -856,6 +856,10 @@ describe("ChannelSourceTree", () => {
     await flushPromises();
     expect(wrapper.get('[data-node-key="department:device:1"]').attributes("aria-expanded")).toBe("true");
     expect(wrapper.find('[data-node-key="department:device:1:channel:11"]').exists()).toBe(true);
+    // 静默刷新也要把转圈保底保持 600ms，否则每 10 秒一轮的请求一闪而过看不到动画。
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("true");
+    await vi.advanceTimersByTimeAsync(600);
+    await flushPromises();
     expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("false");
     wrapper.unmount();
   });

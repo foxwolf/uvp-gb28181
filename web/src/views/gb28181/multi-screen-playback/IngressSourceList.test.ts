@@ -259,6 +259,11 @@ describe("ingress source list", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(pullApi.listPullProxies).toHaveBeenCalledTimes(2);
       expect(wrapper.get(".ingress-source-row .ingress-status-dot").classes()).toContain("online");
+      // 静默轮询也要让宿主标题行的刷新按钮转够 600ms
+      expect(wrapper.emitted("stats")?.at(-1)?.[0]).toMatchObject({ refreshing: true });
+      await vi.advanceTimersByTimeAsync(600);
+      await flushPromises();
+      expect(wrapper.emitted("stats")?.at(-1)?.[0]).toMatchObject({ refreshing: false });
 
       // 卸载（切走页签）后必须停表，否则会一直问 ZLM
       wrapper.unmount();
