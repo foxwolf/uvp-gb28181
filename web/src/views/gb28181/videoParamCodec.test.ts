@@ -20,6 +20,7 @@ import {
   videoBitRateText,
   videoFormatCodecToken,
   videoParamEmptyText,
+  videoParamPayloadItems,
   videoFormatText,
   videoParamReconcileText,
   videoParamReconcileTone,
@@ -178,6 +179,33 @@ describe("逐格校验的报错定位", () => {
 
   it("0 号主码流是合法的", () => {
     expect(validateVideoParamItems([item({ streamNumber: 0 })])).toBeNull();
+  });
+});
+
+describe("下发取值归一（禁用格 = 不发）", () => {
+  // ⛔ 界面在 VBR 下只是把码率格禁用，旧值还留在输入框里（截图事故：CBR 2000 切 VBR
+  //    后点下发必报「VBR 不应填码率」，且禁用格清不掉 ⇒ 永远发不出去）。
+  //    「禁用」必须在归一后成为「不发」：校验与提交都看归一后的取值。
+  it("VBR 保留旧码率 → 归一为 null，且整批校验通过", () => {
+    const [payload] = videoParamPayloadItems([item({ bitRateType: "2", videoBitRate: "2000" })]);
+    expect(payload?.videoBitRate).toBeNull();
+    expect(payload?.bitRateType).toBe("2");
+    expect(validateVideoParamItems(videoParamPayloadItems([item({ bitRateType: "2", videoBitRate: "2000" })]))).toBeNull();
+  });
+
+  it("CBR 的码率原样保留；CBR 缺码率仍被校验拦下（不被归一掩盖）", () => {
+    const [kept] = videoParamPayloadItems([item({ bitRateType: "1", videoBitRate: "2048" })]);
+    expect(kept?.videoBitRate).toBe("2048");
+    const [empty] = videoParamPayloadItems([item({ bitRateType: "1", videoBitRate: null })]);
+    expect(empty?.videoBitRate).toBeNull();
+    expect(validateVideoParamItems([empty!])).toContain("必须填码率");
+  });
+
+  it("其余字段原样带出，不修改调用方传入的对象", () => {
+    const source = item({ bitRateType: "2", videoBitRate: "2000" });
+    const [payload] = videoParamPayloadItems([source]);
+    expect(payload).toMatchObject({ videoFormat: "2", resolution: "5", frameRate: "25" });
+    expect(source.videoBitRate).toBe("2000");
   });
 });
 

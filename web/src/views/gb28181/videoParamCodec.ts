@@ -271,6 +271,20 @@ export function validateVideoParamItems(items: VideoParamCodecItem[]): string | 
   return null;
 }
 
+/**
+ * 草稿 → 真正下发/校验的取值：非 CBR 时 `VideoBitRate` 不参与下发。
+ *
+ * ⛔ 界面在 VBR 下只是把码率格**禁用**，旧值还留在输入框里（切回 CBR 时接着用）
+ * ⇒ 「禁用」必须在这里落成「不发」。校验与提交都以本函数的产物为准，
+ * 否则禁用格里的残留旧值会触发「VBR 不应填码率」并把下发入口锁死。
+ */
+export function videoParamPayloadItems(items: VideoParamCodecItem[]): VideoParamCodecItem[] {
+  return items.map(item => ({
+    ...item,
+    videoBitRate: videoBitRateRequired(item.bitRateType) ? (item.videoBitRate ?? null) : null
+  }));
+}
+
 // ---- 目录属性 StreamNumberList ----
 
 /**

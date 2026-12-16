@@ -52,6 +52,7 @@ import {
   parseStreamNumberList,
   validateVideoParamItems,
   videoParamEmptyText,
+  videoParamPayloadItems,
   type VideoParamCodecItem
 } from "../videoParamCodec";
 import {
@@ -913,7 +914,10 @@ function scheduleVideoPoll() {
 
 async function applyVideoParams() {
   if (!props.channelId) return;
-  const invalid = validateVideoParamItems(videoDraft.value);
+  // ⛔ 用下发取值做校验与提交（VBR 下码率格被禁用、残留旧值，但「禁用」=「不发」）：
+  //    拿草稿原文校验会让刚切到 VBR 的表单必然报「不应填码率」，下发入口被锁死。
+  const items: ApplyVideoParamItem[] = videoParamPayloadItems(videoDraft.value);
+  const invalid = validateVideoParamItems(items);
   if (invalid) {
     videoError.value = invalid;
     return;
@@ -921,14 +925,6 @@ async function applyVideoParams() {
   videoApplying.value = true;
   videoError.value = "";
   try {
-    const items: ApplyVideoParamItem[] = videoDraft.value.map(row => ({
-      streamNumber: row.streamNumber,
-      videoFormat: row.videoFormat,
-      resolution: row.resolution,
-      frameRate: row.frameRate,
-      bitRateType: row.bitRateType,
-      videoBitRate: row.videoBitRate
-    }));
     const response = await applyChannelVideoParams(props.channelId, items, `device-config-${Date.now()}`);
     if (response.code !== 0 || !response.data) throw new Error(response.message || "下发失败");
     if (response.data.reconcilePending) scheduleVideoPoll();

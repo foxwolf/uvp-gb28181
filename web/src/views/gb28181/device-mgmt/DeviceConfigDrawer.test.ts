@@ -467,6 +467,32 @@ describe("DeviceConfigDrawer 设备配置中心", () => {
     expect(badge.attributes("title")).toContain("可变码率（VBR）");
   });
 
+  it("CBR 切 VBR 后可直接下发：禁用格里的旧码率不带出去，也不拦校验", async () => {
+    api.applyChannelVideoParams.mockResolvedValue({
+      code: 0,
+      message: "ok",
+      data: { action: "apply-video-param", reconcilePending: false }
+    });
+    const wrapper = mountDrawer();
+    await flushPromises();
+
+    // 回读是 CBR + 2000；切到 VBR 后码率格禁用，但输入框里还留着 2000（清不掉）
+    await wrapper.find("[data-testid='dcg-bit-rate-type-0-2']").trigger("click");
+    await flushPromises();
+    const bitRateInput = wrapper.find("[data-testid='dcg-bit-rate-0'] input.cfg-slider-input").element as HTMLInputElement;
+    expect(bitRateInput.value).toBe("2000");
+    expect(bitRateInput.disabled).toBe(true);
+
+    await wrapper.find("[data-testid='dcg-apply']").trigger("click");
+    await flushPromises();
+
+    // ⛔ 不能报「VBR 不应填码率」：那一格已被禁用，语义就是不发
+    expect(wrapper.find("[data-testid='dcg-error']").exists()).toBe(false);
+    expect(api.applyChannelVideoParams).toHaveBeenCalledTimes(1);
+    const items = api.applyChannelVideoParams.mock.calls[0]![1] as Array<Record<string, unknown>>;
+    expect(items[0]).toMatchObject({ streamNumber: 0, bitRateType: "2", videoBitRate: null });
+  });
+
   it("来源徽标按格判定：设备给了值标「设备」，没给标「缺省」", async () => {
     api.getChannelVideoParams.mockResolvedValue(
       readOk([videoParamRow({ resolution: "", frameRate: "25", bitRateType: "1", videoBitRate: "2000" })])
