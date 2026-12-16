@@ -14,7 +14,10 @@ const api = vi.hoisted(() => ({
   getChannelDeviceConfigs: vi.fn(),
   applyChannelDeviceConfigs: vi.fn(),
   createDeviceSnapshotSession: vi.fn(),
-  getDeviceSnapshotSession: vi.fn()
+  getDeviceSnapshotSession: vi.fn(),
+  controlDevice: vi.fn(),
+  getDeviceStatus: vi.fn(),
+  getPtzOperation: vi.fn()
 }));
 vi.mock("@/api/gb28181", () => api);
 
@@ -29,17 +32,25 @@ function mountWorkspace(props = {}, stubs = {}) {
       channelOptions: [{ value: 1, label: "后置摄像头", online: true }],
       canRead: true,
       canApply: true,
+      canControl: true,
       canSnapshot: true,
       canFormat: true,
       ...props
     },
-    global: { plugins: [createPinia(), router], stubs: { DeviceStatusFactsPanel: true, StorageCardStatusPanel: true, ...stubs } }
+    global: {
+      plugins: [createPinia(), router],
+      stubs: { DeviceControlPanel: true, DeviceStatusFactsPanel: true, StorageCardStatusPanel: true, ...stubs }
+    }
   });
 }
 
 describe("通道配置工作区", () => {
   beforeEach(() => {
     vi.stubGlobal("ref", ref);
+    api.getDeviceStatus.mockReset().mockResolvedValue({
+      code: 0,
+      data: { state: { recordState: "off", guardState: "disarmed" } }
+    });
     api.getChannelDeviceConfigs.mockReset().mockResolvedValue({
       code: 0,
       data: { list: [{ configType: "BasicParam", payload: { name: "原名称" } }], reconcile: { state: "read_ok" } }
@@ -54,13 +65,13 @@ describe("通道配置工作区", () => {
     expect(groups.map(group => group.findAll("button").map(button => button.get("span").text()))).toEqual([
       ["录像计划", "图像抓拍"],
       ["报警录像"],
-      ["基本参数", "设备状态", "存储卡管理"]
+      ["基本参数", "设备控制", "设备状态", "存储卡管理"]
     ]);
-    for (const key of ["record-plan", "snapshot", "alarm-record", "basic", "status", "storage"]) {
+    for (const key of ["record-plan", "snapshot", "alarm-record", "basic", "control", "status", "storage"]) {
       await wrapper.get(`[data-testid='channel-nav-${key}']`).trigger("click");
       const heading = wrapper.get(".channel-workspace-heading");
       expect(heading.get(".channel-workspace-scope").text()).toBe(key === "basic" ? "设备级回读 · 通道级下发" : "通道级");
-      const config = !["snapshot", "status", "storage"].includes(key);
+      const config = !["snapshot", "status", "storage", "control"].includes(key);
       expect(heading.find("p").exists()).toBe(!config);
       expect(heading.find("button").exists()).toBe(config);
       if (key === "status") expect(heading.text()).toContain("报警");
@@ -129,7 +140,7 @@ describe("通道配置工作区", () => {
   it("只有一套功能导航，切换后保留配置草稿", async () => {
     const wrapper = mountWorkspace();
     await flushPromises();
-    expect(wrapper.findAll(".channel-workspace-link")).toHaveLength(6);
+    expect(wrapper.findAll(".channel-workspace-link")).toHaveLength(7);
     await wrapper.get("[data-testid='channel-nav-basic']").trigger("click");
     await wrapper.get("[data-testid='dcg-field-name'] input").setValue("新的名称");
     await wrapper.get("[data-testid='channel-nav-status']").trigger("click");
@@ -213,6 +224,24 @@ describe("通道配置工作区", () => {
     expect(api.getChannelDeviceConfigs).not.toHaveBeenCalled();
     expect(await (wrapper.vm as any).beforeLeave()).toBe(true);
     wrapper.unmount();
+  });
+
+  it("设备控制页按 device:control 权限放行，宿主统一通道选择器，无权限时导航置灰不挂载面板", async () => {
+    const wrapper = mountWorkspace({ canRead: false, canApply: false, canSnapshot: false, canControl: true });
+    await flushPromises();
+    expect(wrapper.get("[data-testid='channel-nav-control']").attributes("aria-current")).toBe("page");
+    expect(wrapper.get("[data-testid='channel-nav-record-plan']").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("[data-testid='channel-nav-snapshot']").attributes("disabled")).toBeDefined();
+    const panel = wrapper.getComponent({ name: "DeviceControlPanel" });
+    expect(panel.props()).toMatchObject({ channelId: 1, active: true, canControl: true, showPicker: false });
+    wrapper.unmount();
+
+    const denied = mountWorkspace({ canRead: true, canControl: false });
+    await flushPromises();
+    expect(denied.get("[data-testid='channel-nav-control']").attributes("disabled")).toBeDefined();
+    await denied.get("[data-testid='channel-nav-control']").trigger("click");
+    expect(denied.findComponent({ name: "DeviceControlPanel" }).exists()).toBe(false);
+    denied.unmount();
   });
 
   /**

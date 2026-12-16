@@ -5810,6 +5810,7 @@ onUnmounted(() => {
           :channel-options="channelOperationOptions"
           :can-read="canViewDeviceFacts"
           :can-apply="canControlChannelConfig"
+          :can-control="canControlDevice"
           :can-snapshot="canSnapshotDevice"
           :can-format="canFormatStorageCard"
         />

@@ -32,7 +32,13 @@ describe("通道配置入口契约", () => {
     expect(workspace).not.toContain('key: "video-param"');
     expect(workspace).not.toContain('key: "picture"');
     expect(workspace).not.toContain('key: "osd"');
-    expect(workspace).not.toContain("DeviceControlPanel");
+    // 设备控制（录制 / 布撤防 / 报警复位）2026-12-16 起回到通道配置工作区「设备管理」分组，
+    // 宿主统一通道选择器，权限仍按 device:control 单独放行。
+    expect(workspace).toContain('import DeviceControlPanel from "./DeviceControlPanel.vue"');
+    expect(workspace).toContain("<DeviceControlPanel");
+    expect(workspace).toContain('key: "control"');
+    expect(workspace).toContain(':can-control="canControl"');
+    expect(source).toContain(':can-control="canControlDevice"');
     expect(source).not.toContain("channel-config-tabs");
   });
 

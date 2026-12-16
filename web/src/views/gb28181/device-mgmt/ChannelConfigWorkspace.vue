@@ -12,9 +12,11 @@ import {
   LockKeyhole,
   RefreshCw,
   Settings2,
+  ShieldCheck,
   Siren
 } from "@lucide/vue";
 import DeviceConfigDrawer from "./DeviceConfigDrawer.vue";
+import DeviceControlPanel from "./DeviceControlPanel.vue";
 import DeviceStatusFactsPanel from "./DeviceStatusFactsPanel.vue";
 import SnapshotConfigPanel from "./SnapshotConfigPanel.vue";
 import StorageCardStatusPanel from "./StorageCardStatusPanel.vue";
@@ -28,6 +30,7 @@ const props = defineProps<{
   channelOptions: FactChannelOption[];
   canRead: boolean;
   canApply: boolean;
+  canControl: boolean;
   canSnapshot: boolean;
   canFormat: boolean;
 }>();
@@ -49,6 +52,12 @@ const sections = [
     label: "设备管理",
     items: [
       { key: "basic", label: "基本参数", icon: Settings2 },
+      {
+        key: "control",
+        label: "设备控制",
+        icon: ShieldCheck,
+        description: "向设备下发录制、布防/撤防与报警复位命令，结果以设备应答为准。"
+      },
       { key: "status", label: "设备状态", icon: Activity, description: "录像状态按当前通道查询，报警状态由所属设备返回。" },
       { key: "storage", label: "存储卡管理", icon: HardDrive, description: "查询存储容量与运行状态，按需维护存储卡。" }
     ]
@@ -56,12 +65,15 @@ const sections = [
 ];
 const selectedKey = defineModel<string>("activeKey");
 const activeKey = computed(
-  () => selectedKey.value ?? (props.canRead ? "record-plan" : props.canSnapshot ? "snapshot" : "status")
+  () =>
+    selectedKey.value ??
+    (props.canRead ? "record-plan" : props.canSnapshot ? "snapshot" : props.canControl ? "control" : "status")
 );
 const activeItem = computed(() => sections.flatMap(section => section.items).find(item => item.key === activeKey.value)!);
 const isConfig = computed(() => CONFIG_GROUPS.includes(activeKey.value));
 const configKey = ref("record-plan");
 const snapshotVisited = ref(false);
+const controlVisited = ref(false);
 const drawer = ref<InstanceType<typeof DeviceConfigDrawer> | null>(null);
 const storageHint = ref<string>("");
 // 仅抓拍接口对接入版本有硬性要求，其他配置仍以各自的回读结果为准。
@@ -74,12 +86,19 @@ const hints = computed<Record<string, string>>(() => ({
   storage: storageHint.value,
   snapshot: snapshotUnavailable.value ? "不支持" : ""
 }));
+/** 各功能页的读/写权限码不同：抓拍看 snapshot，设备控制看 control，其余看读权限（ptz:view）。 */
+function isNavDisabled(key: string) {
+  if (key === "snapshot") return !props.canSnapshot;
+  if (key === "control") return !props.canControl;
+  return !props.canRead;
+}
 const hintIcons: Record<string, typeof Clock3> = { 超时: Clock3, 不支持: CircleSlash, 未装卡: HardDrive, 只读: LockKeyhole };
 watch(
   activeKey,
   key => {
     if (CONFIG_GROUPS.includes(key)) configKey.value = key;
     if (key === "snapshot") snapshotVisited.value = true;
+    if (key === "control") controlVisited.value = true;
   },
   { immediate: true }
 );
@@ -138,7 +157,7 @@ defineExpose({ beforeLeave, dirtyCount, busy });
           class="channel-workspace-link"
           :class="{ 'is-active': activeKey === item.key }"
           :aria-current="activeKey === item.key ? 'page' : undefined"
-          :disabled="item.key === 'snapshot' ? !canSnapshot : !canRead"
+          :disabled="isNavDisabled(item.key)"
           :data-testid="`channel-nav-${item.key}`"
           @click="selectedKey = item.key"
         >
@@ -228,6 +247,15 @@ defineExpose({ beforeLeave, dirtyCount, busy });
           :show-picker="false"
           :can-snapshot="canSnapshot"
           @version-unsupported="snapshotRejected = true"
+        />
+        <DeviceControlPanel
+          v-if="controlVisited && canControl"
+          v-show="activeKey === 'control'"
+          :channel-id="channelId"
+          :channel-options="channelOptions"
+          :active="activeKey === 'control'"
+          :can-control="canControl"
+          :show-picker="false"
         />
         <DeviceStatusFactsPanel
           v-if="activeKey === 'status' && canRead"

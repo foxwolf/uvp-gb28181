@@ -155,7 +155,7 @@ describe("device detail drawer segments", () => {
     expect(source).toContain("const channelOperationOptions = computed");
     expect(source).toContain("openChannelOperations(record)");
     const workspace = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/ChannelConfigWorkspace.vue"), "utf8");
-    for (const name of ["SnapshotConfigPanel", "DeviceStatusFactsPanel", "StorageCardStatusPanel"]) {
+    for (const name of ["DeviceControlPanel", "SnapshotConfigPanel", "DeviceStatusFactsPanel", "StorageCardStatusPanel"]) {
       expect(workspace).toContain(`<${name}`);
       const panel = readFileSync(resolve(process.cwd(), `src/views/gb28181/device-mgmt/${name}.vue`), "utf8");
       expect(panel, name).toContain("showPicker?: boolean;");
