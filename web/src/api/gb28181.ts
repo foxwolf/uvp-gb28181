@@ -1769,8 +1769,16 @@ export const getPtzOperation = (channelId: number, operationId: string) =>
     silentRequestConfig
   );
 
+export interface PtzPreciseStatusResult {
+  state: Record<string, unknown> | null;
+  freshness: string;
+  /** refresh=true 时服务端发起的 SIP 查询，前端据此轮询 operation 直到终态并重读。 */
+  refreshOperationId?: string | null;
+  refreshError?: string | null;
+}
+
 export const getPtzPreciseStatus = (channelId: number, refresh = false) =>
-  http.request<BaseResult<{ state: Record<string, unknown> | null; freshness: string }>>(
+  http.request<BaseResult<PtzPreciseStatusResult>>(
     "get",
     baseUrlApi(`gb28181/device-mgmt/channel/${channelId}/ptz/precise-status`),
     { params: refresh ? { refresh: true } : undefined }

@@ -3422,12 +3422,40 @@ async function refreshHomePosition() {
   }
 }
 
+const preciseReading = ref(false);
+let preciseReadSeq = 0;
+
+/**
+ * 读取当前位置(精准姿态)。
+ *
+ * ⛔ 回读是**两段式**的:`?refresh=true` 只是把查询发给设备,HTTP 返回里是查询前的
+ * 缓存 + `refreshOperationId`。设备应答异步落库后才能读到新值 —— 只发不等的话,
+ * 第一次点只能读到空/旧缓存,必须再点一次才看到新姿态。
+ */
 async function readPreciseStatus() {
-  if (!canViewPtz.value || !props.channel) return;
+  if (!canViewPtz.value || !props.channel || preciseReading.value) return;
+  const channelId = props.channel.id;
+  const token = sessionToken;
+  const seq = ++preciseReadSeq;
+  preciseReading.value = true;
   try {
-    const response = await getPtzPreciseStatus(props.channel.id, true);
-    if (response.code !== 0) throw new Error(response.message || "读取当前位置失败");
-    const state = response.data?.state;
+    const response = await getPtzPreciseStatus(channelId, true);
+    if (token !== sessionToken || props.channel?.id !== channelId) return;
+    if (response.code !== 0 || !response.data) {
+      throw new Error(response.message || "读取当前位置失败");
+    }
+    let state = response.data.state;
+    if (response.data.refreshOperationId) {
+      const outcome = await waitPTZOperationSettled(channelId, token, response.data.refreshOperationId);
+      if (outcome === "stale") return;
+      if (outcome === "settled") {
+        // 设备已应答落库,再读一次不带 refresh 的缓存拿到新姿态。
+        const reread = await getPtzPreciseStatus(channelId, false);
+        if (token !== sessionToken || props.channel?.id !== channelId) return;
+        if (reread.code === 0 && reread.data) state = reread.data.state;
+      }
+    }
+    if (token !== sessionToken || props.channel?.id !== channelId) return;
     if (!state) {
       Message.info("已下发查询，设备状态尚未回传");
       return;
@@ -3436,7 +3464,10 @@ async function readPreciseStatus() {
     if (state.tilt != null) preciseTilt.value = Number(state.tilt);
     if (state.zoom != null) preciseZoom.value = Number(state.zoom);
   } catch (error: any) {
+    if (token !== sessionToken || props.channel?.id !== channelId) return;
     Message.error(error?.message || "读取当前位置失败");
+  } finally {
+    if (seq === preciseReadSeq) preciseReading.value = false;
   }
 }
 
@@ -5362,6 +5393,8 @@ function handleVisibilityChange() {
 watch(
   [() => props.visible, () => channelContextKey(), () => props.openSeq],
   ([visible]) => {
+    preciseReadSeq += 1;
+    preciseReading.value = false;
     if (visible && (props.channel || isPullMode.value)) {
       void loadDefaultPtzSpeed();
       void startSession();
@@ -5438,6 +5471,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
   preciseZoom,
   sendPrecise,
   readPreciseStatus,
+  preciseReading,
   canControlDevice,
   wiperCanSend,
   wiperState,

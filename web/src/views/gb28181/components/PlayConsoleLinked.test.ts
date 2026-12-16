@@ -3560,6 +3560,37 @@ describe("PlayConsoleLinked 双区联动", () => {
     wrapper.unmount();
   });
 
+  it("读取当前位置是两段式：点一次等到设备应答后重读并回填姿态", async () => {
+    const info = vi.spyOn(Message, "info").mockImplementation(() => {});
+    api.getPtzPreciseStatus
+      .mockResolvedValueOnce({
+        code: 0,
+        message: "",
+        data: { state: null, freshness: "unknown", refreshOperationId: "precise-read-op" }
+      })
+      .mockResolvedValueOnce({
+        code: 0,
+        message: "",
+        data: { state: { pan: 123.4, tilt: -5, zoom: 2.5 }, freshness: "fresh" }
+      });
+    api.getPtzOperation.mockResolvedValueOnce(operationResponse("accepted", "precise-read-op", null));
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    await wrapper.get("[data-testid='linked-tab-ptz']").trigger("click");
+    await wrapper.get("[data-testid='ptz-mode-precise']").trigger("click");
+    await wrapper.get("[aria-label='读取当前位置']").trigger("click");
+    await flushPromises();
+
+    expect(api.getPtzPreciseStatus).toHaveBeenNthCalledWith(1, channel.id, true);
+    expect(api.getPtzOperation).toHaveBeenCalledWith(channel.id, "precise-read-op");
+    expect(api.getPtzPreciseStatus).toHaveBeenNthCalledWith(2, channel.id, false);
+    expect(info).not.toHaveBeenCalled();
+    expect((wrapper.get("input.axis-num[aria-label='Pan 水平角']").element as HTMLInputElement).value).toBe("123.4");
+    expect((wrapper.get("input.axis-num[aria-label='Tilt 俯仰角']").element as HTMLInputElement).value).toBe("-5");
+    expect((wrapper.get("input.axis-num[aria-label='Zoom 变倍']").element as HTMLInputElement).value).toBe("2.5");
+    wrapper.unmount();
+  });
+
   it("3D 定位使用画面拖框换算后的真实坐标", async () => {
     const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
     await flushPromises();

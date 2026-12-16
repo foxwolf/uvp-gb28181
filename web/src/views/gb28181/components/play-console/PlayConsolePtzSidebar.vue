@@ -53,6 +53,7 @@ const {
   preciseZoom,
   sendPrecise,
   readPreciseStatus,
+  preciseReading,
   canControlDevice,
   wiperCanSend,
   wiperState,
@@ -433,9 +434,10 @@ const {
           html-type="button"
           class="btn-ghost sm is-fetch"
           aria-label="读取当前位置"
+          :disabled="preciseReading"
           @click="readPreciseStatus"
         >
-          <Navigation :size="13" />读取当前位置
+          <Loader2 v-if="preciseReading" :size="13" class="spin" /><Navigation v-else :size="13" />读取当前位置
         </a-button>
       </div>
       <!-- 请求关键帧：高级控制下的一次性流操作。 -->
