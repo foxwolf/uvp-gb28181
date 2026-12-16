@@ -397,6 +397,7 @@ describe("ServiceConfig edit mode", () => {
     expect(wrapper.find(".service-config-shell").exists()).toBe(false);
     const tabs = wrapper.findAll(".service-config-tabs button[role='tab']");
     expect(tabs.map(tab => tab.text())).toEqual(["国标相关", "播放相关", "国标级联", "设备校时"]);
+    expect(tabs.every(tab => tab.find("svg").exists())).toBe(true);
     expect(tabs[0].classes()).toContain("is-active");
     await tabs[1].trigger("click");
     expect(tabs[1].classes()).toContain("is-active");

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Message } from "@arco-design/web-vue";
-import { Check, RotateCcw } from "lucide-vue-next";
+import { Check, Clock, MonitorPlay, Network, RadioTower, RotateCcw } from "lucide-vue-next";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
@@ -48,10 +48,10 @@ const channelTypeFilterOptions = [
 ];
 /** 页签定义：切换条与「推拉流管理」同款（系统侧栏下的下划线页签）。 */
 const serviceConfigTabs = [
-  { key: "gb", title: "国标相关" },
-  { key: "playback", title: "播放相关" },
-  { key: "cascade", title: "国标级联" },
-  { key: "time-sync", title: "设备校时" }
+  { key: "gb", title: "国标相关", icon: RadioTower },
+  { key: "playback", title: "播放相关", icon: MonitorPlay },
+  { key: "cascade", title: "国标级联", icon: Network },
+  { key: "time-sync", title: "设备校时", icon: Clock }
 ] as const;
 const activeTab = ref("gb");
 const draft = reactive(createStaticServiceConfigDraft());
@@ -825,7 +825,8 @@ onUnmounted(() => {
           :class="{ 'is-active': activeTab === tab.key }"
           @click="activeTab = tab.key"
         >
-          {{ tab.title }}
+          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          <span>{{ tab.title }}</span>
         </button>
       </nav>
       <div class="service-config-tabs__actions">
@@ -1544,6 +1545,15 @@ onUnmounted(() => {
   cursor: pointer;
   background: transparent;
   border: 0;
+}
+
+.service-config-tabs button > svg {
+  flex: none;
+  opacity: 0.85;
+}
+
+.service-config-tabs button.is-active > svg {
+  opacity: 1;
 }
 
 .service-config-tabs button:hover {
