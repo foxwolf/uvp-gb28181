@@ -785,6 +785,129 @@ describe("ChannelSourceTree", () => {
     wrapper.unmount();
   });
 
+  it("keeps nested department branches mounted while the automatic refresh is still in flight", async () => {
+    api.listDirectoryTree.mockResolvedValue({
+      code: 0,
+      data: {
+        list: [
+          {
+            key: "department:dept:1",
+            name: "研发部",
+            type: "department",
+            depth: 0,
+            count: 1,
+            onlineCount: 1,
+            children: [
+              {
+                key: "department:dept:2",
+                name: "前端组",
+                type: "department",
+                depth: 1,
+                count: 1,
+                onlineCount: 1,
+                children: [
+                  {
+                    key: "department:device:1",
+                    name: "一号设备",
+                    type: "device",
+                    depth: 2,
+                    count: 1,
+                    onlineCount: 1,
+                    device: { id: 1, deviceId: "device-1", name: "一号设备", alias: "", online: true, deviceType: "nvr" }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    });
+
+    vi.useFakeTimers();
+    const wrapper = mountTree({ view: "department" });
+    await flushPromises();
+    await wrapper.get('[data-node-key="department:dept:1"] .twist-button').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-node-key="department:dept:2"] .twist-button').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-node-key="department:device:1"] .twist-button').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-node-key="department:device:1:channel:11"]').exists()).toBe(true);
+
+    // 刷新时把设备的通道请求挂住：整轮刷新还没回来，展开的分支必须原样留在 DOM 里。
+    let release: ((value: any) => void) | undefined;
+    api.listChannels.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+
+    expect(wrapper.get('[data-node-key="department:dept:1"]').attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get('[data-node-key="department:dept:2"]').attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get('[data-node-key="department:device:1"]').attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('[data-node-key="department:device:1:channel:11"]').exists()).toBe(true);
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("true");
+
+    release?.({ code: 0, data: { list: [channel] } });
+    await flushPromises();
+    expect(wrapper.get('[data-node-key="department:device:1"]').attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('[data-node-key="department:device:1:channel:11"]').exists()).toBe(true);
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("false");
+    wrapper.unmount();
+  });
+
+  it("keeps the refresh button spinning for a minimum time on manual refresh", async () => {
+    vi.useFakeTimers();
+    const wrapper = mountTree();
+    await flushPromises();
+
+    let release: ((value: any) => void) | undefined;
+    api.listDevices.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    await wrapper.get("button.tree-refresh").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("true");
+    expect(wrapper.get("button.tree-refresh svg").classes()).toContain("spin");
+
+    release?.({
+      code: 0,
+      data: { list: [{ ...device(1, "device-1", "一号设备") }], total: 120, onlineTotal: 1, offlineTotal: 119 }
+    });
+    await flushPromises();
+    // 请求已经结束，但 600ms 的保底可见时长还没走完。
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("true");
+
+    await vi.advanceTimersByTimeAsync(600);
+    await flushPromises();
+    expect(wrapper.get("button.tree-refresh").attributes("aria-busy")).toBe("false");
+    expect(wrapper.get("button.tree-refresh svg").classes()).not.toContain("spin");
+    wrapper.unmount();
+  });
+
+  it("spins the refresh button while the stream list is refreshing", async () => {
+    const wrapper = mountTree(
+      {
+        showStreams: true,
+        streamsStats: { online: 1, offline: 0, hasFilters: false, filtersOpen: false, refreshing: true }
+      },
+      { streams: `<div data-test="streams-body" />` }
+    );
+    await flushPromises();
+    await wrapper.get("[data-test=source-view-streams]").trigger("click");
+
+    expect(wrapper.get(".tree-refresh").attributes("aria-busy")).toBe("true");
+    expect(wrapper.get(".tree-refresh svg").classes()).toContain("spin");
+    wrapper.unmount();
+  });
+
   it("queries business channels with directory and resource filters", async () => {
     const wrapper = mountTree();
     await flushPromises();

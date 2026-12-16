@@ -36,8 +36,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   select: [stream: IngressStreamSource];
-  /** 统计与筛选状态回传给宿主 —— 顶部标题行的统计条和漏斗按钮要用（位置由宿主决定）。 */
-  stats: [stats: { online: number; offline: number; hasFilters: boolean; filtersOpen: boolean }];
+  /** 统计与筛选状态回传给宿主 —— 顶部标题行的统计条、漏斗按钮和刷新转圈要用。 */
+  stats: [stats: { online: number; offline: number; hasFilters: boolean; filtersOpen: boolean; refreshing: boolean }];
 }>();
 
 /** 单页上限（后端 MaxPageSize = 100）；超过就再取一页，最多 200 路。 */
@@ -49,7 +49,41 @@ const PAGE_ROWS = 50;
 const POLL_MS = 10_000;
 
 const loading = ref(false);
-/** 防并发用的在飞标记，不驱动界面 —— 静默刷新时不该让按钮转圈。 */
+/** 刷新按钮转圈状态：含 10 秒静默轮询与手动刷新，不驱动遮罩。 */
+const REFRESH_MIN_SPIN_MS = 600;
+const refreshing = ref(false);
+let activeSpinners = 0;
+let refreshVisibleUntil = 0;
+let refreshHideTimer: number | null = null;
+function beginSpin(minVisibleMs = 0) {
+  activeSpinners += 1;
+  refreshing.value = true;
+  if (refreshHideTimer !== null) {
+    window.clearTimeout(refreshHideTimer);
+    refreshHideTimer = null;
+  }
+  if (minVisibleMs > 0) {
+    refreshVisibleUntil = Math.max(refreshVisibleUntil, Date.now() + minVisibleMs);
+  }
+}
+function endSpin() {
+  activeSpinners = Math.max(0, activeSpinners - 1);
+  if (activeSpinners > 0) return;
+  const remaining = refreshVisibleUntil - Date.now();
+  if (remaining <= 0) {
+    refreshVisibleUntil = 0;
+    refreshing.value = false;
+    return;
+  }
+  refreshHideTimer = window.setTimeout(() => {
+    refreshHideTimer = null;
+    if (activeSpinners === 0 && Date.now() >= refreshVisibleUntil) {
+      refreshVisibleUntil = 0;
+      refreshing.value = false;
+    }
+  }, remaining);
+}
+/** 防并发用的在飞标记，本身不驱动界面 —— 转圈由 `refreshing` 统一驱动。 */
 let inFlight = false;
 /** 手动刷新撞上轮询时排队一次，否则用户点了按钮看着像没反应。 */
 let pendingManualRefresh = false;
@@ -99,13 +133,14 @@ function toggleFilters() {
 
 // 统计条画在宿主的标题行里，数据这边一变就回传；`immediate` 保证首屏标题行不是空的。
 watch(
-  [onlineCount, offlineCount, hasFilters, filtersOpen],
+  [onlineCount, offlineCount, hasFilters, filtersOpen, refreshing],
   () => {
     emit("stats", {
       online: onlineCount.value,
       offline: offlineCount.value,
       hasFilters: hasFilters.value,
-      filtersOpen: filtersOpen.value
+      filtersOpen: filtersOpen.value,
+      refreshing: refreshing.value
     });
   },
   { immediate: true }
@@ -127,10 +162,11 @@ async function loadAllPages<T>(
   return { list: collected, truncated };
 }
 
-async function load(options: { silent?: boolean } = {}) {
+async function load(options: { silent?: boolean; minVisibleMs?: number } = {}) {
   if (inFlight) return;
   const silent = options.silent === true;
   inFlight = true;
+  beginSpin(options.minVisibleMs ?? 0);
   if (!silent) {
     loading.value = true;
     loadError.value = "";
@@ -166,9 +202,10 @@ async function load(options: { silent?: boolean } = {}) {
   } finally {
     inFlight = false;
     if (!silent) loading.value = false;
+    endSpin();
     if (pendingManualRefresh) {
       pendingManualRefresh = false;
-      void load();
+      void load({ minVisibleMs: REFRESH_MIN_SPIN_MS });
     }
   }
 }
@@ -178,7 +215,7 @@ function refresh() {
     pendingManualRefresh = true;
     return;
   }
-  void load();
+  void load({ minVisibleMs: REFRESH_MIN_SPIN_MS });
 }
 
 function choose(row: IngressStreamSource) {
@@ -213,6 +250,10 @@ onUnmounted(() => {
   if (pollTimer !== null) {
     window.clearInterval(pollTimer);
     pollTimer = null;
+  }
+  if (refreshHideTimer !== null) {
+    window.clearTimeout(refreshHideTimer);
+    refreshHideTimer = null;
   }
   pendingManualRefresh = false;
 });

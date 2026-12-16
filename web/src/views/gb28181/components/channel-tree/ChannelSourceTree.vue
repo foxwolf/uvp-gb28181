@@ -121,7 +121,13 @@ const props = defineProps<{
    * 统计条和漏斗按钮要跟其它页签一样待在**顶部标题行**（`tree-head`），但那份数据住在
    * 宿主渲染的流列表里，所以由列表通过 `stats` 事件回传、宿主再喂进来。
    */
-  streamsStats?: { online: number; offline: number; hasFilters: boolean; filtersOpen: boolean };
+  streamsStats?: {
+    online: number;
+    offline: number;
+    hasFilters: boolean;
+    filtersOpen: boolean;
+    refreshing?: boolean;
+  };
 }>();
 
 const emit = defineEmits<{
@@ -138,7 +144,9 @@ const emit = defineEmits<{
 }>();
 
 const canViewDevices = computed(() => hasPermission("gb28181:device:view"));
-const streamStats = computed(() => props.streamsStats ?? { online: 0, offline: 0, hasFilters: false, filtersOpen: false });
+const streamStats = computed(
+  () => props.streamsStats ?? { online: 0, offline: 0, hasFilters: false, filtersOpen: false, refreshing: false }
+);
 const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorite:manage"));
 const view = ref<SourceView>(
   props.view === "favorites" && !canManageFavorites.value ? "administrative" : props.view || readPreference()
@@ -184,6 +192,52 @@ let refreshTimer: number | null = null;
 let deviceSearchTimer: number | null = null;
 let refreshInFlight = false;
 let unmounted = false;
+/**
+ * 刷新按钮的动态效果开关（含 10 秒静默刷新）。
+ *
+ * ⛔ 不能只绑 `loading`：静默刷新不置 loading（否则会盖遮罩），手动刷新的请求
+ *    在内网又常常几十毫秒就回来 —— 按钮要么永远不动、要么只闪一下就停。
+ * ⭐ 与设备列表（`DirectoryPanel`）同一套：`refreshing` 只驱动图标转圈，
+ *    「用户主动点刷新」额外保底 `REFRESH_MIN_SPIN_MS` 的可见时长。
+ */
+const REFRESH_MIN_SPIN_MS = 600;
+const refreshing = ref(false);
+let activeRefreshSpinners = 0;
+let refreshVisibleUntil = 0;
+let refreshHideTimer: number | null = null;
+
+function beginRefreshSpin(minVisibleMs = 0) {
+  activeRefreshSpinners += 1;
+  refreshing.value = true;
+  if (refreshHideTimer !== null) {
+    window.clearTimeout(refreshHideTimer);
+    refreshHideTimer = null;
+  }
+  if (minVisibleMs > 0) {
+    refreshVisibleUntil = Math.max(refreshVisibleUntil, Date.now() + minVisibleMs);
+  }
+}
+
+function endRefreshSpin() {
+  activeRefreshSpinners = Math.max(0, activeRefreshSpinners - 1);
+  if (activeRefreshSpinners > 0) return;
+  const remaining = refreshVisibleUntil - Date.now();
+  if (remaining <= 0) {
+    refreshVisibleUntil = 0;
+    refreshing.value = false;
+    return;
+  }
+  refreshHideTimer = window.setTimeout(() => {
+    refreshHideTimer = null;
+    if (activeRefreshSpinners === 0 && Date.now() >= refreshVisibleUntil) {
+      refreshVisibleUntil = 0;
+      refreshing.value = false;
+    }
+  }, remaining);
+}
+const refreshSpinning = computed(
+  () => loading.value || refreshing.value || (streamsActive.value && streamStats.value.refreshing === true)
+);
 
 const allViewOptions: Array<{ value: SourceView; label: string; icon: Component }> = [
   { value: "devices", label: "设备树", icon: Cctv },
@@ -355,7 +409,7 @@ async function loadFavorites() {
     favoriteGroups.value = [];
   }
   const nextNodes = favoriteGroups.value.map(favoriteGroupNode);
-  trees.value.favorites = preserveNodeState(nextNodes, trees.value.favorites);
+  trees.value.favorites = await hydrateRefreshedNodes(nextNodes, trees.value.favorites);
   loaded.value.favorites = true;
 }
 
@@ -488,30 +542,59 @@ async function loadDeviceList(summaryOnly = false) {
   return response;
 }
 
-function preserveNodeState(nextNodes: SourceTreeNode[], previousNodes: SourceTreeNode[], keepChildren = false) {
+/**
+ * 刷新时重建节点：新节点继承旧节点的展开态与已加载子树，展开分支先重新拉完
+ * 子节点，**整棵树就绪后才一次性写回**。
+ *
+ * ⛔ 不要一边改 `node.children` 一边等网络：展开中的目录/设备只要有一拍子节点
+ *    为空（或被清过），Vue 就会先渲染出「展开但下面没东西」的一帧 —— 10 秒一次
+ *    刷新在行政区划 / 部门目录这种多级树上看起来就是整棵树反复折叠再展开。
+ * ⭐ 折叠着的分支不主动拉网络，保留旧子树；等用户展开时再按需加载。
+ */
+async function hydrateRefreshedNodes(nextNodes: SourceTreeNode[], previousNodes: SourceTreeNode[]): Promise<SourceTreeNode[]> {
   const previousByKey = new Map(previousNodes.map(node => [node.key, node]));
-  return nextNodes.map(node => {
+  const result: SourceTreeNode[] = [];
+  for (const node of nextNodes) {
     const previous = previousByKey.get(node.key);
-    if (!previous) return node;
+    if (!previous) {
+      result.push(node);
+      continue;
+    }
     node.expanded = node.hasChildren && previous.expanded;
-    if (keepChildren) {
-      // 定时静默刷新：先把旧的子节点原样带着，等新数据回来再整块替换。
-      // 原来的做法是当场清空子节点、再异步拉回来，中间那一下子项不在 DOM 里，
-      // 看起来就像「先折叠再展开」。
+    if (!node.hasChildren) {
+      node.loaded = previous.loaded;
+      result.push(node);
+      continue;
+    }
+    if (!node.expanded) {
       node.children = previous.children;
       node.loaded = previous.loaded;
-      return node;
+      result.push(node);
+      continue;
     }
-    if (!node.hasChildren) return node;
-    node.loaded = false;
-    if (node.kind === "device") {
-      node.children = [];
-    } else if (node.kind === "directory") {
-      node.staticChildren = preserveNodeState(node.staticChildren, previous.children);
-      node.children = node.staticChildren;
+    if (node.kind === "favorite-group") {
+      node.children = await hydrateRefreshedNodes(node.staticChildren, previous.children);
+      node.loaded = true;
+      result.push(node);
+      continue;
     }
-    return node;
-  });
+    try {
+      const children = await fetchNodeChildren(node);
+      if (!children) {
+        node.children = previous.children;
+        node.loaded = previous.loaded;
+      } else {
+        node.children = await hydrateRefreshedNodes(children, previous.children);
+        node.loaded = true;
+      }
+    } catch {
+      // 这一支刷新失败就留着上一批子节点，别把用户正在看的树清掉。
+      node.children = previous.children;
+      node.loaded = previous.loaded;
+    }
+    result.push(node);
+  }
+  return result;
 }
 
 async function loadRoot(nextView: SourceView = view.value, force = false, silent = false) {
@@ -544,11 +627,11 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
         return;
       }
       const nextNodes = devices.map(device => deviceNode(device, "root", 0));
-      trees.value.devices = preserveNodeState(nextNodes, trees.value.devices, silent);
+      trees.value.devices = await hydrateRefreshedNodes(nextNodes, trees.value.devices);
     } else {
       const directories = responseList<DirectoryNode>(await listDirectoryTree(nextView, resourceFilter()));
       const nextNodes = directories.map(node => directoryNode(node));
-      trees.value[nextView] = preserveNodeState(nextNodes, trees.value[nextView], silent);
+      trees.value[nextView] = await hydrateRefreshedNodes(nextNodes, trees.value[nextView]);
     }
     loaded.value[nextView] = true;
   } catch (reason: any) {
@@ -724,38 +807,22 @@ function invalidateResourceViews() {
   }
 }
 
-/**
- * 逐个把已经展开的节点重新拉一遍。
- * 顺序是「先拉数据，再整体替换 children」，所以展开的分支在整轮刷新过程中一直有内容，
- * 不会出现「子项先消失、再冒出来」的闪动。
- */
-async function reloadExpandedNodes(nodes: SourceTreeNode[]) {
-  for (const node of nodes) {
-    if (!node.expanded || !node.hasChildren) continue;
-    try {
-      const children = await fetchNodeChildren(node);
-      if (children) {
-        node.children = preserveNodeState(children, node.children);
-        node.loaded = true;
-      }
-    } catch {
-      // 静默刷新失败就留着上一批子节点，别把用户正在看的树清掉。
-      continue;
-    }
-    await reloadExpandedNodes(node.children);
-  }
-}
-
 async function refresh(silent = false) {
   if (view.value === "favorites" ? !canManageFavorites.value : !canViewDevices.value) return;
-  if (refreshInFlight) return;
+  if (refreshInFlight) {
+    if (!silent) {
+      refreshVisibleUntil = Math.max(refreshVisibleUntil, Date.now() + REFRESH_MIN_SPIN_MS);
+      refreshing.value = true;
+    }
+    return;
+  }
   refreshInFlight = true;
+  beginRefreshSpin(silent ? 0 : REFRESH_MIN_SPIN_MS);
   try {
     await loadRoot(view.value, true, silent);
-    if (error.value) return;
-    await reloadExpandedNodes(currentTree.value);
   } finally {
     refreshInFlight = false;
+    endRefreshSpin();
   }
 }
 
@@ -904,6 +971,10 @@ onBeforeUnmount(() => {
   unmounted = true;
   if (refreshTimer) window.clearInterval(refreshTimer);
   cancelDeviceSearch();
+  if (refreshHideTimer !== null) {
+    window.clearTimeout(refreshHideTimer);
+    refreshHideTimer = null;
+  }
 });
 
 defineExpose({ openFavoriteDialogForChannels });
@@ -962,9 +1033,10 @@ defineExpose({ openFavoriteDialogForChannels });
           type="button"
           :aria-label="streamsActive ? '刷新推拉流列表' : '刷新设备树'"
           :title="streamsActive ? '刷新推拉流列表' : '刷新设备树'"
+          :aria-busy="refreshSpinning"
           @click="handleRefresh"
         >
-          <RefreshCw :size="14" :class="{ spin: loading }" />
+          <RefreshCw :size="14" :class="{ spin: refreshSpinning }" />
         </button>
       </div>
     </header>

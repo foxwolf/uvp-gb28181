@@ -87,7 +87,7 @@ const ingressSourceRef = ref<{
 /** 左侧树当前停在「推拉流」页签 —— 「播放全部」的语义随它变。 */
 const streamsTabActive = ref(false);
 /** 流列表回传的统计/筛选状态 —— 画在树的标题行里，跟其它页签同一位置。 */
-const streamStats = ref({ online: 0, offline: 0, hasFilters: false, filtersOpen: false });
+const streamStats = ref({ online: 0, offline: 0, hasFilters: false, filtersOpen: false, refreshing: false });
 const pollingDraft = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingSettings = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingChannels = ref<ChannelVO[]>([]);

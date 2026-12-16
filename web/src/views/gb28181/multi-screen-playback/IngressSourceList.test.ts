@@ -214,6 +214,36 @@ describe("ingress source list", () => {
     expect(wrapper.get(".pagination-stub").text()).toBe("1");
   });
 
+  it("reports refreshing state while a manual refresh is in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mountList();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushPromises();
+      expect(wrapper.emitted("stats")?.at(-1)?.[0]).toMatchObject({ refreshing: false });
+
+      let release: ((value: any) => void) | undefined;
+      pullApi.listPullProxies.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            release = resolve;
+          })
+      );
+      (wrapper.vm as unknown as { refresh: () => void }).refresh();
+      await flushPromises();
+      expect(wrapper.emitted("stats")?.at(-1)?.[0]).toMatchObject({ refreshing: true });
+
+      release?.(page([pullRow()]));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(600);
+      await flushPromises();
+      expect(wrapper.emitted("stats")?.at(-1)?.[0]).toMatchObject({ refreshing: false });
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls every 10 seconds while mounted so a pulled-up stream turns green", async () => {
     vi.useFakeTimers();
     try {
