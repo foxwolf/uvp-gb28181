@@ -385,7 +385,7 @@
                       ><code>{{ record.deviceId }}</code></template
                     ></a-table-column
                   >
-                  <a-table-column title="节点" :width="180"
+                  <a-table-column title="节点" :width="160"
                     ><template #cell="{ record }">{{ record.node.name || `节点 ${record.node.id}` }}</template></a-table-column
                   >
                   <a-table-column title="状态" :width="120"
