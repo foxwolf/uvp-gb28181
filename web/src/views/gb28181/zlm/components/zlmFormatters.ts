@@ -104,11 +104,31 @@ function safeUpstreamRejectionLabel(message: string | undefined): string | null 
   return UPSTREAM_REJECTED_PREFIXES.some(prefix => text.startsWith(prefix)) ? text : null;
 }
 
+// 平台保存配置时的路径校验/目录探针失败会带这两个固定前缀（见后端
+// config_service.go 的 pathValidationPrefix / dirCheckFailurePrefix）。
+// 它们由我们自己的代码拼出、不含上游原始文本，允许展示；只取出标记起的部分，
+// 把 Go 包装的 sentinel 前缀（invalid_config_value:）剥掉。
+const CONFIG_VALIDATION_MARKERS = ["路径配置错误：", "目录检查失败："];
+
+function configValidationLabel(message: string | undefined): string | null {
+  const text = message?.trim();
+  if (!text) return null;
+  for (const marker of CONFIG_VALIDATION_MARKERS) {
+    const index = text.indexOf(marker);
+    if (index >= 0) return text.slice(index);
+  }
+  return null;
+}
+
 export function zlmErrorPresentation(error: unknown): ZLMErrorPresentation {
   const responseMessage = (error as { response?: { data?: { message?: string } } } | null)?.response?.data?.message;
   const responseCode = (error as { response?: { data?: { code?: string } } } | null)?.response?.data?.code;
   if (responseCode === "upstream_rejected") {
     return { label: safeUpstreamRejectionLabel(responseMessage) ?? "源地址拉流失败，请检查地址与凭据", retryable: false };
+  }
+  const configValidation = configValidationLabel(responseMessage);
+  if (configValidation) {
+    return { label: configValidation, retryable: false };
   }
   if (responseMessage?.includes("单端口监听未启用或端口不一致")) {
     return { label: responseMessage, retryable: false };

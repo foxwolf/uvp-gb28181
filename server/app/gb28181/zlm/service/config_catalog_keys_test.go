@@ -100,9 +100,9 @@ func TestConfigCatalogDropsRetiredRecordingKeys(t *testing.T) {
 // TestConfigCatalogRecordingGroupPolicy 锁住「录制与截图」组的可改范围：
 //
 //   - 切片秒数可以热改（ZLM 立即生效，重启也保留）；
-//   - 录像 / 截图目录只读：uvp-setup zlm-record-path 每次启动都会把它们钉回
-//     <安装根>/data/*，且 api.downloadRoot 必须覆盖录像目录 —— 页面改了只有当前
-//     进程有效，重启还原且会打断云端录像下载（2026-12-06 事故同款）。
+//   - 录像 / 截图目录自 2026-12-16 起放开为可热改，但不再是无校验直写：
+//     保存前必须过节点 /index/api/checkDir 探针 + 平台策略（录像目录必须在
+//     downloadRoot 内、不许落在程序目录），见 config_service.prepareStoragePaths。
 func TestConfigCatalogRecordingGroupPolicy(t *testing.T) {
 	items := catalogItems(t)
 
@@ -113,9 +113,8 @@ func TestConfigCatalogRecordingGroupPolicy(t *testing.T) {
 	for _, key := range []string{"protocol.mp4_save_path", "api.snapRoot"} {
 		item, ok := items[key]
 		require.True(t, ok, "缺少 %s", key)
-		require.Equal(t, service.ConfigModeReadOnly, item.Mode,
-			"%s 由部署脚本钉死，改成可下发就是假改（重启还原 + 录像下载 502）", key)
-		require.False(t, item.HotReloadable, key)
+		require.Equal(t, service.ConfigModeHotReload, item.Mode, key)
+		require.True(t, item.HotReloadable, key)
 		require.False(t, item.RestartRequired, key)
 	}
 }

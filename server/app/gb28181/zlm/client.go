@@ -118,6 +118,22 @@ func (c *Client) call(ctx context.Context, api string, params map[string]string,
 }
 
 func (c *Client) callWithClient(ctx context.Context, httpClient *http.Client, api string, params map[string]string, out interface{}) error {
+	_, body, err := c.fetchControl(ctx, httpClient, api, params)
+	if err != nil {
+		return err
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			return fmt.Errorf("ZLM 响应解析失败 %s: %w, bodyLen=%d", api, err, len(body))
+		}
+	}
+	return nil
+}
+
+// fetchControl 发起控制面 GET 请求并返回 HTTP 状态码与响应体。
+// 拆出来是为了让需要看状态码的调用方（如 checkDir 判节点版本是否支持）
+// 复用同一套超时/脱敏/响应体上限逻辑。
+func (c *Client) fetchControl(ctx context.Context, httpClient *http.Client, api string, params map[string]string) (int, []byte, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -129,7 +145,7 @@ func (c *Client) callWithClient(ctx context.Context, httpClient *http.Client, ap
 	reqURL := c.baseURL + "/" + api + "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -142,7 +158,7 @@ func (c *Client) callWithClient(ctx context.Context, httpClient *http.Client, ap
 				secrets = append(secrets, parsedHook.Query().Get("cap"))
 			}
 		}
-		return fmt.Errorf("ZLM 请求失败 %s: %w", api, redactedTransportError{err: err, secrets: secrets})
+		return 0, nil, fmt.Errorf("ZLM 请求失败 %s: %w", api, redactedTransportError{err: err, secrets: secrets})
 	}
 	// defer 必须先挂:超限/读取错误等所有路径都必须关闭响应体,否则连接
 	// 被持续占用直到超时
@@ -153,17 +169,12 @@ func (c *Client) callWithClient(ctx context.Context, httpClient *http.Client, ap
 	const maxControlResponseBytes = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxControlResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("ZLM 响应读取失败 %s: %w", api, err)
+		return 0, nil, fmt.Errorf("ZLM 响应读取失败 %s: %w", api, err)
 	}
 	if len(body) > maxControlResponseBytes {
-		return fmt.Errorf("ZLM 响应超出上限 %s: %d 字节", api, len(body))
+		return 0, nil, fmt.Errorf("ZLM 响应超出上限 %s: %d 字节", api, len(body))
 	}
-	if out != nil {
-		if err := json.Unmarshal(body, out); err != nil {
-			return fmt.Errorf("ZLM 响应解析失败 %s: %w, bodyLen=%d", api, err, len(body))
-		}
-	}
-	return nil
+	return resp.StatusCode, body, nil
 }
 
 // GetServerConfig 获取 ZLM 配置(也用于连通性探测)

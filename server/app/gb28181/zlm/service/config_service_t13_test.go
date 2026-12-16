@@ -132,7 +132,9 @@ func TestConfigServiceT13_ExposesAuthoritativeModes(t *testing.T) {
 	require.Equal(t, service.ConfigModeHotReload, modes["hook.enable"])
 	require.Equal(t, service.ConfigModeHotReload, modes["hook.timeoutSec"])
 	require.Equal(t, service.ConfigModeRestartRequired, modes["http.port"])
-	require.Equal(t, service.ConfigModeReadOnly, modes["protocol.mp4_save_path"])
+	require.Equal(t, service.ConfigModeHotReload, modes["protocol.mp4_save_path"])
+	require.Equal(t, service.ConfigModeHotReload, modes["api.snapRoot"])
+	require.Equal(t, service.ConfigModeReadOnly, modes["rtc.port_range"])
 }
 
 func TestConfigServiceT13_ValidationOrderAndNoPartialSet(t *testing.T) {
@@ -147,8 +149,14 @@ func TestConfigServiceT13_ValidationOrderAndNoPartialSet(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalidConfigValue)
 	require.Empty(t, client.sets, "invalid port batch must not partially Set")
 
-	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"protocol.mp4_save_path": "/tmp/tamper"}})
+	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"rtc.port_range": "20000-20010"}})
 	require.ErrorIs(t, err, service.ErrReadOnlyConfig)
+
+	// 路径类配置已放开为可热改，但没有目录探针能力（这里 t13ConfigClient 未实现
+	// CheckDir）时必须 fail-closed，不能盲下发。
+	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"protocol.mp4_save_path": "/tmp/tamper"}})
+	require.ErrorIs(t, err, service.ErrDirCheckUnsupported)
+	require.Empty(t, client.sets, "未通过目录检查的路径配置不得下发")
 
 	_, err = svc.Update(context.Background(), id, service.UpdateConfigReq{Changes: map[string]string{"api.secret": "tamper"}})
 	require.ErrorIs(t, err, service.ErrManagedConfigKey)

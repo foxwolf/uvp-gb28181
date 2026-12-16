@@ -67,7 +67,9 @@ func (zc *ZLMConfigController) Update(c *gin.Context) {
 			zc.FailAndAbort(c, "节点不存在", err)
 			return
 		}
-		if errors.Is(err, service.ErrInvalidConfigValue) {
+		if errors.Is(err, service.ErrInvalidConfigValue) ||
+			errors.Is(err, service.ErrDirCheckUnsupported) ||
+			errors.Is(err, service.ErrDirCheckFailed) {
 			zc.FailAndAbort(c, err.Error(), err)
 			return
 		}

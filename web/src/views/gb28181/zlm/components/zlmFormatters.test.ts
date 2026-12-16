@@ -35,6 +35,24 @@ describe("ZLM shared formatters", () => {
     expect(zlmErrorPresentation(new Error("apiSecret=hidden"))).toMatchObject({ label: "请求失败，请稍后重试" });
   });
 
+  it("shows path validation and dir-check failure messages from config updates", () => {
+    const rootMissing =
+      "invalid_config_value: 路径配置错误：protocol.mp4_save_path 必须位于媒体节点的下载根（api.downloadRoot）内，否则新录制的云端录像无法下载；请先把该目录加入节点配置并重启媒体节点，或选择下载根内的目录";
+    expect(zlmErrorPresentation({ response: { status: 400, data: { message: rootMissing } } })).toMatchObject({
+      label: rootMissing.replace("invalid_config_value: ", ""),
+      retryable: false
+    });
+    const dirCheck = "dir_check_failed: 目录检查失败：媒体节点版本过旧，不支持目录检查接口（checkDir），请先升级媒体节点";
+    expect(zlmErrorPresentation({ response: { status: 400, data: { message: dirCheck } } })).toMatchObject({
+      label: "目录检查失败：媒体节点版本过旧，不支持目录检查接口（checkDir），请先升级媒体节点",
+      retryable: false
+    });
+    expect(zlmErrorPresentation({ response: { status: 400, data: { message: "secret=hidden 其他文本" } } })).toMatchObject({
+      label: "请求参数无效",
+      retryable: false
+    });
+  });
+
   it("shows a safe receive configuration reason for rejected node updates", () => {
     const detail =
       "单端口监听未启用或端口不一致：节点配置端口为 20000，填写端口为 10000。请核对端口；修改节点服务配置后需重启媒体节点再保存";

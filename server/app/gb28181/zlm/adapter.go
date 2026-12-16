@@ -2,6 +2,7 @@ package zlm
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"strings"
@@ -30,6 +31,28 @@ func (a *ServiceAdapter) GetServerConfig(ctx context.Context, n *node.Node) (map
 // SetServerConfig 实现 service.ZLMConfigClient
 func (a *ServiceAdapter) SetServerConfig(ctx context.Context, n *node.Node, params map[string]string) error {
 	return NewClientForNode(n).SetServerConfig(ctx, params)
+}
+
+// CheckDir 实现 service.ZLMDirChecker：把节点上的目录探针结果转成 service 层类型。
+func (a *ServiceAdapter) CheckDir(ctx context.Context, n *node.Node, path string, create bool) (*service.DirCheckResult, error) {
+	res, err := NewClientForNode(n).CheckDir(ctx, path, create)
+	if err != nil {
+		if errors.Is(err, ErrDirCheckUnsupported) {
+			return nil, service.ErrDirCheckUnsupported
+		}
+		return nil, err
+	}
+	return &service.DirCheckResult{
+		OK:             res.OK,
+		Path:           res.Path,
+		Exists:         res.Exists,
+		Created:        res.Created,
+		IsDir:          res.IsDir,
+		Writable:       res.Writable,
+		UnderExeDir:    res.UnderExeDir,
+		InDownloadRoot: res.InDownloadRoot,
+		Reason:         res.Reason,
+	}, nil
 }
 
 // ApplyConfigForNode 实现 service.ZLMProbe

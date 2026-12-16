@@ -22,6 +22,19 @@ import (
 // node.ParseRTPPortRange。下发成功后必须把镜像对齐(见 reconcileRTPPortRange)。
 const portRangeConfigKey = "rtp_proxy.port_range"
 
+// 存储路径类配置键：保存前必须过媒体节点的 /index/api/checkDir 探针 + 平台策略。
+const (
+	pathMP4SavePathKey = "protocol.mp4_save_path"
+	pathSnapRootKey    = "api.snapRoot"
+)
+
+// 校验/检查失败文案前缀：前端 zlmErrorPresentation 仅放行这两个前缀的错误文本
+// （见 web/src/views/gb28181/zlm/components/zlmFormatters.ts）。
+const (
+	pathValidationPrefix  = "路径配置错误："
+	dirCheckFailurePrefix = "目录检查失败："
+)
+
 var ErrManagedConfigKey = errors.New("platform-managed ZLM config key")
 
 var ErrReadOnlyConfig = errors.New("read-only ZLM config key")
@@ -41,6 +54,14 @@ var ErrConfigTargetChanged = errors.New("config_target_changed")
 
 // ErrRestartRequiredUnsupported 平台尚未实现待重启配置的持久化与应用流程
 var ErrRestartRequiredUnsupported = errors.New("ZLM config requires restart, not supported yet")
+
+// ErrDirCheckUnsupported 表示媒体节点版本过旧，没有目录探针接口；
+// ErrDirCheckFailed 表示探针调用本身失败（连接/鉴权/响应异常）。
+// 两者都按 fail-closed 拒绝路径配置保存：没检查过就不下发。
+var (
+	ErrDirCheckUnsupported = errors.New("zlm dir check unsupported")
+	ErrDirCheckFailed      = errors.New("zlm dir check failed")
+)
 
 var platformManagedConfigKeys = map[string]struct{}{
 	"api.secret":            {},
@@ -195,18 +216,21 @@ var configCatalog = []ConfigGroup{
 		// 键名现在必须与 deploy/standalone{,-windows}/bin/zlm/config.ini 逐字一致，
 		// 由 config_catalog_keys_test.go 做护栏。
 		//
-		// 两个「路径」项只读而不是可热改：uvp-setup zlm-record-path 每次启动都会把
-		// mp4_save_path/snapRoot 钉回 <安装根>/data/{zlm-recordings,zlm-snapshots}
-		// （值落在版本目录内时），而 api.downloadRoot 又必须覆盖录像目录 —— 页面改了
-		// 只对当前进程有效，重启即还原，还会让云端录像下载 502（2026-12-06 事故同款）。
-		// 按本文件既有原则「没有持久化出口时下发等于假改」，这里 fail-closed 成只读。
+		// 两个「路径」项从 2026-12-16 起放开为可热改，但必须先由节点上的
+		// /index/api/checkDir 探针实测（合法性/自动建目录/可写），再叠加平台策略：
+		//   ① 不能落在 ZLM 程序目录内（升级会被清掉，且启动脚本会钉回）；
+		//   ② protocol.mp4_save_path 必须在 [api] downloadRoot 覆盖范围内，否则
+		//      新录的录像 downloadFile 读不到 ⇒ 云端录像下载 502。api.downloadRoot
+		//      被 ZLM 禁止通过 setServerConfig 修改，只能走部署配置/重启脚本。
+		// 跨机部署时平台无法自己 stat 对端磁盘，探针接口是唯一可靠的检查点；
+		// 老版本 ZLM 没有该接口时 fail-closed 拒绝保存路径配置。
 		Name: "录制与截图",
 		Items: []ConfigItem{
 			{Key: "record.appName", Default: "record", HotReloadable: true, Comment: "录像 app 名"},
-			{Key: "protocol.mp4_save_path", Default: "./www", Mode: ConfigModeReadOnly, Comment: "录像保存目录；由部署脚本固定在安装根 data/zlm-recordings 下（升级不丢文件、下载根据此生效），页面只读；要换盘请改部署配置"},
+			{Key: pathMP4SavePathKey, Default: "./www", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "录像保存目录（绝对路径）；保存时由媒体节点校验可创建/可写，且必须位于下载根 api.downloadRoot 内（否则云端录像无法下载）；目录不存在会自动创建"},
 			{Key: "protocol.mp4_max_second", Default: "3600", HotReloadable: true, Comment: "单个录像文件的切片秒数；保存后对新建录像立即生效，已录制的文件不受影响"},
 			{Key: "record.sampleMS", Default: "500", HotReloadable: true, Comment: "录像采样间隔(毫秒)"},
-			{Key: "api.snapRoot", Default: "./www/snap/", Mode: ConfigModeReadOnly, Comment: "ZLM 抓图中转目录；由部署脚本固定在安装根 data/zlm-snapshots 下，页面只读（图像库的图另存 data/gb-device-snapshots）"},
+			{Key: pathSnapRootKey, Default: "./www/snap/", Mode: ConfigModeHotReload, HotReloadable: true, Comment: "ZLM 抓图中转目录（绝对路径）；保存时由媒体节点校验可创建/可写，目录不存在会自动创建（图像库的图另存 data/gb-device-snapshots）"},
 		},
 	},
 	{
@@ -356,11 +380,34 @@ type ZLMConfigClient interface {
 	SetServerConfig(ctx context.Context, n *node.Node, params map[string]string) error
 }
 
+// DirCheckResult 是媒体节点目录探针（ZLM /index/api/checkDir）的实测结果。
+// 只描述节点机器上的事实；业务策略（是否允许用作存储目录）由本服务判定。
+type DirCheckResult struct {
+	OK             bool
+	Path           string
+	Exists         bool
+	Created        bool
+	IsDir          bool
+	Writable       bool
+	UnderExeDir    bool
+	InDownloadRoot bool
+	Reason         string
+}
+
+// ZLMDirChecker 目录探针能力（ZLM >= 带 checkDir 接口的二开版本）。
+// 老节点没有该能力时，保存路径类配置必须 fail-closed 拒绝。
+type ZLMDirChecker interface {
+	CheckDir(ctx context.Context, n *node.Node, path string, create bool) (*DirCheckResult, error)
+}
+
 // ConfigService 节点配置查询 + 下发
 type ConfigService struct {
 	registry *node.Registry
 	client   ZLMConfigClient
-	logger   *zap.Logger
+	// dirChecker 可选能力：cli 同时实现 ZLMDirChecker 时自动装配，
+	// 也可通过 SetDirChecker 显式注入（测试/装配用）。
+	dirChecker ZLMDirChecker
+	logger     *zap.Logger
 	// portPlan 是「页面改端口」的持久化出口（部署端口规划 config.env）。
 	// nil 表示当前部署没有这个文件（容器编排由外部注入端口）⇒ 端口改动必须
 	// fail-closed 拒绝，见 Update 里的 ErrPortPlanUnavailable。
@@ -369,7 +416,16 @@ type ConfigService struct {
 
 // NewConfigService 构造
 func NewConfigService(reg *node.Registry, cli ZLMConfigClient) *ConfigService {
-	return &ConfigService{registry: reg, client: cli, logger: zap.NewNop()}
+	s := &ConfigService{registry: reg, client: cli, logger: zap.NewNop()}
+	if checker, ok := cli.(ZLMDirChecker); ok {
+		s.dirChecker = checker
+	}
+	return s
+}
+
+// SetDirChecker 显式注入目录探针（nil 安全：不装配时路径配置保存会被拒绝）。
+func (s *ConfigService) SetDirChecker(checker ZLMDirChecker) {
+	s.dirChecker = checker
 }
 
 // SetPortPlan 装配端口规划写回器（nil 安全：不装配 = 不支持页面改端口）。
@@ -507,6 +563,16 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 	}
 	if len(hotParams) > 0 {
 		target := snapshotConfigTarget(n)
+		// 路径类配置必须先由节点探针实测（跨机时平台看不到对端磁盘）。
+		// 探针发生在快照之后：若期间节点身份变更，这里的 ensure 会把它拦下，
+		// 不会把对旧节点的检查结果套到新节点上。
+		pathHints, err := s.prepareStoragePaths(ctx, n, hotParams)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.ensureConfigTargetUnchanged(target); err != nil {
+			return nil, err
+		}
 		if err := s.client.SetServerConfig(ctx, n, hotParams); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrConfigSetFailed, redactConfigError(err, n, hotParams))
 		}
@@ -550,6 +616,7 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 		}
 		sort.Strings(resp.Applied)
 		sort.Strings(resp.RequiresRestart)
+		resp.Hints = append(resp.Hints, pathHints...)
 		if needsPortPlan {
 			// 回读成功之后才落盘：先证明 ZLM 接受，再让它成为下次启动的规划。
 			if persistErr := s.portPlan.PersistWebRTCPorts(rtcPort, icePort); persistErr != nil {
@@ -561,6 +628,74 @@ func (s *ConfigService) Update(ctx context.Context, nodeID int64, req UpdateConf
 		}
 	}
 	return resp, nil
+}
+
+// prepareStoragePaths 在真正下发前校验路径类配置（protocol.mp4_save_path /
+// api.snapRoot），并把规范化后的绝对路径写回 params（后续回读比对用规范化值）。
+//
+// 流程：必填检查 → 节点 checkDir 探针（create=1，不存在会自动建目录并实测可写）
+// → 平台策略（不许落在程序目录内；录像目录必须在 downloadRoot 内）。
+// 任何一步失败都发生在 SetServerConfig 之前，保证不会出现「已下发一半」。
+//
+// ⛔ 为什么录像目录必须在 downloadRoot 内：ZLM 的 downloadFile 接口只允许读
+// downloadRoot 覆盖范围，云端录像下载/播放都走它；而 api.downloadRoot 被 ZLM
+// 明确禁止通过 setServerConfig 修改（安全加固），运行时改不掉 —— 放到下载根
+// 之外会让新录的录像全部 502。要换盘请先把目录加入下载根（部署配置/启动脚本）
+// 并重启节点，再在页面里切换到该下载根内的目录。
+func (s *ConfigService) prepareStoragePaths(ctx context.Context, n *node.Node, params map[string]string) ([]string, error) {
+	var hints []string
+	for _, key := range []string{pathMP4SavePathKey, pathSnapRootKey} {
+		raw, ok := params[key]
+		if !ok {
+			continue
+		}
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			return nil, fmt.Errorf("%w: %s%s 不能为空", ErrInvalidConfigValue, pathValidationPrefix, key)
+		}
+		if s.dirChecker == nil {
+			return nil, fmt.Errorf("%w: %s媒体节点不支持目录检查接口，无法保存路径配置，请先升级媒体节点",
+				ErrDirCheckUnsupported, dirCheckFailurePrefix)
+		}
+		result, err := s.dirChecker.CheckDir(ctx, n, value, true)
+		if err != nil {
+			if errors.Is(err, ErrDirCheckUnsupported) {
+				return nil, fmt.Errorf("%w: %s媒体节点版本过旧，不支持目录检查接口（checkDir），请先升级媒体节点",
+					ErrDirCheckUnsupported, dirCheckFailurePrefix)
+			}
+			return nil, fmt.Errorf("%w: %s无法检查媒体节点上的目录：%v",
+				ErrDirCheckFailed, dirCheckFailurePrefix, redactConfigError(err, n, params))
+		}
+		if result == nil {
+			return nil, fmt.Errorf("%w: %s媒体节点未返回目录检查结果", ErrDirCheckFailed, dirCheckFailurePrefix)
+		}
+		if !result.OK {
+			reason := strings.TrimSpace(result.Reason)
+			if reason == "" {
+				reason = "目录不可用"
+			}
+			return nil, fmt.Errorf("%w: %s%s 不可用：%s", ErrInvalidConfigValue, pathValidationPrefix, key, reason)
+		}
+		if result.UnderExeDir {
+			return nil, fmt.Errorf("%w: %s%s 不能位于媒体程序目录内（升级会被清理且启动脚本会改回默认目录），请使用独立目录",
+				ErrInvalidConfigValue, pathValidationPrefix, key)
+		}
+		if key == pathMP4SavePathKey && !result.InDownloadRoot {
+			return nil, fmt.Errorf("%w: %s%s 必须位于媒体节点的下载根（api.downloadRoot）内，否则新录制的云端录像无法下载；请先把该目录加入节点配置并重启媒体节点，或选择下载根内的目录",
+				ErrInvalidConfigValue, pathValidationPrefix, key)
+		}
+		if result.Path != "" {
+			params[key] = result.Path
+		}
+		if result.Created {
+			label := "截图"
+			if key == pathMP4SavePathKey {
+				label = "录像"
+			}
+			hints = append(hints, fmt.Sprintf("已自动创建%s目录：%s", label, result.Path))
+		}
+	}
+	return hints, nil
 }
 
 // pairWebRTCPorts 让成对端口一起变，返回需要写回部署端口规划的 (媒体端口, STUN 端口)。
