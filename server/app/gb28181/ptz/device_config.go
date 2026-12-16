@@ -457,11 +457,25 @@ func (s *Service) createDeviceConfigReconcile(tx *gorm.DB, parent gbmodels.GbPTZ
 		return err
 	}
 	operationID := uuid.NewString()
+	// ⛔ 自动回读必须和面板/控制器查询用同一个目标键：BasicParam 回读按
+	// [DeviceConfigReadTarget] 走设备级（DeviceCode），其余走通道级。照抄父
+	// 下发的通道目标会把 BasicParam 回读落到通道编码下，面板按设备编码查库
+	// 永远读到旧值（现场现象：下发后设备已生效、平台回读没变化）。
+	readTarget := Target{DeviceCode: parent.DeviceCode, ChannelCode: parent.ChannelCode}
+	readScope, readCode := DeviceConfigReadTarget(readTarget, configTypes)
+	if readCode == "" {
+		readCode = parent.TargetCode
+	}
+	readScopeKey, err := controlScopeKey(readScope, readCode)
+	if err != nil {
+		return err
+	}
 	if observation != nil {
 		deadline := createdAt.Add(5 * time.Second)
 		return observation.ReserveDeviceConfigReconcile(gbmodels.GbPTZOperation{
 			OperationID: operationID, CmdType: manscdp.CmdConfigDownload, Action: actionRefreshDeviceConfigs,
 			PayloadJSON: payloadJSON, SN: s.nextSN(), Status: gbmodels.PTZOperationQueued,
+			TargetScope: readScope, TargetCode: readCode, ScopeKey: readScopeKey,
 			ResponseRequired: true, MaxAttempts: deviceConfigReconcileAttempts, QueueDeadlineAt: &deadline, CreatedAt: createdAt,
 		})
 	}
@@ -471,7 +485,7 @@ func (s *Service) createDeviceConfigReconcile(tx *gorm.DB, parent gbmodels.GbPTZ
 		"channel_id": parent.ChannelID, "channel_code": parent.ChannelCode,
 		"cmd_type": manscdp.CmdConfigDownload, "action": actionRefreshDeviceConfigs,
 		"profile_version": parent.ProfileVersion, "profile_charset": parent.ProfileCharset,
-		"target_scope": parent.TargetScope, "target_code": parent.TargetCode,
+		"target_scope": readScope, "target_code": readCode, "scope_key": readScopeKey,
 		"payload_json": payloadJSON, "sn": s.nextSN(), "status": gbmodels.PTZOperationQueued,
 		"attempt": 0, "response_required": true, "max_attempts": deviceConfigReconcileAttempts,
 		"actor_id": parent.ActorID, "actor_dept_id": parent.ActorDeptID,

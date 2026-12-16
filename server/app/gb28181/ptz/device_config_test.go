@@ -873,3 +873,69 @@ func TestOnPTZMessageRoutesSnapshotConfigAckToBlockFamily(t *testing.T) {
 	require.Equal(t, []string{manscdp.ConfigTypeSnapShotConfig}, payload.ConfigTypes,
 		"对账必须回读 SnapShotConfig；回读 VideoParamAttribute 等于没对账（差异恒为 0 条）")
 }
+
+// TestApplyDeviceConfigAckReconcileTargetMatchesReadbackKey 自动回读必须落到
+// 面板查询使用的 target 键下：BasicParam 走设备级（DeviceCode），其余配置类型
+// 走通道级（ChannelCode）。
+//
+// ⛔ 回归锚点（2026-12-16）：对账子操作照抄了父下发的通道目标，BasicParam 回读值
+// 落在通道编码下；基本参数面板按设备编码查库永远读到旧值 —— 现象是"下发后设备
+// 已生效、平台回读后还是没有变化"。
+func TestApplyDeviceConfigAckReconcileTargetMatchesReadbackKey(t *testing.T) {
+	name := "平台改名设备"
+	expiration, interval, count := 7200, 15, 5
+	cases := []struct {
+		name         string
+		blocks       manscdp.DeviceConfigBlocks
+		wantScope    string
+		wantCode     string
+		wantScopeKey string
+	}{
+		{
+			name:         "BasicParam 单独下发走设备级回读",
+			blocks:       manscdp.DeviceConfigBlocks{BasicParam: &manscdp.BasicParamBlock{Name: &name, Expiration: &expiration, HeartBeatInterval: &interval, HeartBeatCount: &count}},
+			wantScope:    gbmodels.ControlTargetScopeDevice,
+			wantCode:     "D",
+			wantScopeKey: "device:D",
+		},
+		{
+			name:         "通道级配置仍走通道级回读",
+			blocks:       manscdp.DeviceConfigBlocks{FrameMirror: &manscdp.FrameMirrorBlock{Value: manscdp.FrameMirrorLeftRight}},
+			wantScope:    gbmodels.ControlTargetScopeChannel,
+			wantCode:     "C1",
+			wantScopeKey: "channel:C1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service, db := newDeviceConfigTestService(t)
+			operation := createDeviceConfigOperation(t, db, struct {
+				OperationID string
+				Action      string
+				CmdType     string
+				DeviceID    uint
+				TargetCode  string
+				Trigger     *string
+				PayloadJSON string
+			}{OperationID: "dc-apply-target", Action: actionApplyDeviceConfig,
+				CmdType: manscdp.CmdDeviceConfig, DeviceID: 1, TargetCode: "C1",
+				PayloadJSON: deviceConfigPayloadFor(t, tc.blocks)})
+
+			ack := []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n" +
+				"<Response><CmdType>DeviceConfig</CmdType><SN>5</SN><DeviceID>C1</DeviceID>" +
+				"<Result>OK</Result></Response>")
+			require.NoError(t, service.applyDeviceConfigAckResponse(context.Background(), operation, "c", "1", ack))
+
+			var reloaded gbmodels.GbPTZOperation
+			require.NoError(t, db.Where("id = ?", operation.ID).Limit(1).Find(&reloaded).Error)
+			require.NotNil(t, reloaded.ReconcileOperationID)
+			var child gbmodels.GbPTZOperation
+			require.NoError(t, db.Where("operation_id = ?", *reloaded.ReconcileOperationID).Limit(1).Find(&child).Error)
+			require.Equal(t, tc.wantScope, child.TargetScope)
+			require.Equal(t, tc.wantCode, child.TargetCode)
+			require.Equal(t, tc.wantScopeKey, child.ScopeKey)
+			require.Equal(t, tc.wantCode, operationTargetCode(child),
+				"回读落库键必须与面板查询的 target_code 一致")
+		})
+	}
+}

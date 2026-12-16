@@ -159,7 +159,20 @@ func (p *PTZResponseObservation) reserveReconcileChild(child gbmodels.GbPTZOpera
 	child.ChannelID, child.ChannelCode = p.original.ChannelID, p.original.ChannelCode
 	child.DeviceEpoch, child.DeviceIntentID = &id.DeviceEpoch, &id.OperationID
 	child.ProfileVersion, child.ProfileCharset = p.original.ProfileVersion, p.original.ProfileCharset
-	child.TargetScope, child.TargetCode, child.ScopeKey = p.original.TargetScope, p.original.TargetCode, p.original.ScopeKey
+	// ⛔ 子操作可以显式声明自己的读取目标：BasicParam 自动回读必须走
+	// 设备级（DeviceCode），否则回读值会落在通道编码下，基本参数面板按
+	// 设备级查库永远读到旧值。未声明目标的调用方保持继承父操作目标。
+	if child.TargetScope != "" {
+		scope, pk, code, err := PTZIntentTarget(child)
+		if err != nil {
+			return ErrDeviceIntentInvalid
+		}
+		id.TargetScope, id.TargetPK, id.TargetCode = scope, pk, code
+		child.TargetScope, child.TargetCode = scope, code
+		child.ScopeKey = scope + ":" + code
+	} else {
+		child.TargetScope, child.TargetCode, child.ScopeKey = p.original.TargetScope, p.original.TargetCode, p.original.ScopeKey
+	}
 	child.ActorID, child.ActorDeptID = p.original.ActorID, p.original.ActorDeptID
 	child.TriggerOperationID = &p.original.OperationID
 	child.IdempotencyKey = idempotencyKey

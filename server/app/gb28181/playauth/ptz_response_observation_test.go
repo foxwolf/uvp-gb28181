@@ -67,3 +67,39 @@ func TestPTZResponseScopeReservesDeviceConfigReconcileChild(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestPTZResponseScopeReservesDeviceScopedConfigReconcileChild(t *testing.T) {
+	f, store := newIntentFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&gbmodels.GbPTZOperation{}, &gbmodels.GbPTZOperationAttempt{}))
+	id := intentIdentity(903)
+	id.Kind = "ptz"
+	op, err := store.ReservePTZOperation(context.Background(), id, gbmodels.GbPTZOperation{
+		OperationID: "config-source-device", IdempotencyKey: "config-source-device",
+		DeviceID: 1, DeviceCode: id.DeviceCode,
+		ChannelID: 11, ChannelCode: id.TargetCode, TargetScope: "channel", TargetCode: id.TargetCode,
+		CmdType: "DeviceConfig", Action: "apply_device_config", Status: gbmodels.PTZOperationQueued, MaxAttempts: 1})
+	require.NoError(t, err)
+	require.NoError(t, f.db.Session(&gorm.Session{PrepareStmt: true}).Transaction(func(tx *gorm.DB) error {
+		scope, err := store.BeginPTZResponseObservation(tx, op)
+		require.NoError(t, err)
+		require.NoError(t, tx.Model(&op).Update("status", gbmodels.PTZOperationAccepted).Error)
+		deadline := time.Now().Add(time.Second)
+		child := gbmodels.GbPTZOperation{OperationID: "config-child-device", CmdType: "ConfigDownload", Action: "refresh_device_configs",
+			TargetScope: "device", TargetCode: id.DeviceCode, Status: gbmodels.PTZOperationQueued,
+			ResponseRequired: true, MaxAttempts: 3, QueueDeadlineAt: &deadline}
+		require.NoError(t, scope.ReserveDeviceConfigReconcile(child))
+		var stored gbmodels.GbPTZOperation
+		require.NoError(t, tx.First(&stored, "operation_id=?", "config-child-device").Error)
+		require.Equal(t, "device", stored.TargetScope)
+		require.Equal(t, id.DeviceCode, stored.TargetCode)
+		require.Equal(t, "device:"+id.DeviceCode, stored.ScopeKey)
+		require.NotNil(t, stored.DeviceIntentID)
+		var intent DeviceOperationIntent
+		require.NoError(t, tx.First(&intent, "operation_id=?", *stored.DeviceIntentID).Error)
+		require.Equal(t, "device", intent.TargetScope)
+		require.EqualValues(t, 1, intent.TargetPK)
+		require.Equal(t, id.DeviceCode, intent.TargetCode)
+		require.True(t, ptzIntentTargetMatches(stored, intent.DeviceOperationIntentIdentity))
+		return nil
+	}))
+}
