@@ -7,7 +7,7 @@ describe("media workspace route contract", () => {
     expect(MEDIA_WORKSPACES.map(item => [item.key, item.title, item.path, item.sort])).toEqual([
       ["overview", "运行总览", "/media/overview", 10],
       ["monitoring", "流与会话", "/media/monitoring", 20],
-      ["ingress", "接入管理", "/media/ingress", 30],
+      ["ingress", "推拉流管理", "/media/ingress", 30],
       ["nodes", "节点管理", "/media/nodes", 40],
       ["scheduling", "调度日志", "/media/scheduling", 50]
     ]);

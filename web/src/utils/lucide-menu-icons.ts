@@ -1,6 +1,7 @@
 import type { Component } from "vue";
 import {
   Activity,
+  ArrowDownUp,
   BellRing,
   Blocks,
   BookOpen,
@@ -54,6 +55,7 @@ export const LUCIDE_ICON_PREFIX = "lucide:";
 
 export const lucideMenuIcons: Record<string, Component> = {
   Activity,
+  ArrowDownUp,
   BellRing,
   Blocks,
   BookOpen,

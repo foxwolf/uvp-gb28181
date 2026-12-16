@@ -1354,7 +1354,7 @@ onUnmounted(() => {
                   <a-switch v-model="draft.playback.pushAuthEnabled" />
                   <template #extra>
                     <span v-if="draft.playback.pushAuthEnabled">
-                      未登记的推流会被拒绝，新增第三方推流请先在「接入管理 → 推流接入」登记。
+                      未登记的推流会被拒绝，新增第三方推流请先在「推拉流管理 → 推流接入」登记。
                     </span>
                     <span v-else> 任何人都可以推流，平台不校验密钥。 </span>
                   </template>

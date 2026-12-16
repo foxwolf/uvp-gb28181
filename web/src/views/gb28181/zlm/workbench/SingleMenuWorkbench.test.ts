@@ -11,7 +11,7 @@ describe("single-menu ZLM workbench", () => {
     expect(MEDIA_WORKSPACES.map(item => [item.key, item.title, item.path])).toEqual([
       ["overview", "运行总览", "/media/overview"],
       ["monitoring", "流与会话", "/media/monitoring"],
-      ["ingress", "接入管理", "/media/ingress"],
+      ["ingress", "推拉流管理", "/media/ingress"],
       ["nodes", "节点管理", "/media/nodes"],
       ["scheduling", "调度日志", "/media/scheduling"]
     ]);

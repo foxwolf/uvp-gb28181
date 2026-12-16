@@ -451,7 +451,7 @@ function proxyHint(kind: "pull" | "ingest") {
   if (!stat) return "正在读取推拉流配置";
   const label = kind === "pull" ? "拉流代理" : "推流接入";
   if (!proxyRuntimeAvailable.value) return `${label}：已启用 ${number(stat.enabled)} 路，媒体运行态不可用，在线数未知`;
-  return `${label}：在线 ${number(stat.online)} / 启用 ${number(stat.enabled)}，点击进入接入管理`;
+  return `${label}：在线 ${number(stat.online)} / 启用 ${number(stat.enabled)}，点击进入推拉流管理`;
 }
 /** 观看者按远端 IP 去重：一人多路只算一位，鼠标悬停给出背后真实连接数。 */
 const viewerHint = computed(() => {
@@ -561,7 +561,7 @@ function openMediaRuntimeLedger(kind: MediaRuntimeLedgerKind) {
   mediaLedgerKind.value = kind;
   mediaLedgerVisible.value = true;
 }
-/** 推拉流两格直接进「接入管理」对应视图（拉流 / 推流），这里是运行态最自然的下一步。 */
+/** 推拉流两格直接进「推拉流管理」对应视图（拉流 / 推流），这里是运行态最自然的下一步。 */
 function openIngress(view: "pull" | "ingest") {
   if (editing.value) return;
   void router.push({ path: "/media/ingress", query: { view } });

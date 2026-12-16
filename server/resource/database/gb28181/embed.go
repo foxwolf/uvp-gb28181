@@ -20,4 +20,5 @@ import "embed"
 // 表现是接入管理页面直接 500、权限里也没有这些接口。
 //go:embed migrations/2026-12-05-*.sql
 //go:embed migrations/2026-12-11-*.sql
+//go:embed migrations/2026-12-16-*.sql
 var FS embed.FS

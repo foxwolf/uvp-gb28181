@@ -57,6 +57,12 @@ describe("lucide menu icons", () => {
     expect(getLucideIconComponent("lucide:CloudDownload")).toBeDefined();
   });
 
+  it("resolves the push-pull stream management menu icon stored in the database", () => {
+    // 推拉流管理（sys_menu 140428）独立成顶级菜单后的图标。
+    expect(getLucideIconName("lucide:ArrowDownUp")).toBe("ArrowDownUp");
+    expect(getLucideIconComponent("lucide:ArrowDownUp")).toBeDefined();
+  });
+
   it("resolves icon names returned in lowercase by legacy menu data", () => {
     expect(getLucideIconComponent("lucide:servercog")).toBeDefined();
     expect(getLucideIconComponent("lucide:gitbranch")).toBeDefined();

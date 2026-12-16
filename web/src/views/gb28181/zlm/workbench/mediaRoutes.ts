@@ -34,7 +34,7 @@ export const MEDIA_WORKSPACES: readonly MediaWorkspaceDefinition[] = [
   },
   {
     key: "ingress",
-    title: "接入管理",
+    title: "推拉流管理",
     path: "/media/ingress",
     sort: 30,
     defaultView: "pull",

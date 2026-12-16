@@ -69,7 +69,7 @@ const canStartPlayback = computed(() => hasPermission("gb28181:play:start"));
  * 能不能看到「推拉流」页签。
  *
  * 推拉流的列表接口按菜单授权（`/media/ingress`），没有独立的功能权限码，
- * 所以这里和接入工作台用同一判据：当前账号的菜单树里有接入管理。
+ * 所以这里和接入工作台用同一判据：当前账号的菜单树里有推拉流管理。
  */
 const canUseIngressStreams = computed(() =>
   routeConfig.routeList.some((item: { path?: string }) => item.path === "/media/ingress")

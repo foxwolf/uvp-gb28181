@@ -12,7 +12,7 @@ describe("ingress workbench composition", () => {
     expect(source).toContain("PullProxyPanel");
     expect(source).toContain("PushIngestPanel");
     // FFmpeg 源与 RTP 服务已下线（模板从未登记、转码跑不通、也不落库），
-    // 接入管理只保留拉流 / 推流 / 转发三条路径。
+    // 推拉流管理只保留拉流 / 推流 / 转发三条路径。
     expect(source).not.toContain("FFmpegPanel");
     expect(source).not.toContain("RTPPanel");
     expect(source).toContain(':active="active"');
