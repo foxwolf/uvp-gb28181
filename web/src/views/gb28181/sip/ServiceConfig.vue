@@ -46,6 +46,13 @@ const channelTypeFilterOptions = [
   { value: "215", label: "215 - 业务分组" },
   { value: "216", label: "216 - 虚拟组织" }
 ];
+/** 页签定义：切换条与「推拉流管理」同款（系统侧栏下的下划线页签）。 */
+const serviceConfigTabs = [
+  { key: "gb", title: "国标相关" },
+  { key: "playback", title: "播放相关" },
+  { key: "cascade", title: "国标级联" },
+  { key: "time-sync", title: "设备校时" }
+] as const;
 const activeTab = ref("gb");
 const draft = reactive(createStaticServiceConfigDraft());
 const positionHistoryLoading = ref(true);
@@ -804,649 +811,684 @@ onUnmounted(() => {
 
 <template>
   <div class="snow-fill service-config-page">
-    <a-tabs
-      v-model:active-key="activeTab"
-      class="uvp-system-tabs uvp-config-tabs service-config-tabs"
-      :animation="true"
-      lazy-load
+    <div class="service-config-toolbar">
+      <nav class="service-config-tabs" role="tablist" aria-label="国标服务配置功能视图">
+        <button
+          v-for="tab in serviceConfigTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          :id="`service-config-tab-${tab.key}`"
+          :aria-controls="`service-config-panel-${tab.key}`"
+          :aria-selected="activeTab === tab.key"
+          :tabindex="activeTab === tab.key ? 0 : -1"
+          :class="{ 'is-active': activeTab === tab.key }"
+          @click="activeTab = tab.key"
+        >
+          {{ tab.title }}
+        </button>
+      </nav>
+      <div class="service-config-tabs__actions">
+        <span v-if="hasChanges" class="service-config-unsaved">
+          <i class="service-config-unsaved__dot" />
+          未保存
+        </span>
+        <a-button class="uvp-page-action-btn" :disabled="configSaving || !hasChanges" @click="resetDraft">
+          <template #icon><RotateCcw :size="15" /></template>
+          重置
+        </a-button>
+        <a-button
+          class="uvp-page-action-btn"
+          type="primary"
+          :loading="configSaving"
+          :disabled="
+            configSaving ||
+            !configReady ||
+            !hasChanges ||
+            !cascadeValid ||
+            !videoShareConfigValid ||
+            !numberFieldsValid ||
+            !recordCacheTailToleranceValid ||
+            !playTimeoutValid ||
+            !playAuthTTLValid ||
+            !deviceTimeSyncServerValid
+          "
+          @click="saveConfig()"
+        >
+          <template #icon><Check :size="15" /></template>
+          保存配置
+        </a-button>
+      </div>
+    </div>
+
+    <section
+      v-show="activeTab === 'gb'"
+      id="service-config-panel-gb"
+      class="service-config-panel"
+      role="tabpanel"
+      aria-labelledby="service-config-tab-gb"
+      data-tab-panel="gb"
     >
-      <template #extra>
-        <div class="service-config-tabs__actions">
-          <span v-if="hasChanges" class="service-config-unsaved">
-            <i class="service-config-unsaved__dot" />
-            未保存
-          </span>
-          <a-button class="uvp-page-action-btn" :disabled="configSaving || !hasChanges" @click="resetDraft">
-            <template #icon><RotateCcw :size="15" /></template>
-            重置
-          </a-button>
-          <a-button
-            class="uvp-page-action-btn"
-            type="primary"
-            :loading="configSaving"
-            :disabled="
-              configSaving ||
-              !configReady ||
-              !hasChanges ||
-              !cascadeValid ||
-              !videoShareConfigValid ||
-              !numberFieldsValid ||
-              !recordCacheTailToleranceValid ||
-              !playTimeoutValid ||
-              !playAuthTTLValid ||
-              !deviceTimeSyncServerValid
-            "
-            @click="saveConfig()"
-          >
-            <template #icon><Check :size="15" /></template>
-            保存配置
-          </a-button>
-        </div>
-      </template>
-      <a-tab-pane key="gb" title="国标相关">
-        <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-          <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
-            <a-row :gutter="24">
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="videoShare.defaultEnabled"
-                  label="新设备默认开启分享"
-                  tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
+      <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
+        <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
+          <a-row :gutter="24">
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="videoShare.defaultEnabled"
+                label="新设备默认开启分享"
+                tooltip="仅影响新注册设备；既有设备和通道的分享状态不变。自动开启的通道在首次取得分享链接时才开始计时。"
+              >
+                <a-switch
+                  v-model="draft.videoShare.defaultEnabled"
+                  :loading="aggregateLoading || aggregateSaving"
+                  :disabled="!configReady || aggregateSaving"
                 >
-                  <a-switch
-                    v-model="draft.videoShare.defaultEnabled"
-                    :loading="aggregateLoading || aggregateSaving"
-                    :disabled="!configReady || aggregateSaving"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="saveMobilePositionHistory"
-                  label="保存移动位置历史轨迹"
-                  tooltip="关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="saveMobilePositionHistory"
+                label="保存移动位置历史轨迹"
+                tooltip="关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
+              >
+                <a-switch
+                  v-model="draft.saveMobilePositionHistory"
+                  :loading="positionHistoryLoading || positionHistorySaving"
+                  :disabled="positionHistoryLoading || positionHistorySaving || !positionHistoryReady"
                 >
-                  <a-switch
-                    v-model="draft.saveMobilePositionHistory"
-                    :loading="positionHistoryLoading || positionHistorySaving"
-                    :disabled="positionHistoryLoading || positionHistorySaving || !positionHistoryReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="positionHistoryRetentionDays"
-                  label="位置历史保留天数（天）"
-                  tooltip="历史轨迹按接收时间自动清理，默认保留 7 天。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="positionHistoryRetentionDays"
+                label="位置历史保留天数（天）"
+                tooltip="历史轨迹按接收时间自动清理，默认保留 7 天。"
+              >
+                <s-number-field
+                  ref="positionHistoryRetentionField"
+                  v-model="draft.positionHistoryRetentionDays"
+                  class="service-config-number-input"
+                  :min="1"
+                  :max="365"
+                  required
+                  :disabled="
+                    positionHistoryLoading || positionHistorySaving || !positionHistoryReady || !draft.saveMobilePositionHistory
+                  "
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="sdpExtension"
+                label="扩展 SDP 兼容模式"
+                tooltip="为部分兼容性设备在点播和录像回放请求中声明更多视频编码类型，一般设备无需开启。"
+              >
+                <a-switch
+                  v-model="draft.sdpExtension"
+                  :loading="sdpExtensionLoading || sdpExtensionSaving"
+                  :disabled="sdpExtensionLoading || sdpExtensionSaving || !sdpExtensionReady"
                 >
-                  <s-number-field
-                    ref="positionHistoryRetentionField"
-                    v-model="draft.positionHistoryRetentionDays"
-                    class="service-config-number-input"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="ptzSpeed"
+                label="云台默认速度"
+                tooltip="作为播放弹窗和大屏云台控制的初始档位，可在控制面板临时调整。"
+              >
+                <div class="ptz-default-speed">
+                  <span class="ptz-default-speed__edge">慢</span>
+                  <a-slider
+                    v-model="draft.ptzSpeed"
                     :min="1"
-                    :max="365"
-                    required
-                    :disabled="
-                      positionHistoryLoading || positionHistorySaving || !positionHistoryReady || !draft.saveMobilePositionHistory
-                    "
+                    :max="10"
+                    :step="1"
+                    show-ticks
+                    :disabled="ptzDefaultSpeedLoading || ptzDefaultSpeedSaving || !ptzDefaultSpeedReady"
+                    aria-label="云台默认速度"
                   />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="sdpExtension"
-                  label="扩展 SDP 兼容模式"
-                  tooltip="为部分兼容性设备在点播和录像回放请求中声明更多视频编码类型，一般设备无需开启。"
-                >
-                  <a-switch
-                    v-model="draft.sdpExtension"
-                    :loading="sdpExtensionLoading || sdpExtensionSaving"
-                    :disabled="sdpExtensionLoading || sdpExtensionSaving || !sdpExtensionReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="ptzSpeed"
-                  label="云台默认速度"
-                  tooltip="作为播放弹窗和大屏云台控制的初始档位，可在控制面板临时调整。"
-                >
-                  <div class="ptz-default-speed">
-                    <span class="ptz-default-speed__edge">慢</span>
-                    <a-slider
-                      v-model="draft.ptzSpeed"
-                      :min="1"
-                      :max="10"
-                      :step="1"
-                      show-ticks
-                      :disabled="ptzDefaultSpeedLoading || ptzDefaultSpeedSaving || !ptzDefaultSpeedReady"
-                      aria-label="云台默认速度"
-                    />
-                    <span class="ptz-default-speed__edge">快</span>
-                    <output class="ptz-default-speed__value">{{ draft.ptzSpeed }} 档</output>
-                  </div>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="defaultChannelStreamTransport"
-                  label="新通道默认流传输模式"
-                  tooltip="仅影响之后通过 Catalog 新发现的通道，现有通道保持不变；默认 TCP 被动。"
-                >
-                  <a-select
-                    v-model="draft.defaultChannelStreamTransport"
-                    class="stream-transport-select"
-                    :disabled="
-                      defaultChannelStreamTransportLoading ||
-                      defaultChannelStreamTransportSaving ||
-                      !defaultChannelStreamTransportReady
-                    "
-                  >
-                    <a-option value="UDP">UDP</a-option>
-                    <a-option value="TCP-Active">TCP 主动</a-option>
-                    <a-option value="TCP-Passive">TCP 被动</a-option>
-                  </a-select>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="defaultChannelAudioEnabled"
-                  label="全局通道开启音频"
-                  tooltip="仅影响之后通过 Catalog 新发现的通道，现有通道保持原音频设置；默认开启。"
-                >
-                  <a-switch
-                    v-model="draft.defaultChannelAudioEnabled"
-                    :loading="defaultChannelAudioLoading || defaultChannelAudioSaving"
-                    :disabled="defaultChannelAudioLoading || defaultChannelAudioSaving || !defaultChannelAudioReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="syncChannelsOnOnline"
-                  label="设备上线时同步通道"
-                  tooltip="设备首次上线或离线恢复时，自动向设备查询 Catalog 并同步通道。"
-                >
-                  <a-switch
-                    v-model="draft.syncChannelsOnOnline"
-                    :loading="syncChannelsOnOnlineLoading || syncChannelsOnOnlineSaving"
-                    :disabled="syncChannelsOnOnlineLoading || syncChannelsOnOnlineSaving || !syncChannelsOnOnlineReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="sipLogEnabled"
-                  data-field="sipLogEnabled"
-                  :class="{ 'sip-log-focused': isSipLogFocused }"
-                  label="是否开启 SIP 日志"
-                  :tooltip="
-                    sipLogApplied
-                      ? '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。'
-                      : '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。配置尚未应用，SIP 服务当前状态与开关不一致。'
+                  <span class="ptz-default-speed__edge">快</span>
+                  <output class="ptz-default-speed__value">{{ draft.ptzSpeed }} 档</output>
+                </div>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="defaultChannelStreamTransport"
+                label="新通道默认流传输模式"
+                tooltip="仅影响之后通过 Catalog 新发现的通道，现有通道保持不变；默认 TCP 被动。"
+              >
+                <a-select
+                  v-model="draft.defaultChannelStreamTransport"
+                  class="stream-transport-select"
+                  :disabled="
+                    defaultChannelStreamTransportLoading ||
+                    defaultChannelStreamTransportSaving ||
+                    !defaultChannelStreamTransportReady
                   "
                 >
-                  <a-switch
-                    v-model="draft.sipLogEnabled"
-                    :loading="sipLogLoading || sipLogSaving"
-                    :disabled="sipLogLoading || sipLogSaving || !sipLogReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="cloudRecordingRetentionDays"
-                  label="云端录像默认保留天数（天）"
-                  tooltip="云端录像与设备录像下载产生的缓存文件按录制时间自动清理，默认保留 7 天。"
-                  :validate-status="cloudRecordingRetentionValid ? undefined : 'error'"
+                  <a-option value="UDP">UDP</a-option>
+                  <a-option value="TCP-Active">TCP 主动</a-option>
+                  <a-option value="TCP-Passive">TCP 被动</a-option>
+                </a-select>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="defaultChannelAudioEnabled"
+                label="全局通道开启音频"
+                tooltip="仅影响之后通过 Catalog 新发现的通道，现有通道保持原音频设置；默认开启。"
+              >
+                <a-switch
+                  v-model="draft.defaultChannelAudioEnabled"
+                  :loading="defaultChannelAudioLoading || defaultChannelAudioSaving"
+                  :disabled="defaultChannelAudioLoading || defaultChannelAudioSaving || !defaultChannelAudioReady"
                 >
-                  <s-number-field
-                    ref="cloudRecordingRetentionField"
-                    v-model="draft.cloudRecordingRetentionDays"
-                    class="service-config-number-input"
-                    :min="1"
-                    :max="365"
-                    required
-                    :disabled="cloudRecordingRetentionLoading || cloudRecordingRetentionSaving || !cloudRecordingRetentionReady"
-                  />
-                  <template v-if="!cloudRecordingRetentionValid" #extra>
-                    <span>请输入 1-365 之间的整数</span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="recordCacheTailToleranceSec"
-                  label="录像缓存尾部容差（秒）"
-                  tooltip="设备拒绝最后一小段回放请求时，只要已有录像文件且剩余时间不超过该值，就将任务按成功收尾；默认 2 秒，设置为 0 可关闭。"
-                  :validate-status="recordCacheTailToleranceValid ? undefined : 'error'"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="syncChannelsOnOnline"
+                label="设备上线时同步通道"
+                tooltip="设备首次上线或离线恢复时，自动向设备查询 Catalog 并同步通道。"
+              >
+                <a-switch
+                  v-model="draft.syncChannelsOnOnline"
+                  :loading="syncChannelsOnOnlineLoading || syncChannelsOnOnlineSaving"
+                  :disabled="syncChannelsOnOnlineLoading || syncChannelsOnOnlineSaving || !syncChannelsOnOnlineReady"
                 >
-                  <s-number-field
-                    ref="recordCacheTailToleranceField"
-                    v-model="draft.recordCacheTailToleranceSec"
-                    class="service-config-number-input"
-                    :min="0"
-                    :max="30"
-                    required
-                    :disabled="aggregateLoading || aggregateSaving || !aggregateReady"
-                  />
-                  <template v-if="!recordCacheTailToleranceValid" #extra>
-                    <span>请输入 0-30 之间的整数</span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="ignoreChannelOfflineStatusNotify"
-                  label="忽略通道离线/异常通知"
-                  tooltip="开启后忽略 Catalog NOTIFY 上报的 OFF、VLOST、DEFECT，仅用于兼容错误状态消息；默认关闭。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="sipLogEnabled"
+                data-field="sipLogEnabled"
+                :class="{ 'sip-log-focused': isSipLogFocused }"
+                label="是否开启 SIP 日志"
+                :tooltip="
+                  sipLogApplied
+                    ? '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。'
+                    : '保存后会热重载 SIP 服务，采集原始信令并写入 Trace 存储；默认关闭。配置尚未应用，SIP 服务当前状态与开关不一致。'
+                "
+              >
+                <a-switch
+                  v-model="draft.sipLogEnabled"
+                  :loading="sipLogLoading || sipLogSaving"
+                  :disabled="sipLogLoading || sipLogSaving || !sipLogReady"
                 >
-                  <a-switch
-                    v-model="draft.ignoreChannelOfflineStatusNotify"
-                    :loading="ignoreChannelOfflineStatusNotifyLoading || ignoreChannelOfflineStatusNotifySaving"
-                    :disabled="
-                      ignoreChannelOfflineStatusNotifyLoading ||
-                      ignoreChannelOfflineStatusNotifySaving ||
-                      !ignoreChannelOfflineStatusNotifyReady
-                    "
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="onlineOnHeartbeat"
-                  label="心跳恢复设备在线状态"
-                  tooltip="开启后，离线设备收到 Keepalive 会恢复为在线；关闭后仍记录最后心跳时间，但保持当前设备状态。默认开启。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="cloudRecordingRetentionDays"
+                label="云端录像默认保留天数（天）"
+                tooltip="云端录像与设备录像下载产生的缓存文件按录制时间自动清理，默认保留 7 天。"
+                :validate-status="cloudRecordingRetentionValid ? undefined : 'error'"
+              >
+                <s-number-field
+                  ref="cloudRecordingRetentionField"
+                  v-model="draft.cloudRecordingRetentionDays"
+                  class="service-config-number-input"
+                  :min="1"
+                  :max="365"
+                  required
+                  :disabled="cloudRecordingRetentionLoading || cloudRecordingRetentionSaving || !cloudRecordingRetentionReady"
+                />
+                <template v-if="!cloudRecordingRetentionValid" #extra>
+                  <span>请输入 1-365 之间的整数</span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="recordCacheTailToleranceSec"
+                label="录像缓存尾部容差（秒）"
+                tooltip="设备拒绝最后一小段回放请求时，只要已有录像文件且剩余时间不超过该值，就将任务按成功收尾；默认 2 秒，设置为 0 可关闭。"
+                :validate-status="recordCacheTailToleranceValid ? undefined : 'error'"
+              >
+                <s-number-field
+                  ref="recordCacheTailToleranceField"
+                  v-model="draft.recordCacheTailToleranceSec"
+                  class="service-config-number-input"
+                  :min="0"
+                  :max="30"
+                  required
+                  :disabled="aggregateLoading || aggregateSaving || !aggregateReady"
+                />
+                <template v-if="!recordCacheTailToleranceValid" #extra>
+                  <span>请输入 0-30 之间的整数</span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="ignoreChannelOfflineStatusNotify"
+                label="忽略通道离线/异常通知"
+                tooltip="开启后忽略 Catalog NOTIFY 上报的 OFF、VLOST、DEFECT，仅用于兼容错误状态消息；默认关闭。"
+              >
+                <a-switch
+                  v-model="draft.ignoreChannelOfflineStatusNotify"
+                  :loading="ignoreChannelOfflineStatusNotifyLoading || ignoreChannelOfflineStatusNotifySaving"
+                  :disabled="
+                    ignoreChannelOfflineStatusNotifyLoading ||
+                    ignoreChannelOfflineStatusNotifySaving ||
+                    !ignoreChannelOfflineStatusNotifyReady
+                  "
                 >
-                  <a-switch
-                    v-model="draft.onlineOnHeartbeat"
-                    :loading="onlineOnHeartbeatLoading || onlineOnHeartbeatSaving"
-                    :disabled="onlineOnHeartbeatLoading || onlineOnHeartbeatSaving || !onlineOnHeartbeatReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="saveAlarmMessages"
-                  label="是否存储报警消息"
-                  tooltip="开启后将设备报警通知写入报警管理；关闭后仍接收和解析报警通知，但不写入报警记录。默认关闭。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="onlineOnHeartbeat"
+                label="心跳恢复设备在线状态"
+                tooltip="开启后，离线设备收到 Keepalive 会恢复为在线；关闭后仍记录最后心跳时间，但保持当前设备状态。默认开启。"
+              >
+                <a-switch
+                  v-model="draft.onlineOnHeartbeat"
+                  :loading="onlineOnHeartbeatLoading || onlineOnHeartbeatSaving"
+                  :disabled="onlineOnHeartbeatLoading || onlineOnHeartbeatSaving || !onlineOnHeartbeatReady"
                 >
-                  <a-switch
-                    v-model="draft.saveAlarmMessages"
-                    :loading="saveAlarmMessagesLoading || saveAlarmMessagesSaving"
-                    :disabled="saveAlarmMessagesLoading || saveAlarmMessagesSaving || !saveAlarmMessagesReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="alarmPopup"
-                  label="设备告警实时弹出"
-                  tooltip="开启后，设备上报报警时在页面右侧弹出提示，几秒后自动消失。与「是否存储报警消息」互不影响：不存库也能弹。默认开启。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="saveAlarmMessages"
+                label="是否存储报警消息"
+                tooltip="开启后将设备报警通知写入报警管理；关闭后仍接收和解析报警通知，但不写入报警记录。默认关闭。"
+              >
+                <a-switch
+                  v-model="draft.saveAlarmMessages"
+                  :loading="saveAlarmMessagesLoading || saveAlarmMessagesSaving"
+                  :disabled="saveAlarmMessagesLoading || saveAlarmMessagesSaving || !saveAlarmMessagesReady"
                 >
-                  <a-switch
-                    v-model="draft.alarmPopup"
-                    :loading="aggregateLoading || aggregateSaving"
-                    :disabled="aggregateLoading || aggregateSaving || !aggregateReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="sipTimeoutSec"
-                  label="SIP 命令超时时间（秒）"
-                  tooltip="控制平台向设备发送 MESSAGE、SUBSCRIBE、直播、回放和对讲 INVITE 时等待响应的默认时长，默认 10 秒。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="alarmPopup"
+                label="设备告警实时弹出"
+                tooltip="开启后，设备上报报警时在页面右侧弹出提示，几秒后自动消失。与「是否存储报警消息」互不影响：不存库也能弹。默认开启。"
+              >
+                <a-switch
+                  v-model="draft.alarmPopup"
+                  :loading="aggregateLoading || aggregateSaving"
+                  :disabled="aggregateLoading || aggregateSaving || !aggregateReady"
                 >
-                  <s-number-field
-                    ref="sipTimeoutField"
-                    v-model="draft.sipTimeoutSec"
-                    class="service-config-number-input"
-                    :min="1"
-                    :max="300"
-                    required
-                    :disabled="sipCommandTimeoutLoading || sipCommandTimeoutSaving || !sipCommandTimeoutReady"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="preallocationMode"
-                  label="预分配模式"
-                  tooltip="开启后，未知国标 ID 将被拒绝注册，需要先在设备列表新建设备；默认关闭。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="sipTimeoutSec"
+                label="SIP 命令超时时间（秒）"
+                tooltip="控制平台向设备发送 MESSAGE、SUBSCRIBE、直播、回放和对讲 INVITE 时等待响应的默认时长，默认 10 秒。"
+              >
+                <s-number-field
+                  ref="sipTimeoutField"
+                  v-model="draft.sipTimeoutSec"
+                  class="service-config-number-input"
+                  :min="1"
+                  :max="300"
+                  required
+                  :disabled="sipCommandTimeoutLoading || sipCommandTimeoutSaving || !sipCommandTimeoutReady"
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="preallocationMode"
+                label="预分配模式"
+                tooltip="开启后，未知国标 ID 将被拒绝注册，需要先在设备列表新建设备；默认关闭。"
+              >
+                <a-switch
+                  v-model="draft.preallocationMode"
+                  :loading="preallocationModeLoading || preallocationModeSaving"
+                  :disabled="preallocationModeLoading || preallocationModeSaving || !preallocationModeReady"
                 >
-                  <a-switch
-                    v-model="draft.preallocationMode"
-                    :loading="preallocationModeLoading || preallocationModeSaving"
-                    :disabled="preallocationModeLoading || preallocationModeSaving || !preallocationModeReady"
-                  >
-                    <template #checked>开启</template>
-                    <template #unchecked>关闭</template>
-                  </a-switch>
-                </a-form-item>
-              </a-col>
-              <a-col :span="24">
-                <a-form-item
-                  field="globalSubscriptionItems"
-                  label="全局订阅项目"
-                  tooltip="设备下次上线时，为尚未单独配置的订阅项目应用默认值；设备已有订阅配置保持不变。默认不启用。"
+                  <template #checked>开启</template>
+                  <template #unchecked>关闭</template>
+                </a-switch>
+              </a-form-item>
+            </a-col>
+            <a-col :span="24">
+              <a-form-item
+                field="globalSubscriptionItems"
+                label="全局订阅项目"
+                tooltip="设备下次上线时，为尚未单独配置的订阅项目应用默认值；设备已有订阅配置保持不变。默认不启用。"
+              >
+                <a-checkbox-group
+                  v-model="draft.globalSubscriptionItems"
+                  class="global-subscription-items"
+                  :disabled="globalSubscriptionLoading || globalSubscriptionSaving || !globalSubscriptionReady"
                 >
-                  <a-checkbox-group
-                    v-model="draft.globalSubscriptionItems"
-                    class="global-subscription-items"
-                    :disabled="globalSubscriptionLoading || globalSubscriptionSaving || !globalSubscriptionReady"
-                  >
-                    <a-checkbox value="catalog">目录</a-checkbox>
-                    <a-checkbox value="alarm">报警</a-checkbox>
-                    <a-checkbox value="mobile_position">位置</a-checkbox>
-                    <a-checkbox value="ptz_precise_position">PTZ 精准位置变化（2022）</a-checkbox>
-                  </a-checkbox-group>
-                </a-form-item>
-              </a-col>
-              <a-col :span="24">
-                <a-form-item
-                  field="channelTypeFilter"
-                  label="过滤通道类型"
-                  tooltip="勾选后，设备上报的这些类型通道会在目录入库时直接丢弃（不建通道、不建目录节点），通道列表也会立即隐藏同类型存量。不选 = 全部入库。"
+                  <a-checkbox value="catalog">目录</a-checkbox>
+                  <a-checkbox value="alarm">报警</a-checkbox>
+                  <a-checkbox value="mobile_position">位置</a-checkbox>
+                  <a-checkbox value="ptz_precise_position">PTZ 精准位置变化（2022）</a-checkbox>
+                </a-checkbox-group>
+              </a-form-item>
+            </a-col>
+            <a-col :span="24">
+              <a-form-item
+                field="channelTypeFilter"
+                label="过滤通道类型"
+                tooltip="勾选后，设备上报的这些类型通道会在目录入库时直接丢弃（不建通道、不建目录节点），通道列表也会立即隐藏同类型存量。不选 = 全部入库。"
+              >
+                <a-select
+                  v-model="draft.channelTypeFilter"
+                  class="channel-type-filter-select"
+                  multiple
+                  allow-clear
+                  placeholder="不选则全部入库"
+                  :disabled="channelTypeFilterLoading || channelTypeFilterSaving || !channelTypeFilterReady"
                 >
-                  <a-select
-                    v-model="draft.channelTypeFilter"
-                    class="channel-type-filter-select"
-                    multiple
-                    allow-clear
-                    placeholder="不选则全部入库"
-                    :disabled="channelTypeFilterLoading || channelTypeFilterSaving || !channelTypeFilterReady"
-                  >
-                    <a-option v-for="option in channelTypeFilterOptions" :key="option.value" :value="option.value">
-                      {{ option.label }}
-                    </a-option>
+                  <a-option v-for="option in channelTypeFilterOptions" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </a-option>
+                </a-select>
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-form>
+      </a-card>
+    </section>
+
+    <section
+      v-show="activeTab === 'playback'"
+      id="service-config-panel-playback"
+      class="service-config-panel"
+      role="tabpanel"
+      aria-labelledby="service-config-tab-playback"
+      data-tab-panel="playback"
+    >
+      <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
+        <a-form class="uvp-system-form" :layout="formLayout" :model="draft.playback" auto-label-width>
+          <a-row :gutter="24">
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="defaultProtocol"
+                label="默认播放协议"
+                tooltip="仅影响之后新建的实时播放和设备录像回放；当前正在播放的会话不切换。"
+              >
+                <a-select
+                  v-model="draft.playback.defaultProtocol"
+                  class="playback-protocol-select"
+                  :loading="defaultPlaybackProtocolLoading || defaultPlaybackProtocolSaving"
+                  :disabled="defaultPlaybackProtocolLoading || defaultPlaybackProtocolSaving || !defaultPlaybackProtocolReady"
+                >
+                  <a-option v-for="option in playbackProtocolOptions" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </a-option>
+                </a-select>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="videoShare.ttlSeconds"
+                label="分享链接有效期"
+                tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
+                :validate-status="videoShareConfigValid ? undefined : 'error'"
+                :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
+              >
+                <div class="video-share-expiry-control">
+                  <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
+                    <a-option value="180">3 分钟</a-option>
+                    <a-option value="300">5 分钟</a-option>
+                    <a-option value="1800">30 分钟</a-option>
+                    <a-option value="3600">1 小时</a-option>
+                    <a-option value="custom">自定义</a-option>
                   </a-select>
-                </a-form-item>
-              </a-col>
-            </a-row>
-          </a-form>
-        </a-card>
-      </a-tab-pane>
-
-      <a-tab-pane key="playback" title="播放相关">
-        <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-          <a-form class="uvp-system-form" :layout="formLayout" :model="draft.playback" auto-label-width>
-            <a-row :gutter="24">
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="defaultProtocol"
-                  label="默认播放协议"
-                  tooltip="仅影响之后新建的实时播放和设备录像回放；当前正在播放的会话不切换。"
-                >
-                  <a-select
-                    v-model="draft.playback.defaultProtocol"
-                    class="playback-protocol-select"
-                    :loading="defaultPlaybackProtocolLoading || defaultPlaybackProtocolSaving"
-                    :disabled="defaultPlaybackProtocolLoading || defaultPlaybackProtocolSaving || !defaultPlaybackProtocolReady"
+                  <a-input-number
+                    v-if="draft.videoShare.ttlChoice === 'custom'"
+                    v-model="draft.videoShare.customMinutes"
+                    :min="1"
+                    :max="153722867"
+                    :precision="0"
+                    :disabled="!configReady || aggregateSaving"
+                    aria-label="自定义分享有效期（分钟）"
+                  />
+                </div>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="fixedAddressEnabled"
+                label="固定播放地址"
+                tooltip="开启后，新建实时播放使用稳定的固定播放地址；关闭时沿用动态播放地址。"
+              >
+                <a-switch
+                  v-model="draft.playback.fixedAddressEnabled"
+                  :loading="fixedAddressPlaybackLoading || fixedAddressPlaybackSaving"
+                  :disabled="
+                    fixedAddressBlocked || fixedAddressPlaybackLoading || fixedAddressPlaybackSaving || !fixedAddressPlaybackReady
+                  "
+                />
+                <template v-if="fixedAddressBlocked" #extra>
+                  <span
+                    >存在已启用的单端口媒体节点（{{
+                      singlePortNodes.map(node => node.name).join("、")
+                    }}），固定播放地址及自动点播不可用。</span
                   >
-                    <a-option v-for="option in playbackProtocolOptions" :key="option.value" :value="option.value">
-                      {{ option.label }}
-                    </a-option>
-                  </a-select>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="videoShare.ttlSeconds"
-                  label="分享链接有效期"
-                  tooltip="所有通道统一使用该有效期；修改后只影响之后生成的链接。"
-                  :validate-status="videoShareConfigValid ? undefined : 'error'"
-                  :help="videoShareConfigValid ? undefined : '自定义有效期请输入正整数分钟'"
-                >
-                  <div class="video-share-expiry-control">
-                    <a-select v-model="draft.videoShare.ttlChoice" :disabled="!configReady || aggregateSaving">
-                      <a-option value="180">3 分钟</a-option>
-                      <a-option value="300">5 分钟</a-option>
-                      <a-option value="1800">30 分钟</a-option>
-                      <a-option value="3600">1 小时</a-option>
-                      <a-option value="custom">自定义</a-option>
-                    </a-select>
-                    <a-input-number
-                      v-if="draft.videoShare.ttlChoice === 'custom'"
-                      v-model="draft.videoShare.customMinutes"
-                      :min="1"
-                      :max="153722867"
-                      :precision="0"
-                      :disabled="!configReady || aggregateSaving"
-                      aria-label="自定义分享有效期（分钟）"
-                    />
-                  </div>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="fixedAddressEnabled"
-                  label="固定播放地址"
-                  tooltip="开启后，新建实时播放使用稳定的固定播放地址；关闭时沿用动态播放地址。"
-                >
-                  <a-switch
-                    v-model="draft.playback.fixedAddressEnabled"
-                    :loading="fixedAddressPlaybackLoading || fixedAddressPlaybackSaving"
-                    :disabled="
-                      fixedAddressBlocked ||
-                      fixedAddressPlaybackLoading ||
-                      fixedAddressPlaybackSaving ||
-                      !fixedAddressPlaybackReady
-                    "
-                  />
-                  <template v-if="fixedAddressBlocked" #extra>
-                    <span
-                      >存在已启用的单端口媒体节点（{{
-                        singlePortNodes.map(node => node.name).join("、")
-                      }}），固定播放地址及自动点播不可用。</span
-                    >
-                    <router-link :to="{ path: '/media/nodes' }">前往节点管理</router-link>
-                    <span>，全部改为多端口或停用这些节点后可手动开启。</span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="autoOnDemandEnabled"
-                  label="自动点播"
-                  tooltip="仅在固定播放地址开启时生效；访问缺少媒体流的实时地址时自动发起点播。"
-                >
-                  <a-switch
-                    v-model="draft.playback.autoOnDemandEnabled"
-                    :loading="fixedAddressPlaybackLoading || fixedAddressPlaybackSaving"
-                    :disabled="
-                      fixedAddressBlocked ||
-                      !draft.playback.fixedAddressEnabled ||
-                      fixedAddressPlaybackLoading ||
-                      fixedAddressPlaybackSaving ||
-                      !fixedAddressPlaybackReady
-                    "
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="authEnabled"
-                  label="播放鉴权"
-                  tooltip="开启后播放地址携带按配置有效期签发的短时凭证，仅限制新连接和重连，不会主动中断已建立播放；关闭后媒体裸地址泄露即可被直接使用。"
-                >
-                  <a-switch
-                    :model-value="draft.playback.authEnabled"
-                    :loading="playAuthLoading || playAuthSaving"
-                    :disabled="playAuthLoading || playAuthSaving || !playAuthReady || playAuthRequiredByOpenAPI"
-                    @update:model-value="handlePlayAuthEnabledChange"
-                  />
-                  <template v-if="playAuthRequiredByOpenAPI" #extra>
-                    <span>OpenAPI 播放隔离要求持续鉴权，停用 OpenAPI 不会解除此保护；历史裸播放地址不再放行。</span>
-                    <span v-if="playAuthConfigConflict">配置文件请求关闭鉴权，当前仍强制开启；请核对配置文件。</span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="authBindClientIP"
-                  label="绑定客户端 IP"
-                  tooltip="仅在播放鉴权开启时生效。NAT、VPN、移动网络切换、IPv6 临时地址或代理拓扑变化可能导致合法重连被拒绝。"
-                >
-                  <a-switch
-                    v-model="draft.playback.authBindClientIP"
-                    :loading="playAuthLoading || playAuthSaving"
-                    :disabled="!draft.playback.authEnabled || playAuthLoading || playAuthSaving || !playAuthReady"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="authTTLSeconds"
-                  label="凭证有效期（秒）"
-                  tooltip="仅影响新签发的播放凭证；已签发凭证保持原到期时间。默认 120 秒。"
-                  :validate-status="playAuthTTLValid ? undefined : 'error'"
-                >
-                  <s-number-field
-                    ref="playAuthTTLField"
-                    v-model="draft.playback.authTTLSeconds"
-                    class="service-config-number-input"
-                    :min="60"
-                    :max="3600"
-                    required
-                    :disabled="playAuthLoading || playAuthSaving || !playAuthReady"
-                  />
-                  <template v-if="!playAuthTTLValid" #extra>
-                    <span>请输入 60-3600 之间的整数</span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="pushAuthEnabled"
-                  label="推流鉴权"
-                  tooltip="开启后只有登记过、并带对密钥的第三方推流才被接受；没登记过的推流一律拒绝。国标点播与对讲不受影响。关闭后任何人都可以往平台推流。"
-                >
-                  <a-switch v-model="draft.playback.pushAuthEnabled" />
-                  <template #extra>
-                    <span v-if="draft.playback.pushAuthEnabled">
-                      未登记的推流会被拒绝，新增第三方推流请先在「推拉流管理 → 推流接入」登记。
-                    </span>
-                    <span v-else> 任何人都可以推流，平台不校验密钥。 </span>
-                  </template>
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="playTimeoutMs"
-                  label="点播超时时间（毫秒）"
-                  tooltip="控制实时点播从发送 INVITE 到媒体流就绪的总等待时间。"
-                  :validate-status="playTimeoutValid ? undefined : 'error'"
-                >
-                  <s-number-field
-                    ref="playTimeoutField"
-                    v-model="draft.playback.playTimeoutMs"
-                    class="service-config-number-input"
-                    :min="1000"
-                    :max="300000"
-                    required
-                    :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="onDemandLive"
-                  label="按需直播"
-                  tooltip="这是按需直播的新通道默认值；仅应用于通过 Catalog 新发现的通道，已有通道保持不变。"
-                >
-                  <a-switch
-                    v-model="draft.playback.onDemandLive"
-                    :loading="playbackSettingsLoading || playbackSettingsSaving"
-                    :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :span="isMobile ? 24 : 12">
-                <a-form-item
-                  field="cloudRecordingEnabled"
-                  label="云端录像"
-                  tooltip="这是云端录像的新通道默认值；仅应用于通过 Catalog 新发现的通道，开启后录像对账可能自动发起拉流。"
-                >
-                  <a-switch
-                    v-model="draft.playback.cloudRecordingEnabled"
-                    :loading="playbackSettingsLoading || playbackSettingsSaving"
-                    :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
-                  />
-                </a-form-item>
-              </a-col>
-            </a-row>
-          </a-form>
-        </a-card>
-      </a-tab-pane>
+                  <router-link :to="{ path: '/media/nodes' }">前往节点管理</router-link>
+                  <span>，全部改为多端口或停用这些节点后可手动开启。</span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="autoOnDemandEnabled"
+                label="自动点播"
+                tooltip="仅在固定播放地址开启时生效；访问缺少媒体流的实时地址时自动发起点播。"
+              >
+                <a-switch
+                  v-model="draft.playback.autoOnDemandEnabled"
+                  :loading="fixedAddressPlaybackLoading || fixedAddressPlaybackSaving"
+                  :disabled="
+                    fixedAddressBlocked ||
+                    !draft.playback.fixedAddressEnabled ||
+                    fixedAddressPlaybackLoading ||
+                    fixedAddressPlaybackSaving ||
+                    !fixedAddressPlaybackReady
+                  "
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="authEnabled"
+                label="播放鉴权"
+                tooltip="开启后播放地址携带按配置有效期签发的短时凭证，仅限制新连接和重连，不会主动中断已建立播放；关闭后媒体裸地址泄露即可被直接使用。"
+              >
+                <a-switch
+                  :model-value="draft.playback.authEnabled"
+                  :loading="playAuthLoading || playAuthSaving"
+                  :disabled="playAuthLoading || playAuthSaving || !playAuthReady || playAuthRequiredByOpenAPI"
+                  @update:model-value="handlePlayAuthEnabledChange"
+                />
+                <template v-if="playAuthRequiredByOpenAPI" #extra>
+                  <span>OpenAPI 播放隔离要求持续鉴权，停用 OpenAPI 不会解除此保护；历史裸播放地址不再放行。</span>
+                  <span v-if="playAuthConfigConflict">配置文件请求关闭鉴权，当前仍强制开启；请核对配置文件。</span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="authBindClientIP"
+                label="绑定客户端 IP"
+                tooltip="仅在播放鉴权开启时生效。NAT、VPN、移动网络切换、IPv6 临时地址或代理拓扑变化可能导致合法重连被拒绝。"
+              >
+                <a-switch
+                  v-model="draft.playback.authBindClientIP"
+                  :loading="playAuthLoading || playAuthSaving"
+                  :disabled="!draft.playback.authEnabled || playAuthLoading || playAuthSaving || !playAuthReady"
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="authTTLSeconds"
+                label="凭证有效期（秒）"
+                tooltip="仅影响新签发的播放凭证；已签发凭证保持原到期时间。默认 120 秒。"
+                :validate-status="playAuthTTLValid ? undefined : 'error'"
+              >
+                <s-number-field
+                  ref="playAuthTTLField"
+                  v-model="draft.playback.authTTLSeconds"
+                  class="service-config-number-input"
+                  :min="60"
+                  :max="3600"
+                  required
+                  :disabled="playAuthLoading || playAuthSaving || !playAuthReady"
+                />
+                <template v-if="!playAuthTTLValid" #extra>
+                  <span>请输入 60-3600 之间的整数</span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="pushAuthEnabled"
+                label="推流鉴权"
+                tooltip="开启后只有登记过、并带对密钥的第三方推流才被接受；没登记过的推流一律拒绝。国标点播与对讲不受影响。关闭后任何人都可以往平台推流。"
+              >
+                <a-switch v-model="draft.playback.pushAuthEnabled" />
+                <template #extra>
+                  <span v-if="draft.playback.pushAuthEnabled">
+                    未登记的推流会被拒绝，新增第三方推流请先在「推拉流管理 → 推流接入」登记。
+                  </span>
+                  <span v-else> 任何人都可以推流，平台不校验密钥。 </span>
+                </template>
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="playTimeoutMs"
+                label="点播超时时间（毫秒）"
+                tooltip="控制实时点播从发送 INVITE 到媒体流就绪的总等待时间。"
+                :validate-status="playTimeoutValid ? undefined : 'error'"
+              >
+                <s-number-field
+                  ref="playTimeoutField"
+                  v-model="draft.playback.playTimeoutMs"
+                  class="service-config-number-input"
+                  :min="1000"
+                  :max="300000"
+                  required
+                  :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="onDemandLive"
+                label="按需直播"
+                tooltip="这是按需直播的新通道默认值；仅应用于通过 Catalog 新发现的通道，已有通道保持不变。"
+              >
+                <a-switch
+                  v-model="draft.playback.onDemandLive"
+                  :loading="playbackSettingsLoading || playbackSettingsSaving"
+                  :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :span="isMobile ? 24 : 12">
+              <a-form-item
+                field="cloudRecordingEnabled"
+                label="云端录像"
+                tooltip="这是云端录像的新通道默认值；仅应用于通过 Catalog 新发现的通道，开启后录像对账可能自动发起拉流。"
+              >
+                <a-switch
+                  v-model="draft.playback.cloudRecordingEnabled"
+                  :loading="playbackSettingsLoading || playbackSettingsSaving"
+                  :disabled="playbackSettingsLoading || playbackSettingsSaving || !playbackSettingsReady"
+                />
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-form>
+      </a-card>
+    </section>
 
-      <a-tab-pane key="cascade" title="国标级联">
-        <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
-          <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
-            <a-row :gutter="24">
-              <a-col v-for="field in cascadeFields" :key="field.key" :span="isMobile ? 24 : 12">
-                <a-form-item
-                  :field="`cascade.${field.key}`"
-                  :label="field.label"
-                  :tooltip="field.tooltip"
-                  :required="field.required"
-                  :validate-status="cascadeErrors[field.key] ? 'error' : undefined"
-                  :help="cascadeErrors[field.key]"
-                >
-                  <a-input
-                    v-model="draft.cascade[field.key]"
-                    class="service-config-text-input"
-                    :max-length="field.max"
-                    :disabled="configSaving || !configReady"
-                    :allow-clear="!field.required"
-                  />
-                </a-form-item>
-              </a-col>
-            </a-row>
-          </a-form>
-        </a-card>
-      </a-tab-pane>
+    <section
+      v-show="activeTab === 'cascade'"
+      id="service-config-panel-cascade"
+      class="service-config-panel"
+      role="tabpanel"
+      aria-labelledby="service-config-tab-cascade"
+      data-tab-panel="cascade"
+    >
+      <a-card :bordered="false" class="uvp-system-panel uvp-system-panel--dense mb-4">
+        <a-form class="uvp-system-form" :layout="formLayout" :model="draft" auto-label-width>
+          <a-row :gutter="24">
+            <a-col v-for="field in cascadeFields" :key="field.key" :span="isMobile ? 24 : 12">
+              <a-form-item
+                :field="`cascade.${field.key}`"
+                :label="field.label"
+                :tooltip="field.tooltip"
+                :required="field.required"
+                :validate-status="cascadeErrors[field.key] ? 'error' : undefined"
+                :help="cascadeErrors[field.key]"
+              >
+                <a-input
+                  v-model="draft.cascade[field.key]"
+                  class="service-config-text-input"
+                  :max-length="field.max"
+                  :disabled="configSaving || !configReady"
+                  :allow-clear="!field.required"
+                />
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-form>
+      </a-card>
+    </section>
 
-      <a-tab-pane key="time-sync" title="设备校时">
-        <DeviceTimeSyncPanel
-          v-model:enabled="draft.deviceTimeSync"
-          v-model:ntp-server="draft.deviceTimeSyncServer"
-          :status="deviceTimeSyncStatus"
-          :disabled="!configReady || aggregateSaving"
-          :saving="aggregateSaving"
-          @syncNow="handleTimeSyncNow"
-        />
-      </a-tab-pane>
-    </a-tabs>
+    <section
+      v-show="activeTab === 'time-sync'"
+      id="service-config-panel-time-sync"
+      class="service-config-panel"
+      role="tabpanel"
+      aria-labelledby="service-config-tab-time-sync"
+      data-tab-panel="time-sync"
+    >
+      <DeviceTimeSyncPanel
+        v-model:enabled="draft.deviceTimeSync"
+        v-model:ntp-server="draft.deviceTimeSyncServer"
+        :status="deviceTimeSyncStatus"
+        :disabled="!configReady || aggregateSaving"
+        :saving="aggregateSaving"
+        @syncNow="handleTimeSyncNow"
+      />
+    </section>
   </div>
 </template>
 
@@ -1470,27 +1512,70 @@ onUnmounted(() => {
   box-shadow: 0 0 0 2px var(--uvp-brand, #2563eb) inset;
 }
 
+// 页签切换条与「推拉流管理」（MediaWorkspaceShell 的 __tabs）同一套观感：
+// 无胶囊外框、无底色，当前项蓝色加粗 + 底部 3px 下划线。
+.service-config-toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
 .service-config-tabs {
-  :deep(.arco-tabs-nav) {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-  }
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  min-height: 38px;
+  overflow-x: auto;
+}
 
-  :deep(.arco-tabs-nav-tab) {
-    flex: 0 0 auto;
-  }
+.service-config-tabs button {
+  position: relative;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 14px;
+  color: var(--zlm-text-3);
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
 
-  :deep(.arco-tabs-nav-extra) {
-    display: flex;
-    align-items: center;
-    padding-right: 0;
-    margin-left: auto;
-  }
+.service-config-tabs button:hover {
+  color: var(--zlm-brand-600);
+  background: transparent;
+}
+
+.service-config-tabs button.is-active {
+  font-weight: var(--zlm-fw-semibold);
+  color: var(--zlm-brand-600);
+  background: transparent;
+}
+
+.service-config-tabs button.is-active::after {
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 3px;
+  content: "";
+  background: var(--zlm-brand-500);
+  border-radius: 3px 3px 0 0;
+}
+
+.service-config-tabs button:focus-visible {
+  outline: 2px solid var(--zlm-brand-500);
+  outline-offset: 1px;
 }
 
 .service-config-tabs__actions {
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: center;
 }
@@ -1641,30 +1726,23 @@ onUnmounted(() => {
     width: 100% !important;
   }
 
+  .service-config-toolbar {
+    flex-direction: column;
+    gap: 8px;
+  }
+
   .service-config-tabs {
-    :deep(.arco-tabs-nav) {
-      position: relative;
-      padding-bottom: 48px;
-    }
+    width: 100%;
+  }
 
-    :deep(.arco-tabs-nav-tab) {
-      flex: 1 1 auto;
-      max-width: 100%;
-    }
+  .service-config-tabs button {
+    padding-right: 10px;
+    padding-left: 10px;
+    font-size: 13px;
+  }
 
-    :deep(.arco-tabs-tab) {
-      min-width: 0;
-      padding-right: 8px;
-      padding-left: 8px;
-      margin: 0;
-      font-size: 13px;
-    }
-
-    :deep(.arco-tabs-nav-extra) {
-      position: absolute;
-      right: 0;
-      bottom: 0;
-    }
+  .service-config-tabs__actions {
+    align-self: flex-end;
   }
 }
 </style>

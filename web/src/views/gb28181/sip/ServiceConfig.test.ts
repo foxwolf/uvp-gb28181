@@ -392,8 +392,18 @@ describe("ServiceConfig edit mode", () => {
 
     expect(api.fetchServiceConfig).toHaveBeenCalledOnce();
     expect(wrapper.find(".service-config-page").exists()).toBe(true);
-    expect(wrapper.find(".uvp-system-tabs").exists()).toBe(true);
+    expect(wrapper.find(".service-config-tabs").exists()).toBe(true);
+    expect(wrapper.find(".uvp-system-tabs").exists()).toBe(false);
     expect(wrapper.find(".service-config-shell").exists()).toBe(false);
+    const tabs = wrapper.findAll(".service-config-tabs button[role='tab']");
+    expect(tabs.map(tab => tab.text())).toEqual(["国标相关", "播放相关", "国标级联", "设备校时"]);
+    expect(tabs[0].classes()).toContain("is-active");
+    await tabs[1].trigger("click");
+    expect(tabs[1].classes()).toContain("is-active");
+    expect(tabs[0].classes()).not.toContain("is-active");
+    expect(wrapper.get("[data-tab-panel='playback']").attributes("style")).toBeUndefined();
+    expect(wrapper.get("[data-tab-panel='gb']").attributes("style")).toContain("display: none");
+    await tabs[0].trigger("click");
     // 设备校时独立成页签后多了「配置卡 + 状态卡」两张卡与一个表单。
     expect(wrapper.findAll(".uvp-system-panel")).toHaveLength(5);
     expect(wrapper.findAll(".uvp-system-form")).toHaveLength(4);
@@ -1360,8 +1370,8 @@ describe("ServiceConfig edit mode", () => {
     await flushPromises();
     const toggle = wrapper.get("[data-field='videoShare.defaultEnabled'] button");
     const field = wrapper.get("[data-field='videoShare.ttlSeconds']");
-    expect(field.element.closest("section")?.getAttribute("title")).toBe("播放相关");
-    expect(toggle.element.closest("section")?.getAttribute("title")).toBe("国标相关");
+    expect(field.element.closest("section")?.getAttribute("data-tab-panel")).toBe("playback");
+    expect(toggle.element.closest("section")?.getAttribute("data-tab-panel")).toBe("gb");
     expect(toggle.text()).toBe("false");
     expect(field.get("select").element).toHaveProperty("value", "300");
     expect(field.get("select").element).toHaveProperty("disabled", false);
