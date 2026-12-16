@@ -233,7 +233,7 @@ func ensureMustChangePasswordColumn(ctx context.Context, db *sql.DB) error {
 
 // unlockLoginLock 尽力清除 Redis 里的登录锁定键。
 //
-// 为什么值得做：连错 3 次（safe.loginlockthreshold）会锁 600 秒，而现场"重置完登不进去"
+// 为什么值得做：连错达到默认阈值（safe.loginlockthreshold，默认 6 次）会锁 600 秒，而现场"重置完登不进去"
 // 的第一嫌疑就是它 —— 这一步省掉一次来回。
 // ⛔ 全程 **best-effort**：Redis 没起、端口不通、口令不对都不算失败（改库已经成功了），
 //
