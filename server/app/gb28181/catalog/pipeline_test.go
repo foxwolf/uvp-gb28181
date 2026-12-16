@@ -310,7 +310,7 @@ func TestPipeline_IngestDoesNotOverwriteExistingPlaybackPolicy(t *testing.T) {
 //
 // ⛔ 原测试断言过「报警输入不能出现在 gb_channel」——那是在用「不进表」表达
 // 「不可播放」。现在改成「进表但类型不可播放」，语义维度不能丢：
-// channel_type 必须是 134，且 IsPlayableChannelType 必须为 false。
+// 语义维度不能丢：channel_type 必须是 134（平台已解除类型对播放的限制）。
 func TestPipeline_IngestPersistsAlarmChannelWithMultipleParents(t *testing.T) {
 	db := newPipelineTestDB(t)
 	p := catalog.New(db)
@@ -329,7 +329,6 @@ func TestPipeline_IngestPersistsAlarmChannelWithMultipleParents(t *testing.T) {
 	require.NoError(t, db.Where("device_id = ? AND channel_id = ?", deviceCode, alarmCode).First(&alarm).Error)
 	assert.Equal(t, gbmodels.ChannelTypeAlarmInput, alarm.ChannelType)
 	assert.Equal(t, channelCode+"/"+deviceCode, alarm.ParentID, "2022 多父按 / 原样保存")
-	assert.False(t, gbmodels.IsPlayableChannelType(alarm.ChannelType), "报警输入不可点播")
 	assert.True(t, gbmodels.IsAlarmChannelType(alarm.ChannelType))
 
 	var node gbmodels.GbCatalogNode

@@ -497,7 +497,6 @@ func (pc *PlayController) authorizedChannel(c *gin.Context, deviceID, channelID 
 		AccessEpoch        *int64
 		ChannelOwnerDeptID uint
 		RootOwnerDeptID    uint
-		ChannelType        string
 	}
 	db := app.DB()
 	if db == nil {
@@ -506,7 +505,7 @@ func (pc *PlayController) authorizedChannel(c *gin.Context, deviceID, channelID 
 	}
 	lookup := db.WithContext(c.Request.Context())
 	result := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
-		Select("play_root.access_epoch, gb_channel.owner_dept_id AS channel_owner_dept_id, play_root.owner_dept_id AS root_owner_dept_id, gb_channel.channel_type AS channel_type").
+		Select("play_root.access_epoch, gb_channel.owner_dept_id AS channel_owner_dept_id, play_root.owner_dept_id AS root_owner_dept_id").
 		Joins("JOIN gb_device play_root ON play_root.device_id = gb_channel.device_id AND play_root.deleted_at IS NULL").
 		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id")).
 		Where("gb_channel.device_id = ? AND gb_channel.channel_id = ? AND gb_channel.deleted_at IS NULL", deviceID, channelID).
@@ -517,12 +516,6 @@ func (pc *PlayController) authorizedChannel(c *gin.Context, deviceID, channelID 
 	}
 	if result.RowsAffected != 1 || len(rows) != 1 {
 		pc.FailAndAbort(c, "通道不存在", nil)
-		return play.AuthorizedRequest{}, false
-	}
-	if !gbmodels.IsPlayableChannelType(rows[0].ChannelType) {
-		// 报警输入/输出、语音通道与视频通道同表，但不是可点播资源。
-		// 前端已隐藏播放入口，这里兜住 OpenAPI/直接调接口的情况。
-		pc.FailAndAbort(c, "该通道不支持视频点播", nil)
 		return play.AuthorizedRequest{}, false
 	}
 	if rows[0].AccessEpoch == nil || *rows[0].AccessEpoch <= 0 || rows[0].ChannelOwnerDeptID != rows[0].RootOwnerDeptID {

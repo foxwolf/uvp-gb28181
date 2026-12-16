@@ -111,7 +111,7 @@ import TrafficTrend from "./components/TrafficTrend.vue";
 import ViewerTable from "./components/ViewerTable.vue";
 import { cloudRecordingStateMeta, mergeCloudRecordingState } from "./cloudRecordingState";
 import { catalogShapeFromAttributes, catalogShapeText } from "./channelAttributeText";
-import { channelKind, channelTypeLabel, isPlayableChannelType, unplayableChannelHint } from "./channelType";
+import { channelKind, channelTypeLabel } from "./channelType";
 import { useChannelAttributeEntries } from "./useChannelAttributeDict";
 import {
   DEFAULT_DEVICE_TYPE,
@@ -3208,21 +3208,11 @@ async function handleStopChannel(record: ChannelVO) {
 
 function playChannel(record: ChannelVO) {
   if (!canStartPlayback.value) return;
-  // 报警/语音通道与视频通道同表，但它们出不了视频流：后端也会拒绝，
-  // 这里先拦住，避免用户白等到点播超时。
-  if (!isPlayableChannelType(record.channelType)) {
-    Message.warning(unplayableChannelHint(record.channelType));
-    return;
-  }
   playbackConsole.open(record);
 }
 
 function openRecordQuery(record: ChannelVO) {
   if (!canQueryDeviceRecords.value) return;
-  if (!isPlayableChannelType(record.channelType)) {
-    Message.warning(unplayableChannelHint(record.channelType));
-    return;
-  }
   const returnKey = saveDeviceMgmtReturnSnapshot({
     version: 1,
     viewMode: viewMode.value,
@@ -4517,8 +4507,7 @@ onUnmounted(() => {
                       @change="record.videoShare = $event"
                     />
                     <a-link
-                      :disabled="!canStartPlayback || !isPlayableChannelType(record.channelType)"
-                      :title="isPlayableChannelType(record.channelType) ? '' : unplayableChannelHint(record.channelType)"
+                      :disabled="!canStartPlayback"
                       class="uvp-table-action uvp-table-action--preview"
                       @click="playChannel(record)"
                     >
@@ -4540,8 +4529,7 @@ onUnmounted(() => {
                        藏两层菜单里要多点一次。权限不够时按钮置灰（与播放一致），不藏起来，
                        免得有人以为「没有这个功能」。 -->
                     <a-link
-                      :disabled="!canQueryDeviceRecords || !isPlayableChannelType(record.channelType)"
-                      :title="isPlayableChannelType(record.channelType) ? '' : unplayableChannelHint(record.channelType)"
+                      :disabled="!canQueryDeviceRecords"
                       class="uvp-table-action uvp-table-action--record"
                       @click="openRecordQuery(record)"
                     >

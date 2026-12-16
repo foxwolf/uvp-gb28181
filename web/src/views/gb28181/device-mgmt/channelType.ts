@@ -1,9 +1,7 @@
 /**
- * 国标类型码（20 位编码第 11-13 位）在通道列表里的展示与能力判定。
+ * 国标类型码（20 位编码第 11-13 位）在通道列表里的展示标签。
  *
- * ⛔ 与后端 `app/gb28181/models/gb_channel.go` 的 IsPlayableChannelType
- * 必须同源：那边拒绝点播，这边隐藏/禁用播放入口。两边不一致会出现
- * 「按钮能点但后端报错」或「明明能播却没有按钮」。
+ * 仅用于展示角标，不再作为能否播放/录像查询的门槛 —— 平台已解除通道类型限制。
  */
 
 export type ChannelKind = "video" | "alarm" | "voice" | "other";
@@ -42,21 +40,4 @@ export function channelKind(typeCode?: string | null): ChannelKind {
   if (ALARM_CODES.has(code)) return "alarm";
   if (VOICE_CODES.has(code)) return "voice";
   return "other";
-}
-
-/**
- * 是否可能出视频流（可点播）。
- * 与后端 `models.IsPlayableChannelType` 的集合保持一致。
- */
-export function isPlayableChannelType(typeCode?: string | null): boolean {
-  const code = (typeCode ?? "").trim();
-  return code === "" || VIDEO_CODES.has(code);
-}
-
-/** 不可播放时给按钮的说明文案。 */
-export function unplayableChannelHint(typeCode?: string | null): string {
-  const kind = channelKind(typeCode);
-  if (kind === "alarm") return "报警通道不支持视频播放";
-  if (kind === "voice") return "语音通道不支持视频播放";
-  return "该类型通道不支持视频播放";
 }

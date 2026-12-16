@@ -300,8 +300,7 @@ export interface ChannelVO {
    * 国标类型码（20 位编码第 11-13 位）：131/132 视频、134/135/140 报警、
    * 136/137 语音。空串 = 存量/人工通道，按视频通道处理。
    *
-   * ⛔ 报警/语音通道与视频通道同表（2026-12-13 重构），判能否点播一律走
-   * channelType.ts 的 isPlayableChannelType，不要自己写 if。
+   * 仅作展示（角标）；播放与录像查询不再按通道类型限制。
    */
   channelType?: string;
   channelId: string;

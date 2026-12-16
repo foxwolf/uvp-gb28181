@@ -19,10 +19,7 @@ const (
 )
 
 // 国标类型码(20 位编码第 11-13 位)。通道表收编全部「资源类」目录项后，
-// 靠这一列区分视频通道与告警/语音等不可播放资源。
-//
-// ⛔ 不要把「是不是视频通道」写死成「channel_type 为空」：存量行与
-// 人工挂载通道可能没有类型码，判可播放必须走 IsPlayableChannelType。
+// 靠这一列展示通道类型；平台已解除通道类型对播放/录像查询的限制。
 const (
 	ChannelTypeCamera       = "131" // 摄像机
 	ChannelTypeIPCamera     = "132" // 网络摄像机(IPC)
@@ -32,19 +29,6 @@ const (
 	ChannelTypeVoiceOutput  = "137" // 语音输出
 	ChannelTypeAlarmOutput2 = "140" // 报警输出(2022 扩展)
 )
-
-// IsPlayableChannelType 判该类型码是否可能出视频流。
-//
-// 只有 131/132 与 111-121 系列视频设备能点播；134/135/136/137/140
-// 以及 200(中心信令)、215/216(业务分组)都不是视频资源，前端据此隐藏/禁用播放。
-func IsPlayableChannelType(typeCode string) bool {
-	switch typeCode {
-	case "", ChannelTypeCamera, ChannelTypeIPCamera,
-		"111", "112", "113", "114", "115", "116", "118", "119", "120", "121":
-		return true
-	}
-	return false
-}
 
 // IsAlarmChannelType 判该类型码是否报警类资源(134/135/140)。
 func IsAlarmChannelType(typeCode string) bool {

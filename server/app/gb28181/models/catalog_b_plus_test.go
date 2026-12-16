@@ -53,8 +53,7 @@ func TestAlarmChannel_SharedTable(t *testing.T) {
 	var got []gbmodels.GbChannel
 	require.NoError(t, db.Where("channel_type = ?", gbmodels.ChannelTypeAlarmInput).Find(&got).Error)
 	require.Len(t, got, 1)
-	assert.False(t, gbmodels.IsPlayableChannelType(got[0].ChannelType), "报警输入不可点播")
-	assert.True(t, gbmodels.IsPlayableChannelType(""), "无类型码的存量通道按视频处理")
+	assert.Equal(t, gbmodels.ChannelTypeAlarmInput, got[0].ChannelType)
 }
 
 // TestCatalogNode_AutoMigrate A1.1 RED-验证 1+3:GbCatalogNode 字段/索引就位

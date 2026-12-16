@@ -472,8 +472,8 @@ describe("名称/编号合并 + 操作列收进「更多」", () => {
     // 菜单里不许再有第二份（两份会让人以为菜单里的才是「正式入口」）
     expect(menuStart).toBeGreaterThan(-1);
     expect(dropdown).not.toContain("录像查询");
-    // 权限不够时置灰，不藏起来；报警/语音通道没有设备录像，同样置灰。
-    expect(channelTable).toContain(':disabled="!canQueryDeviceRecords||!isPlayableChannelType(record.channelType)"');
+    // 权限不够时置灰，不藏起来；不再按通道类型限制（平台已解除类型限制）。
+    expect(channelTable).toContain(':disabled="!canQueryDeviceRecords"');
   });
 
   it("confirms menu-driven deletes through a modal instead of a row popconfirm", () => {
