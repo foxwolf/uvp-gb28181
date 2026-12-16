@@ -242,9 +242,6 @@
                       </div>
                     </template>
                   </a-table-column>
-                  <a-table-column title="文件" :width="FILE_TABLE_COLUMN_WIDTHS.file" :ellipsis="true" :tooltip="true">
-                    <template #cell="{ record }">{{ record.fileName || "--" }}</template>
-                  </a-table-column>
                   <a-table-column title="大小" :width="FILE_TABLE_COLUMN_WIDTHS.size">
                     <template #cell="{ record }">{{ formatFileSize(record.fileSize) }}</template>
                   </a-table-column>
@@ -553,7 +550,6 @@ const FILE_TABLE_COLUMN_WIDTHS = {
   duration: 110,
   device: 190,
   channel: 200,
-  file: 220,
   size: 110,
   node: 150,
   metadata: 106,

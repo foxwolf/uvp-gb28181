@@ -174,6 +174,15 @@ describe("cloud recording layout", () => {
     expect(widths.every(w => w.startsWith("FILE_TABLE_COLUMN_WIDTHS."))).toBe(true);
   });
 
+  it("列表不再展示文件名称列（文件名在详情抽屉里看）", () => {
+    const fileColumns = source.slice(
+      source.indexOf('title="录像时间"'),
+      source.indexOf('data-testid="recording-actions-column"')
+    );
+    expect(fileColumns).not.toContain('title="文件"');
+    expect(source).not.toContain("FILE_TABLE_COLUMN_WIDTHS.file");
+  });
+
   it("操作列宽必须容得下四个行内按钮（列宽不足会溢出并撑大表体滚动宽度）", () => {
     // 详情/播放/下载/删除 四个 a-link 实测 53px×4 + 4px×3 = 224px，列宽小于它就会出现
     // 「行内容溢出 → 表体 scrollWidth 超出 scroll.x → 表头错位」。
