@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
+import { useLocalStorage } from "@vueuse/core";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import {
   AlertTriangle,
   CircleStop,
@@ -15,7 +16,7 @@ import {
 } from "lucide-vue-next";
 import { reportPlaybackClientEvent, startPlay, type PlaybackClientFact, type PlayResult } from "@/api/gb28181";
 import { startPullProxyStream } from "@/api/gb28181-zlm-pull-proxy";
-import { Message } from "@arco-design/web-vue";
+import { Message, Switch as ASwitch } from "@arco-design/web-vue";
 import { usePlaybackConsoleStore } from "@/store/modules/playback-console";
 import { useRouteConfigStore } from "@/store/modules/route-config";
 import { hasPermission } from "@/hooks/usePermission";
@@ -48,6 +49,8 @@ interface PlaybackSlot {
   source: PlaybackSource | null;
   error: string;
   token: number;
+  reconnectAttempt: number;
+  reconnectAt: number;
 }
 
 interface FavoriteChannelGroup {
@@ -104,7 +107,18 @@ let pollingCycleRunning = false;
 let playAllToken = 0;
 
 function createSlot(index: number): PlaybackSlot {
-  return { index, channel: null, stream: null, status: "idle", result: null, source: null, error: "", token: 0 };
+  return {
+    index,
+    channel: null,
+    stream: null,
+    status: "idle",
+    result: null,
+    source: null,
+    error: "",
+    token: 0,
+    reconnectAttempt: 0,
+    reconnectAt: 0
+  };
 }
 
 const slots = reactive<PlaybackSlot[]>(Array.from({ length: 16 }, (_, index) => createSlot(index)));
@@ -190,8 +204,76 @@ function channelIsUsed(channel: ChannelVO) {
   return slots.some(slot => slot.channel?.id === channel.id);
 }
 
+const reconnectEnabled = useLocalStorage("uvp.gb28181.multi-screen-playback.reconnect", true, { writeDefaults: false });
+const reconnectDelays = [3, 5, 10, 20, 30, 60];
+const reconnectClock = ref(Date.now());
+const wallActive = ref(true);
+let reconnecting = 0;
+
+function scheduleReconnect(slot: PlaybackSlot) {
+  const delay = reconnectDelays[Math.min(slot.reconnectAttempt, reconnectDelays.length - 1)];
+  slot.reconnectAttempt += 1;
+  reconnectClock.value = Date.now();
+  slot.reconnectAt = reconnectClock.value + delay * 1000;
+}
+
+function reconnectLabel(slot: PlaybackSlot) {
+  const seconds = Math.ceil((slot.reconnectAt - reconnectClock.value) / 1000);
+  return `第 ${slot.reconnectAttempt} 次重连 · ${seconds > 0 ? `${seconds} 秒后` : "排队中"}`;
+}
+
+async function reconnectSlot(slot: PlaybackSlot) {
+  if (!slot.reconnectAt || !reconnectEnabled.value || !wallActive.value) return;
+  slot.reconnectAt = 0;
+  if (slot.stream ? !canUseIngressStreams.value : !canStartPlayback.value) {
+    slot.reconnectAttempt = 0;
+    slot.error = "无播放权限";
+    return;
+  }
+  reconnecting++;
+  try {
+    await playSlot(slot, "reconnect");
+  } finally {
+    reconnecting--;
+  }
+}
+
+// 共用倒计时，按到期顺序分批点播。正常播放和隐藏窗口不需要定时器。
+watch(
+  () => wallActive.value && reconnectEnabled.value && visibleSlots.value.some(slot => slot.reconnectAt),
+  (waiting, _, onCleanup) => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      reconnectClock.value = Date.now();
+      const due = visibleSlots.value.filter(slot => slot.reconnectAt && slot.reconnectAt <= reconnectClock.value);
+      for (const slot of due.sort((a, b) => a.reconnectAt - b.reconnectAt)) {
+        if (reconnecting >= 2) break;
+        void reconnectSlot(slot);
+      }
+    }, 1000);
+    onCleanup(() => clearInterval(timer));
+  }
+);
+
+watch(reconnectEnabled, enabled => {
+  for (const slot of slots) {
+    if (!slot.reconnectAttempt) continue;
+    if (!enabled && slot.status === "requesting") {
+      slot.token++;
+      slot.status = "error";
+      slot.error = "视频流已中断";
+    }
+    if (enabled && slot.status === "error") {
+      slot.reconnectAttempt = 0;
+      scheduleReconnect(slot);
+    }
+  }
+});
+
 function resetSlot(slot: PlaybackSlot) {
   slot.token += 1;
+  slot.reconnectAt = 0;
+  slot.reconnectAttempt = 0;
   slot.channel = null;
   slot.stream = null;
   slot.status = "idle";
@@ -200,7 +282,11 @@ function resetSlot(slot: PlaybackSlot) {
   slot.error = "";
 }
 
-async function playSlot(target: PlaybackSlot, silentRequestError = false) {
+async function playSlot(target: PlaybackSlot, mode: "manual" | "polling" | "reconnect" = "manual") {
+  if (mode !== "reconnect") {
+    target.reconnectAt = 0;
+    target.reconnectAttempt = 0;
+  }
   if (target.stream) return playStreamSlot(target);
   if (!canStartPlayback.value || !target.channel) return false;
   const channel = target.channel;
@@ -211,16 +297,17 @@ async function playSlot(target: PlaybackSlot, silentRequestError = false) {
   target.source = null;
   target.error = "";
   try {
-    const response = silentRequestError
-      ? await startPlay(channel.deviceId, channel.channelId, { silent: true })
-      : await startPlay(channel.deviceId, channel.channelId);
+    const response =
+      mode !== "manual"
+        ? await startPlay(channel.deviceId, channel.channelId, { silent: true })
+        : await startPlay(channel.deviceId, channel.channelId);
     if (!canStartPlayback.value || target.token !== token || target.channel?.id !== channel.id) return false;
     if (response.code !== 0 || !response.data) throw new Error(response.message || "点播失败");
     target.result = response.data;
     target.source = resolvePlaybackSource(response.data, window.location.protocol === "https:");
-    target.status = target.source ? "playing" : "error";
-    target.error = target.source ? "" : "后端没有返回浏览器可用的播放地址";
-    return Boolean(target.source);
+    if (!target.source) throw new Error("后端没有返回浏览器可用的播放地址");
+    target.status = "playing";
+    return true;
   } catch (error: any) {
     if (target.token !== token || target.channel?.id !== channel.id) return false;
     target.status = "error";
@@ -228,6 +315,10 @@ async function playSlot(target: PlaybackSlot, silentRequestError = false) {
     // "对端拒绝点播: 400 none rtp data receive on udp://…"）只在这里，
     // axios 自带的 "Request failed with status code 400" 没有任何排查价值。
     target.error = error?.response?.data?.message || error?.message || "点播失败，请重试";
+    if (mode === "reconnect") {
+      if ([401, 403].includes(error?.response?.status)) target.reconnectAttempt = 0;
+      else scheduleReconnect(target);
+    }
     return false;
   }
 }
@@ -289,6 +380,7 @@ async function playStreamSlot(target: PlaybackSlot): Promise<boolean> {
   } catch (error: any) {
     if (!stillSame()) return false;
     target.status = "error";
+    target.reconnectAttempt = 0;
     target.error = error?.response?.data?.message || error?.message || "播放失败，请重试";
     return false;
   }
@@ -673,7 +765,7 @@ async function runPollingCycle() {
             slot.status = "offline";
             return false;
           }
-          return playSlot(slot, true);
+          return playSlot(slot, "polling");
         })
       );
       const failedChannels = attemptSlots.flatMap((slot, index) => (!results[index] && slot.channel ? [slot.channel] : []));
@@ -727,6 +819,7 @@ async function savePollingSettings() {
 }
 
 function statusLabel(slot: PlaybackSlot) {
+  if (reconnectEnabled.value && slot.reconnectAttempt && slot.status !== "playing") return "重连中";
   return {
     idle: "空闲",
     requesting: "建立中",
@@ -747,9 +840,10 @@ function statusTone(slot: PlaybackSlot) {
 }
 
 function onPlayerError(slot: PlaybackSlot, message: string) {
-  if (!slotOccupied(slot)) return;
+  if (!slotOccupied(slot) || slot.status !== "playing") return;
   slot.status = "error";
   slot.error = message || "播放器拉流失败";
+  scheduleReconnect(slot);
 }
 
 /** 树组件在「推拉流」页签下点了刷新 —— 转给流列表（它的在线状态是实时查的）。 */
@@ -762,13 +856,18 @@ function toggleStreamFilters() {
 }
 
 function reportClientPlaybackFact(slot: PlaybackSlot, fact: PlaybackClientFact) {
+  if (fact.event === "first_frame") slot.reconnectAttempt = 0;
   const result = slot.result;
   if (!result?.lifecycleId || !result.clientFeedbackToken) return;
   void reportPlaybackClientEvent(result.lifecycleId, result.clientFeedbackToken, fact).catch(() => undefined);
 }
 
 onMounted(() => document.addEventListener("fullscreenchange", syncFullscreenState));
-onDeactivated(releaseWallFullscreen);
+onActivated(() => (wallActive.value = true));
+onDeactivated(() => {
+  wallActive.value = false;
+  releaseWallFullscreen();
+});
 onBeforeUnmount(() => {
   playAllToken += 1;
   stopPolling();
@@ -912,6 +1011,12 @@ onBeforeUnmount(() => {
             <Repeat2 v-else :size="17" aria-hidden="true" />
           </button>
         </div>
+        <label
+          class="reconnect-switch"
+          title="开启后，视频流异常中断时将自动尝试重新播放，直至恢复正常。手动停止的视频不会自动重连。"
+        >
+          断流重连<ASwitch v-model="reconnectEnabled" size="small" aria-label="断流重连" />
+        </label>
       </div>
 
       <div :class="slotGridClass()" aria-label="多屏播放格子">
@@ -969,6 +1074,15 @@ onBeforeUnmount(() => {
                 @first-frame="reportClientPlaybackFact(slot, $event)"
                 @player-error="reportClientPlaybackFact(slot, $event)"
               />
+              <div v-else-if="reconnectEnabled && slot.reconnectAttempt" class="slot-state reconnect-state" role="status">
+                <RefreshCw :size="20" :class="{ spin: !slot.reconnectAt }" aria-hidden="true" />
+                <strong v-if="!slot.reconnectAt">正在进行第 {{ slot.reconnectAttempt }} 次重连</strong>
+                <template v-else>
+                  <strong :title="slot.error">视频流已中断</strong>
+                  <span>{{ reconnectLabel(slot) }}</span>
+                  <button class="uvp-refresh-text text-action" type="button" @click.stop="reconnectSlot(slot)">立即重连</button>
+                </template>
+              </div>
               <div v-else-if="slot.status === 'requesting'" class="slot-state">
                 <RefreshCw :size="24" class="spin" aria-hidden="true" /><strong>正在建立媒体链路</strong
                 ><span>{{ slotSubtitle(slot) }}</span>
@@ -1130,8 +1244,18 @@ onBeforeUnmount(() => {
 .multi-screen-page.wall-fullscreen .source-panel {
   display: none;
 }
+.reconnect-switch {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--zlm-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
 .monitor-toolbar {
   flex: 0 0 auto;
+  flex-wrap: wrap;
   gap: 10px;
   justify-content: flex-end;
   margin-bottom: 12px;
@@ -1621,6 +1745,17 @@ onBeforeUnmount(() => {
   font-family: var(--zlm-font-mono);
   font-size: 10px;
   color: #94a3b8;
+}
+.slot-state.reconnect-state {
+  --uvp-refresh-btn-text: #5eead4;
+
+  gap: 5px;
+  min-height: 0;
+  padding: 4px;
+}
+.reconnect-state span {
+  font-size: 12px;
+  color: #cbd5e1;
 }
 .error-state {
   color: #fca5a5;

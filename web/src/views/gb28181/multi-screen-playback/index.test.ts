@@ -2,7 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 const api = vi.hoisted(() => ({
@@ -33,7 +33,10 @@ vi.mock("@/api/gb28181", () => playback);
 vi.mock("@/api/gb28181-zlm-pull-proxy", () => pullProxyApi);
 vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => ({ account }) }));
 vi.mock("@/store/modules/route-config", () => ({ useRouteConfigStore: () => routeStore }));
-vi.mock("@arco-design/web-vue", () => ({ Message: message }));
+vi.mock("@arco-design/web-vue", async () => ({
+  Message: message,
+  Switch: (await import("@arco-design/web-vue/es/switch")).default
+}));
 vi.mock("./IngressSourceList.vue", () => ({
   default: {
     name: "IngressSourceList",
@@ -159,8 +162,9 @@ vi.mock("../components/PlayWindow.vue", () => ({
   default: {
     name: "PlayWindow",
     props: ["url", "zlmWebrtc"],
-    emits: ["first-frame", "player-error"],
+    emits: ["first-frame", "player-error", "error"],
     template: `<div class="mock-play-window" :data-url="url" :data-zlm-webrtc="String(Boolean(zlmWebrtc))">
+            <button data-test="disconnect" @click="$emit('error', '拉流超时')" />
             <button data-test="mock-first-frame" @click="$emit('first-frame', { event: 'first_frame', clientElapsedMs: 120 })" />
             <button data-test="mock-player-error" @click="$emit('player-error', { event: 'player_error', code: 'player_timeout', clientElapsedMs: 240 })" />
         </div>`
@@ -233,6 +237,181 @@ describe("multi-screen playback page", () => {
         rePullCount: 0,
         playbackUrls: { wsFlv: "ws://zlm/pull/warehouse.live.flv" }
       }
+    });
+  });
+
+  describe("断流重连", () => {
+    const toggle = '[role="switch"][aria-label="断流重连"]';
+    const disconnect = "[data-test=disconnect]";
+    let wall: ReturnType<typeof mount<typeof MultiScreenPlayback>>;
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      localStorage.clear();
+      wall = mount(MultiScreenPlayback);
+      await wall.get("[data-test=source-channel-1]").trigger("click");
+      await flushPromises();
+    });
+
+    afterEach(() => {
+      wall.unmount();
+      localStorage.clear();
+      vi.useRealTimers();
+    });
+
+    it("默认开启，关闭后记住选择并保留手动重试", async () => {
+      expect(wall.get(toggle).attributes("aria-checked")).toBe("true");
+      await wall.get(toggle).trigger("click");
+      wall.unmount();
+      wall = mount(MultiScreenPlayback);
+      expect(wall.get(toggle).attributes("aria-checked")).toBe("false");
+      await wall.get("[data-test=source-channel-1]").trigger("click");
+      await flushPromises();
+      await wall.get(disconnect).trigger("click");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(2);
+      expect(wall.get(".slot-state button").text()).toBe("重试");
+      await wall.get(".slot-state button").trigger("click");
+      expect(playback.startPlay).toHaveBeenCalledTimes(3);
+    });
+
+    it("只重新点播断流的窗口，失败逐步退避，收到首帧后重置", async () => {
+      await wall.get("[data-test=source-channel-2]").trigger("click");
+      await flushPromises();
+      await wall.get(disconnect).trigger("click");
+      expect(wall.text()).toContain("3 秒后");
+      playback.startPlay.mockRejectedValueOnce(new Error("设备离线"));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(playback.startPlay).toHaveBeenLastCalledWith("device-1", "channel-1", { silent: true });
+      expect(wall.text()).toContain("5 秒后");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(wall.findAll(disconnect)).toHaveLength(2);
+      await wall.get(disconnect).trigger("click");
+      expect(wall.text()).toContain("10 秒后");
+      await vi.advanceTimersByTimeAsync(10000);
+      await wall.get("[data-test=mock-first-frame]").trigger("click");
+      await wall.get(disconnect).trigger("click");
+      expect(wall.text()).toContain("3 秒后");
+      expect(playback.startPlay).toHaveBeenCalledTimes(5);
+    });
+
+    it("立即重连取代倒计时，不重复点播", async () => {
+      await wall.get(disconnect).trigger("click");
+      expect(wall.get(".slot-state button").text()).toBe("立即重连");
+      await wall.get(".slot-state button").trigger("click");
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(2);
+      expect(wall.find(disconnect).exists()).toBe(true);
+    });
+
+    it.each([toggle, "[data-test=slot-remove-0]", "[data-test=stop-all]"])("等待时操作 %s 取消重连", async selector => {
+      await wall.get(disconnect).trigger("click");
+      expect(wall.text()).toContain("立即重连");
+      await wall.get(selector).trigger("click");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(1);
+    });
+
+    it("关闭开关后丢弃已发出的重连结果", async () => {
+      let finish!: () => void;
+      playback.startPlay.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finish = () => resolve({ code: 0, data: { urls: { wsFlv: "ws://zlm/old.live.flv" } } });
+          })
+      );
+      await wall.get(disconnect).trigger("click");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(2);
+      await wall.get(toggle).trigger("click");
+      finish();
+      await flushPromises();
+      expect(wall.find(disconnect).exists()).toBe(false);
+      expect(wall.get(".slot-state button").text()).toBe("重试");
+    });
+
+    it("换源及卸载后旧计时器不再发请求", async () => {
+      await wall.get("[data-test=layout-1]").trigger("click");
+      await wall.get(disconnect).trigger("click");
+      await wall.get("[data-test=source-channel-2]").trigger("click");
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(wall.get(".mock-play-window").attributes("data-url")).toContain("channel-2");
+      await wall.get(disconnect).trigger("click");
+      expect(wall.text()).toContain("3 秒后");
+      wall.unmount();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(2);
+    });
+
+    it("推拉流断开只重建播放窗口，不重启共享代理", async () => {
+      await wall.get("[data-test=ingress-pull-online]").trigger("click");
+      await wall.get("[data-test=ingress-push-online]").trigger("click");
+      for (const button of wall.findAll(disconnect).slice(1)) await button.trigger("click");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(wall.findAll(disconnect)).toHaveLength(3);
+      expect(pullProxyApi.startPullProxyStream).not.toHaveBeenCalled();
+      expect(playback.startPlay).toHaveBeenCalledTimes(1);
+    });
+
+    it("重新开启后恢复断流窗口，首次点播接口失败的窗口不加入重连", async () => {
+      await wall.get(toggle).trigger("click");
+      await wall.get(disconnect).trigger("click");
+      playback.startPlay.mockRejectedValueOnce(new Error("不允许点播"));
+      await wall.get("[data-test=source-channel-2]").trigger("click");
+      await flushPromises();
+      await wall.get(toggle).trigger("click");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(3);
+      expect(wall.get(".mock-play-window").attributes("data-url")).toContain("channel-1");
+      expect(wall.text()).toContain("不允许点播");
+    });
+
+    it("自动点播被明确拒绝后停止重试，保留错误说明", async () => {
+      playback.startPlay.mockRejectedValueOnce({ response: { status: 403, data: { message: "无点播权限" } } });
+      await wall.get(disconnect).trigger("click");
+      await vi.advanceTimersByTimeAsync(65000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(2);
+      expect(wall.text()).toContain("无点播权限");
+    });
+
+    it("轮询换批后不再重连上一批通道", async () => {
+      const list = [1, 2].map(id => ({ id, deviceId: "dev", channelId: `poll-${id}`, status: 1 }));
+      api.listChannels.mockResolvedValue({ code: 0, data: { list, total: 2 } });
+      await wall.get("[data-test=layout-1]").trigger("click");
+      await wall.get("[data-test=polling-settings]").trigger("click");
+      await wall.get("[data-test=polling-enabled]").setValue(true);
+      await wall.get("[data-test=polling-interval]").setValue("5");
+      await wall.get("[data-test=save-polling]").trigger("click");
+      await vi.advanceTimersByTimeAsync(4000);
+      await wall.get(disconnect).trigger("click");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(playback.startPlay).toHaveBeenCalledTimes(3);
+      expect(wall.get(".mock-play-window").attributes("data-url")).toContain("poll-2");
+    });
+
+    it("八路同时断流，最多两路自动点播在途，空出位置后继续", async () => {
+      const list = Array.from({ length: 8 }, (_, id) => ({ id, deviceId: "dev", channelId: `ch-${id}`, status: 1 }));
+      api.listChannels.mockResolvedValue({ code: 0, data: { list, total: 8 } });
+      await wall.get("[data-test=layout-8]").trigger("click");
+      await wall.get("[data-test=play-all]").trigger("click");
+      await flushPromises();
+      expect(wall.findAll(disconnect)).toHaveLength(8);
+      const finish: Array<() => void> = [];
+      playback.startPlay.mockClear().mockImplementation(
+        () =>
+          new Promise(resolve => {
+            finish.push(() => resolve({ code: 0, data: { urls: { wsFlv: "ws://zlm/ok.live.flv" } } }));
+          })
+      );
+      for (const button of wall.findAll(disconnect)) await button.trigger("click");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(finish).toHaveLength(2);
+      for (let i = 0; i < 8; i++) {
+        finish.shift()!();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(finish.length).toBeLessThanOrEqual(2);
+      }
+      expect(wall.findAll(disconnect)).toHaveLength(8);
     });
   });
 
