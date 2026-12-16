@@ -28,6 +28,18 @@ func TestParseCascadeVideoOffer(t *testing.T) {
 	}, offer)
 }
 
+func TestParseCascadeVideoOfferAllowsOmittedPlaySSRC(t *testing.T) {
+	body := "v=0\r\ns=Play\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=video 30000 RTP/AVP 96\r\na=rtpmap:96 PS/90000\r\n"
+	offer, err := ParseCascadeVideoOffer([]byte(body))
+	require.NoError(t, err)
+	require.Empty(t, offer.SSRC)
+	for _, session := range []string{"Playback", "Download"} {
+		history := strings.Replace(body, "s=Play", "s="+session+"\r\nu=34020000001320000001:0", 1)
+		_, err := ParseCascadeVideoOffer([]byte(history))
+		require.ErrorContains(t, err, "SSRC")
+	}
+}
+
 func TestParseCascadeVideoOfferIgnoresMediaAttributesBeforeFirstMedia(t *testing.T) {
 	body := []byte("v=0\r\n" +
 		"o=34020000002000000001 0 0 IN IP4 192.0.2.30\r\n" +
@@ -235,7 +247,9 @@ func TestParseCascadeVideoOfferRejectsUnsupportedOrMalformedOffers(t *testing.T)
 		{name: "invalid address", body: strings.Replace(valid, "192.0.2.30", "not-an-ip", 2)},
 		{name: "zero port", body: strings.Replace(valid, "video 30000", "video 0", 1)},
 		{name: "out of range port", body: strings.Replace(valid, "video 30000", "video 65536", 1)},
-		{name: "missing SSRC", body: strings.Replace(valid, "y=0200000001\r\n", "", 1)},
+		{name: "empty SSRC", body: strings.Replace(valid, "y=0200000001", "y=", 1)},
+		{name: "short SSRC", body: strings.Replace(valid, "y=0200000001", "y=0032", 1)},
+		{name: "empty session SSRC", body: strings.Replace(strings.Replace(valid, "y=0200000001\r\n", "", 1), "m=video", "y=\r\nm=video", 1)},
 		{name: "non PS payload", body: strings.Replace(valid, "PS/90000", "H264/90000", 1)},
 		{name: "static payload", body: strings.Replace(valid, "96", "32", 1)},
 		{name: "sendonly offer", body: strings.Replace(valid, "a=recvonly", "a=sendonly", 1)},

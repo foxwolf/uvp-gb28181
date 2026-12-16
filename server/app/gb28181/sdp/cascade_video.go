@@ -59,7 +59,8 @@ type cascadeVideoMedia struct {
 
 // ParseCascadeVideoOffer parses the SDP body of an upstream real-time Play
 // offer. The returned transport is expressed in terms of the ZLM sender: a
-// TCP offer's active/passive role is therefore reversed.
+// TCP offer's active/passive role is therefore reversed. For cross-domain Play,
+// an omitted y= leaves SSRC empty for the sending domain to allocate.
 func ParseCascadeVideoOffer(body []byte) (CascadeVideoOffer, error) {
 	var sessionConnection cascadeVideoConnection
 	var sessionSSRC string
@@ -242,7 +243,8 @@ func ParseCascadeVideoOffer(body []byte) (CascadeVideoOffer, error) {
 	if !video.ssrcSeen && sessionSSRCSeen {
 		ssrc = sessionSSRC
 	}
-	if (!historical && !validCascadeVideoSSRC(ssrc)) || (historical && !validPlaybackSSRC(ssrc)) {
+	ssrcSeen := video.ssrcSeen || sessionSSRCSeen
+	if (!historical && ssrcSeen && !validCascadeVideoSSRC(ssrc)) || (historical && !validPlaybackSSRC(ssrc)) {
 		return CascadeVideoOffer{}, fmt.Errorf("cascade video SDP SSRC is missing or invalid")
 	}
 

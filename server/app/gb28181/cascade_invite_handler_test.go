@@ -24,6 +24,8 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/model"
 	"uvplatform.com/uvp-gb28181/app/gb28181/cascade/repository"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/sdp"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 )
@@ -471,6 +473,55 @@ func TestCascadePeerEstablishedIdentityDimensions(t *testing.T) {
 	tcpSession := cascadePeer{host: "10.8.0.1", port: 51064, transport: "tcp", fromUser: "37010000002000000001"}
 	require.False(t, tcpSession.sameEstablishedPeer(cascadePeer{host: "10.8.0.1", port: 47972, transport: "tcp", fromUser: "37010000002000000001"}))
 	require.True(t, tcpSession.sameEstablishedPeer(tcpSession))
+}
+
+func TestCascadeVideoHikvisionPlayWithoutSSRC(t *testing.T) {
+	h, db, stops := newCascadeVideoTestRuntime(t)
+	defer cleanupCascadeSubjectRuntime(h)
+	check := &cascadeMonitorSender{}
+	check.active.Store(true)
+	h.sender = media.NewSender(h.nodes, func(*node.Node) media.GBSenderClient { return check })
+	req := cascadeTestRequest(15060, "0032")
+	req.ReplaceHeader(sip.NewHeader("Subject", "34020000001320000010:0032,34020000002000000001:1797409151489"))
+	req.SetBody([]byte("v=0\r\no=34020000001320000010 0 0 IN IP4 192.0.2.119\r\ns=Play\r\n" +
+		"u=34020000001320000010:255\r\nc=IN IP4 192.0.2.119\r\nt=0 0\r\nm=video 53543 RTP/AVP 96 97 98 100\r\n" +
+		"a=rtpmap:96 PS/90000\r\na=rtpmap:97 MPEG4/90000\r\na=rtpmap:98 H264/90000\r\na=rtpmap:100 H265/90000\r\n" +
+		"a=streamnumber:0\r\na=recvonly\r\na=downloadspeed:1\r\n"))
+	tx := &cascadeInviteTestTx{siptest.NewServerTxRecorder(req), make(chan *sip.Response, 10)}
+	defer tx.Terminate()
+	go h.Handle(req, tx)
+	res := cascadeAwaitResponse(t, tx)
+	require.Equal(t, 200, res.StatusCode)
+	require.True(t, h.Handle(cascadeDialogRequest(req, res, sip.ACK), tx))
+	ssrc := sdp.ParseAnswerSSRC(res.Body())
+	require.Regexp(t, `^020000[0-9]{4}$`, ssrc)
+	check.mu.Lock()
+	sent := check.last
+	check.mu.Unlock()
+	require.Equal(t, ssrc, sent.SSRC)
+	require.Equal(t, zlm.GBSendRTPUDP, sent.Transport)
+	require.Equal(t, 96, sent.PayloadType)
+	require.Equal(t, "192.0.2.119", sent.RemoteIP)
+	require.Equal(t, 53543, sent.RemotePort)
+	var row model.GbCascadeMediaSession
+	require.NoError(t, db.First(&row).Error)
+	require.Equal(t, ssrc, row.SenderSSRC)
+
+	repeat := siptest.NewServerTxRecorder(req.Clone())
+	defer repeat.Terminate()
+	require.True(t, h.Handle(req.Clone(), repeat))
+	require.Equal(t, 100, repeat.Result()[0].StatusCode)
+	require.Empty(t, stops)
+	bye := cascadeDialogRequest(req, res, sip.BYE)
+	byeTx := siptest.NewServerTxRecorder(bye)
+	defer byeTx.Terminate()
+	require.True(t, h.Handle(bye, byeTx))
+	select {
+	case stopped := <-stops:
+		require.Equal(t, ssrc, stopped)
+	case <-time.After(time.Second):
+		t.Fatal("sender not stopped")
+	}
 }
 
 func TestCascadeVideoTwoUpstreamsSameCallIDAndIndependentBye(t *testing.T) {

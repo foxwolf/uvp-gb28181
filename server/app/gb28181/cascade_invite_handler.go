@@ -245,7 +245,7 @@ type cascadeVideoSession struct {
 	peerMu            sync.Mutex
 	source            cascadeMediaSourceIdentity
 	inviteKey         cascadeInviteKey
-	ssrc              string
+	ssrc              string // INVITE 原始 y=，用于重传和替换判定，允许上级省略。
 	senderMu          sync.Mutex
 	stopCurrentSender func(context.Context) error
 	sender            *media.SenderLease
@@ -685,8 +685,25 @@ func (h *cascadeVideoRuntime) invite(req *sip.Request, tx sip.ServerTransaction)
 		fail(503, fmt.Errorf("no usable SDP address for media node %d", mediaNode.ID))
 		return
 	}
-	key := fmt.Sprintf("%d/%s/%s/%s", sourceMedia.NodeID, sourceMedia.App, sourceMedia.StreamID, offer.SSRC)
+	// 跨域实时点播可由被点播域分配 SSRC（GB/T 28181-2022 图 G.2）。
+	// 保留原始请求的去重身份，分配后的值统一用于发流、应答与回收。
+	senderPrefix := fmt.Sprintf("%d/%s/%s/", sourceMedia.NodeID, sourceMedia.App, sourceMedia.StreamID)
 	h.mu.Lock()
+	if offer.SSRC == "" {
+		domain := platform.LocalDeviceID[:min(10, len(platform.LocalDeviceID))]
+		for range 10000 {
+			offer.SSRC, err = sdp.GenRealtimeSSRC(domain)
+			if err != nil || !h.senders[senderPrefix+offer.SSRC] {
+				break
+			}
+		}
+		if err != nil {
+			h.mu.Unlock()
+			fail(500, err)
+			return
+		}
+	}
+	key := senderPrefix + offer.SSRC
 	busy := h.senders[key]
 	if !busy {
 		h.senders[key] = true
