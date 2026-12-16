@@ -809,30 +809,6 @@
   background: color-mix(in srgb, var(--uvp-warning, #b66b12) 14%, transparent);
 }
 
-.mask-switch.arco-btn[type="button"] {
-  height: 20px;
-  padding: 0 7px;
-  font-size: 10px;
-  color: var(--uvp-text-secondary);
-  cursor: pointer;
-  background: var(--uvp-list-toolbar-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: 10px;
-}
-
-.mask-switch.arco-btn[type="button"].on {
-  color: var(--uvp-success);
-  background: var(--uvp-success-soft);
-  border-color: var(--uvp-success-border);
-}
-
-.mask-switch.arco-btn[type="button"].pending {
-  color: var(--uvp-warning, #b66b12);
-  background: color-mix(in srgb, var(--uvp-warning, #b66b12) 14%, transparent);
-  border-color: color-mix(in srgb, var(--uvp-warning, #b66b12) 46%, var(--uvp-panel-border));
-}
-
-.mask-switch.arco-btn[type="button"]:disabled,
 .mirror-choice.arco-btn[type="button"]:disabled {
   color: var(--uvp-text-disabled);
   cursor: not-allowed;
@@ -843,7 +819,7 @@
 .mask-slot-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(28px, auto);
   gap: 4px;
   min-height: 0;
   overflow-y: auto;
@@ -883,8 +859,9 @@
   white-space: nowrap;
 }
 
-.mask-slot-blank {
-  flex: 1 1 auto;
+.mask-slot .arco-link {
+  flex: none;
+  font-size: 11px;
 }
 
 /* 删除一个遮挡区：全控制台里少数会**丢数据**的动作之一，只有它用红字。

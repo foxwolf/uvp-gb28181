@@ -44,6 +44,7 @@ import {
   getChannelVideoParams,
   type ApplyVideoParamItem,
   type DeviceConfigEntry,
+  type DeviceConfigResult,
   type VideoParam,
   type VideoParamReconcile
 } from "@/api/gb28181";
@@ -100,6 +101,7 @@ const props = withDefaults(
     visible: boolean;
     /** 在播放控制台的视频参数标签内直接渲染，不使用遮罩和弹窗层。 */
     embedded?: boolean;
+    pictureConsole?: boolean;
     deviceName?: string;
     deviceCode?: string;
     online?: boolean;
@@ -1076,6 +1078,91 @@ const pictureMaskNotice = ref("");
 let familyPollTimer: number | undefined;
 let familyPollCount = 0;
 
+// 播放控制台底栏独立于侧栏的视频编码，一次查询覆盖四张卡片。
+const pictureBlockKeys: Record<string, string> = {
+  PictureMask: "pictureMask",
+  FrameMirror: "frameMirror",
+  OSDConfig: "osdConfig"
+};
+const pictureTypes = Object.keys(pictureBlockKeys);
+let pictureOpened = false;
+let expectedReadId = "";
+const picturePhase = ref<"idle" | "reading" | "verifying" | "failed" | "mismatch" | "synced" | "verified">("idle");
+const pictureBusy = computed(
+  () => familyApplying.value || picturePhase.value === "reading" || picturePhase.value === "verifying"
+);
+const pictureSync = computed(() => ({
+  busy: pictureBusy.value,
+  phase: familyApplying.value ? "applying" : picturePhase.value,
+  observedAt: familyObservedAt.value,
+  missing: pictureTypes.filter(type => !familyEntries.value.some(entry => entry.configType === type)),
+  error: familyError.value || familyReconcile.value?.errorMessage || ""
+}));
+
+function readPictureSettings() {
+  if (!props.visible || !props.channelId || !props.canRead || pictureBusy.value) return;
+  pictureOpened = true;
+  expectedReadId = "";
+  picturePhase.value = "reading";
+  pictureMaskNotice.value = "";
+  familyErrorGroup.value = "";
+  return loadDeviceConfigs(Boolean(props.online), pictureTypes);
+}
+
+// refresh=true 先返回历史快照。只有本轮真正返回的块可以覆盖草稿，
+// 尤其是单独回读镜像时，不能把同组的遮挡重置为空。
+function receivePictureSettings(data: DeviceConfigResult, types: string[], refresh: boolean, polling: boolean) {
+  const result = data.reconcile;
+  const verifying = picturePhase.value === "verifying";
+  if (refresh) expectedReadId = data.refreshOperationId || "";
+  const previous = verifying && (!result?.derivedFromApply || result.operationId === expectedReadId);
+  const pending =
+    previous || (expectedReadId && !verifying && result?.operationId !== expectedReadId) || result?.state === "pending";
+  const cacheOnly = !refresh && !polling;
+  const entries = (data.list ?? []).filter(entry => types.includes(entry.configType));
+  if (!familyEntries.value.length && !polling && (cacheOnly || pending || data.refreshError || result?.state === "failed")) {
+    familyEntries.value = entries;
+    applyFamilyEntries(entries);
+    familyObservedAt.value = data.observedAt || "";
+  }
+  if (cacheOnly) {
+    picturePhase.value = "idle";
+    return;
+  }
+  if (data.refreshError) throw new Error(data.refreshError);
+  if (pending || result?.state === "never_read") {
+    familyReconcile.value = { state: "pending" };
+    if (!polling) scheduleFamilyPoll(types);
+    return;
+  }
+  familyReconcile.value = result;
+  if (result?.state === "failed") throw new Error(result.errorMessage || result.deviceError || "设备读取失败");
+  const fresh = entries.filter(
+    entry => !entry.sourceOperationId || !result?.operationId || entry.sourceOperationId === result.operationId
+  );
+  const returned = new Set(fresh.map(entry => entry.configType));
+  const incomplete = types.some(type => !returned.has(type));
+  if (incomplete && (osdDirtyCount.value || pictureDirtyCount.value)) {
+    throw new Error("部分配置未返回，已保留修改");
+  }
+  familyEntries.value = [...familyEntries.value.filter(entry => !types.includes(entry.configType)), ...fresh];
+  // 缺失的块清空表单和基准，避免上一次的遮挡在本轮缺失时被画到视频上。
+  if (!verifying) {
+    for (const key of [PICTURE_GROUP_KEY, OSD_GROUP_KEY]) {
+      familyValues[key] = configGroupDefaults(key);
+      familyBaseline[key] = configGroupDefaults(key);
+    }
+  }
+  for (const entry of fresh) {
+    const key = entry.configType === "OSDConfig" ? OSD_GROUP_KEY : PICTURE_GROUP_KEY;
+    const fields = readDeviceConfigPayload(entry.configType, entry.payload);
+    Object.assign(familyBaseline[key], fields);
+    if (result?.state !== "mismatch") Object.assign(familyValues[key], fields);
+  }
+  familyObservedAt.value = data.observedAt || "";
+  picturePhase.value = result?.state === "mismatch" ? "mismatch" : verifying ? "verified" : "synced";
+}
+
 /**
  * 把回读到的 payload 折进表单，并把同一份值设成脏值基准。
  *
@@ -1215,6 +1302,7 @@ async function loadDeviceConfigs(refresh: boolean, configTypes: string[] = initi
     if (requestVersion !== familyRequestVersion) return;
     if (response.code !== 0 || !response.data) throw new Error(response.message || "读取设备配置失败");
     const data = response.data;
+    if (props.pictureConsole) return receivePictureSettings(data, requestedTypes, refresh, polling);
     if (props.externalNavigation && data.refreshError) throw new Error(data.refreshError);
     const requested = new Set(requestedTypes);
     const entries = (data.list ?? []).filter(entry => requested.has(entry.configType));
@@ -1247,6 +1335,10 @@ async function loadDeviceConfigs(refresh: boolean, configTypes: string[] = initi
   } catch (error) {
     if (requestVersion !== familyRequestVersion) return;
     familyError.value = readErrorMessage(error, "读取设备配置失败");
+    if (props.pictureConsole) {
+      picturePhase.value = "failed";
+      familyReconcile.value = { state: "failed" };
+    }
     for (const group of requestedGroups) {
       familyGroupStatus[group.key] = {
         ...familyGroupStatus[group.key],
@@ -1263,17 +1355,17 @@ async function loadDeviceConfigs(refresh: boolean, configTypes: string[] = initi
 
 /** 下发后平台会自动回读对账，必须轮询到 reconcile 终态 —— 写入 ack 不是终态。 */
 function scheduleFamilyPoll(configTypes: string[] = FAMILY_CONFIG_TYPES) {
-  if (disposed || !props.visible) return;
+  if (disposed || (!props.visible && !props.pictureConsole)) return;
   const requestedTypes = Array.from(new Set([...(props.externalNavigation ? familyPollingTypes : []), ...configTypes]));
   clearFamilyPoll();
   familyPollingTypes = requestedTypes;
   familyPollCount = 0;
   const pollVersion = familyPollVersion;
   const tick = async () => {
-    if (!props.visible || !props.channelId) return;
+    if ((!props.visible && !props.pictureConsole) || !props.channelId) return;
     familyPollCount += 1;
     await loadDeviceConfigs(false, requestedTypes, true);
-    if (pollVersion !== familyPollVersion || !props.visible) return;
+    if (pollVersion !== familyPollVersion || (!props.visible && !props.pictureConsole)) return;
     const states = props.externalNavigation
       ? configGroups.value
           .filter(group => group.configTypes.some(type => requestedTypes.includes(type)))
@@ -1284,6 +1376,10 @@ function scheduleFamilyPoll(configTypes: string[] = FAMILY_CONFIG_TYPES) {
     );
     if (!settled && familyPollCount < 10) familyPollTimer = window.setTimeout(tick, 1500);
     else {
+      if (props.pictureConsole && !settled) {
+        picturePhase.value = "failed";
+        familyError.value = "设备回读超时，请重新读取";
+      }
       if (props.externalNavigation && !settled) {
         for (const group of configGroups.value) {
           const status = familyGroupStatus[group.key];
@@ -1315,10 +1411,10 @@ function clearFamilyPoll() {
  *    的下发打到用户没在看的那一组。
  */
 async function applyGroupConfigs(groupKeys: string[]) {
-  if (!props.channelId) return;
+  if (!props.channelId || (props.pictureConsole && (pictureBusy.value || !props.canApply || !props.online))) return;
   // ⛔ 没有设备事实的组直接跳过：那组的表单里躺的是 `CONFIG_GROUP_DEFAULTS` 的空白模板
   //    （`1920×1080` 这类），发出去等于把平台初值当设备值写进设备。
-  const keys = groupKeys.filter(key => !groupFactsMissing(key));
+  const keys = groupKeys.filter(key => !groupFactsMissing(key) && (!props.pictureConsole || dirtyFieldCount(key) > 0));
   const blocks: Record<string, unknown> = {};
   for (const key of keys) {
     const built = buildDeviceConfigBlocks(key, familyValues[key] ?? {});
@@ -1330,10 +1426,14 @@ async function applyGroupConfigs(groupKeys: string[]) {
       if (props.externalNavigation) familyGroupStatus[key] = { ...familyGroupStatus[key], error: built.error };
       return;
     }
+    if (props.pictureConsole && key === PICTURE_GROUP_KEY) {
+      if (!pictureDirtyFields.value.includes("mirror")) delete built.blocks.frameMirror;
+      if (!pictureMaskDraftTouched.value) delete built.blocks.pictureMask;
+    }
     Object.assign(blocks, built.blocks);
     // 走浮条「下发」时也要给同样的提示：`buildPicture` 现在放行"启用 + 无区域"，
     // 少了这句，那条路径会静默发出一个画面上看不见的遮挡（2026-09-19 现场问的就是这个）。
-    if (key === PICTURE_GROUP_KEY) pictureMaskNotice.value = pictureMaskApplyNotice(built);
+    if (key === PICTURE_GROUP_KEY) pictureMaskNotice.value = built.blocks.pictureMask ? pictureMaskApplyNotice(built) : "";
   }
   if (!Object.keys(blocks).length) return;
 
@@ -1346,10 +1446,16 @@ async function applyGroupConfigs(groupKeys: string[]) {
     const response = await applyChannelDeviceConfigs(channelId, blocks, `device-config-${Date.now()}`);
     if (disposed || props.channelId !== channelId) return;
     if (response.code !== 0 || !response.data) throw new Error(response.message || "下发失败");
-    if (response.data.reconcilePending) {
+    if (props.pictureConsole) {
+      expectedReadId = familyReconcile.value?.operationId || "";
+      picturePhase.value = "verifying";
+    }
+    if (response.data.reconcilePending || props.pictureConsole) {
       const appliedTypes = response.data.configTypes?.length
         ? response.data.configTypes
-        : Array.from(new Set(keys.flatMap(key => findConfigGroup(key)?.configTypes ?? [])));
+        : props.pictureConsole
+          ? pictureTypes.filter(type => blocks[pictureBlockKeys[type]])
+          : Array.from(new Set(keys.flatMap(key => findConfigGroup(key)?.configTypes ?? [])));
       if (props.externalNavigation) {
         for (const key of keys)
           familyGroupStatus[key] = { ...familyGroupStatus[key], reconcile: { state: "pending", derivedFromApply: true } };
@@ -1359,6 +1465,10 @@ async function applyGroupConfigs(groupKeys: string[]) {
   } catch (error) {
     if (props.channelId !== channelId) return;
     familyError.value = readErrorMessage(error, "下发失败");
+    if (props.pictureConsole) {
+      picturePhase.value = "failed";
+      pictureMaskNotice.value = "";
+    }
     familyErrorGroup.value = keys[0] ?? "";
     for (const key of keys) familyGroupStatus[key] = { ...familyGroupStatus[key], error: familyError.value };
   } finally {
@@ -1633,7 +1743,7 @@ interface OsdAnchor {
 const osdEditable = computed(
   () =>
     !familyLoading.value &&
-    !familyApplying.value &&
+    !pictureBusy.value &&
     props.canApply &&
     findConfigGroup(OSD_GROUP_KEY)?.state === "ready" &&
     !groupFactsMissing(OSD_GROUP_KEY)
@@ -1806,7 +1916,7 @@ const pictureError = computed(() => (familyErrorGroup.value === PICTURE_GROUP_KE
 const pictureEditable = computed(
   () =>
     !familyLoading.value &&
-    !familyApplying.value &&
+    !pictureBusy.value &&
     props.canApply &&
     findConfigGroup(PICTURE_GROUP_KEY)?.state === "ready" &&
     !pictureFactsMissing.value
@@ -1986,27 +2096,6 @@ async function applyPictureGroup() {
   await applyGroupConfig(PICTURE_GROUP_KEY);
 }
 
-/** 遮挡相关的表单键（总闸 + 4 个槽位）。 */
-function pictureMaskFieldKeys(): string[] {
-  const keys = ["maskOn"];
-  for (let index = 0; index < MAX_MASK_REGIONS; index += 1) keys.push(`mask${index + 1}`);
-  return keys;
-}
-
-/**
- * 把**遮挡相关**的草稿提交成新基准 —— 点开关即时下发成功后的收尾。
- *
- * ⛔ 只推 `maskOn` 与 `mask1..mask4`，**不碰 `mirror`**：即时下发只发了 `PictureMask`
- *    这一块（见 [applyPictureMaskOnly]），镜像草稿还在用户手里等着统一下发。
- *    用整组的 `resetGroup` 会把没发出去的镜像改动一并当成"已下发"，浮条也会凭空消失。
- */
-function commitPictureMaskDraft() {
-  const values = familyValues[PICTURE_GROUP_KEY];
-  const baseline = familyBaseline[PICTURE_GROUP_KEY];
-  if (!values || !baseline) return;
-  for (const key of pictureMaskFieldKeys()) baseline[key] = values[key];
-}
-
 /**
  * 组织"这次遮挡下发要跟用户说的一句话"（无话可说时返回空串）。
  *
@@ -2035,47 +2124,6 @@ function pictureMaskApplyNotice(built: BuildResult): string {
   );
 }
 
-/**
- * **只**下发「画面遮挡」这一块 —— 播放控制台卡片上点总闸开关时的即时下发。
- *
- * ⛔ 不复用 [applyGroupConfig]：那一组同时含 `FrameMirror`，而用户点的是"启用遮挡"，
- *    不该顺手把还没点下发的镜像草稿一起提交出去。点开关 = 只提交遮挡，
- *    收尾也相应只用 [commitPictureMaskDraft] 推遮挡那几格。
- *
- * ⛔ 成功后就地把草稿推成基准，不能干等回读：否则浮条会一直挂着"1 项画面改动未下发"、
- *    按钮也一直停在"将启用"（草稿 `on` ≠ 回读 `on`），用户会以为根本没发出去。
- *    设备真值仍由回读兜底 —— 有对账就轮询，跑完会用回读值覆盖这里。
- */
-async function applyPictureMaskOnly() {
-  if (!props.channelId) return;
-  const built = buildDeviceConfigBlocks(PICTURE_GROUP_KEY, familyValues[PICTURE_GROUP_KEY] ?? {});
-  if (built.error) {
-    familyError.value = built.error;
-    familyErrorGroup.value = PICTURE_GROUP_KEY;
-    return;
-  }
-  const mask = built.blocks.pictureMask;
-  if (!mask) return;
-  familyApplying.value = true;
-  familyError.value = "";
-  familyErrorGroup.value = "";
-  // 提示与这次下发绑定：每次都重新判定，不留上一轮的陈旧提示。
-  pictureMaskNotice.value = pictureMaskApplyNotice(built);
-  try {
-    const response = await applyChannelDeviceConfigs(props.channelId, { pictureMask: mask }, `device-config-mask-${Date.now()}`);
-    if (response.code !== 0 || !response.data) throw new Error(response.message || "下发失败");
-    commitPictureMaskDraft();
-    if (response.data.reconcilePending)
-      scheduleFamilyPoll(response.data.configTypes?.length ? response.data.configTypes : ["PictureMask"]);
-  } catch (error) {
-    familyError.value = readErrorMessage(error, "下发失败");
-    familyErrorGroup.value = PICTURE_GROUP_KEY;
-    pictureMaskNotice.value = "";
-  } finally {
-    familyApplying.value = false;
-  }
-}
-
 /* ─────────────────────── 生命周期 ─────────────────────── */
 
 const titleText = computed(() => props.channelName?.trim() || props.deviceName?.trim() || "未选择设备");
@@ -2097,12 +2145,12 @@ watch(
   visible => {
     if (!visible) {
       clearVideoPoll();
-      clearFamilyPoll();
+      if (!props.pictureConsole) clearFamilyPoll();
       return;
     }
     if (!props.channelId) return;
     if (!props.externalNavigation && !videoRows.value.length) void loadVideoParams(false);
-    if (!familyEntries.value.length) void loadDeviceConfigs(false);
+    if (!props.pictureConsole && !familyEntries.value.length) void loadDeviceConfigs(false);
   },
   { immediate: true }
 );
@@ -2111,6 +2159,9 @@ watch(
   () => props.channelId,
   () => {
     familyRequestVersion += 1;
+    pictureOpened = false;
+    picturePhase.value = "idle";
+    familyLoading.value = false;
     clearFamilyPoll();
     for (const key of Object.keys(familyGroupStatus)) delete familyGroupStatus[key];
     for (const key of Object.keys(replaceableDrafts)) delete replaceableDrafts[key];
@@ -2135,9 +2186,19 @@ watch(
     }
     if (props.visible && props.channelId) {
       if (!props.externalNavigation) void loadVideoParams(false);
-      void loadDeviceConfigs(false);
+      if (!props.pictureConsole) void loadDeviceConfigs(false);
     }
   }
+);
+
+watch(
+  [() => props.visible, () => props.channelId, () => props.canRead, () => props.online],
+  () => {
+    if (!props.pictureConsole) return;
+    const reconnect = props.online && picturePhase.value === "idle" && !pictureDirtyCount.value && !osdDirtyCount.value;
+    if (!pictureOpened || reconnect) void readPictureSettings();
+  },
+  { immediate: true }
 );
 
 function selectGroup(key: string) {
@@ -2239,8 +2300,8 @@ defineExpose({
   revertPictureGroup,
   readPictureGroup,
   applyPictureGroup,
-  /** 点开关时的即时下发：只发 `PictureMask` 这一块。 */
-  applyPictureMaskOnly,
+  pictureSync,
+  readPictureSettings,
   // ── 播放控制台画布上的 OSD 锚点层专用：钉在 osd 组上，与画面组同一套读写口 ──
   osdEditable,
   /** 画布要画的锚点（时间戳 + 各条文字），含四态：已生效 / 待下发 / 未定位 / 已关闭。 */

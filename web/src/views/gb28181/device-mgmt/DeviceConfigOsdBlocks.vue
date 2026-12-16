@@ -40,7 +40,7 @@
  *    照样在报文里（`buildOSD` 一律带全）。配置是"还在、只是不显示"，隐藏会让用户以为配置丢了。
  */
 import { ChevronDown as ChevronDownIcon, CheckCircle2, Clock3, Crosshair, Plus, Trash2, Type } from "@lucide/vue";
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { MAX_OSD_TEXT_LENGTH, OSD_TIME_TYPE_OPTIONS, POINT_AXES, type ConfigTextItem } from "./deviceConfigGroups";
 
 const props = withDefaults(
@@ -72,9 +72,10 @@ const props = withDefaults(
      * ⭐ 底栏把这一整块摆在**画面下方**（老板要求"一个页面全展示"），那里是"矮而宽"的容器：
      *    竖排会把「叠加文字」挤到 148px 的高度之外。行版式把「时间戳」「叠加文字」并排，
      *    画布坐标基准由遮挡卡呈现，OSD 卡只保留时间戳与叠加文字配置。
-     * ⛔ 别把行版式做成"另一套面板"：只换栅格，控件、写口、文案一个字都不换。
+     *    行版的快捷定位与拖动共用草稿和画布联动事件。
      */
     layout?: "stack" | "row";
+    focusKey?: string;
   }>(),
   { disabled: false, canvas: null, editing: false, canvasLinked: false, layout: "stack" }
 );
@@ -93,6 +94,7 @@ const emit = defineEmits<{
 }>();
 
 const maxLength = MAX_OSD_TEXT_LENGTH;
+const isRow = computed(() => props.layout === "row");
 
 /* ─────────────── 时间格式：把模式串渲染成**当前时刻的实例** ─────────────── */
 
@@ -135,11 +137,33 @@ onBeforeUnmount(() => {
 
 /**
  * 精确数值默认收起 —— 有画布时主要操作是"在画面上拖"，数字是二级表示。
- * ⛔ 没有画布（预览页）时**没有拖这条路**，此时默认展开，否则用户没有别的入口改坐标。
+ * 侧栏没有联动画布时默认展开，播放控制台则与四角按钮共用一行。
  */
-const posExpanded = ref(!props.canvasLinked);
+const posExpanded = ref(!isRow.value && !props.canvasLinked);
+const corners = ["左上", "右上", "左下", "右下"] as const;
+const canPlace = computed(() => !props.disabled && props.canvas && props.canvas.width > 0 && props.canvas.height > 0);
+
+function placeCorner(corner: (typeof corners)[number], index = -1) {
+  const canvas = props.canvas;
+  if (!canPlace.value || !canvas) return;
+  // 字号由设备决定。按 24 行估算，时间戳为中英文两种格式预留 12 个全角字宽。
+  const units = index < 0 ? 12 : [...rows()[index].text].reduce((sum, char) => sum + (char.charCodeAt(0) < 128 ? 0.55 : 1), 0);
+  const lineHeight = Math.ceil(canvas.height / 24);
+  const inset = Math.min(Math.round(lineHeight / 2), canvas.width - 1, canvas.height - 1);
+  const width = Math.ceil(Math.max(units, 4) * lineHeight);
+  const x = corner.startsWith("右") ? Math.max(0, canvas.width - inset - width) : inset;
+  const y = corner.endsWith("下") ? Math.max(0, canvas.height - inset - lineHeight) : inset;
+  if (index < 0) {
+    commitAxis("x", String(x));
+    commitAxis("y", String(y));
+  } else {
+    commitRows(rows().map((row, i) => (i === index ? { ...row, x, y, placed: true } : row)));
+  }
+  if (props.canvasLinked) emit("locate", { kind: index < 0 ? "time" : "item", index });
+}
 
 function commitAxis(axis: "x" | "y", raw: string) {
+  if (isRow.value && props.disabled) return;
   // ⛔ 原样传字符串、不在这里 clamp：空串与越界要能在 `buildOSD` 那一层被统一判掉，
   //    在这里夹取等于把"用户填了 99999"静默改写成 8192，界面上看起来还是他填的那个数。
   // ⛔ 两个事件分开 emit，别写成 `emit(axis === "x" ? "update:timeX" : "update:timeY", ...)`：
@@ -154,15 +178,40 @@ function posValue(axis: "x" | "y"): string {
 
 /* ─────────────── 叠加文字 ─────────────── */
 
+const textBody = ref<HTMLElement>();
+const expandedItem = ref(-1);
+watch(
+  () => props.focusKey,
+  key => {
+    if (key?.startsWith("item-")) textBody.value?.querySelector(".is-selected")?.scrollIntoView?.({ block: "nearest" });
+  },
+  { flush: "post" }
+);
+
+watch(
+  () => props.editing,
+  editing => {
+    if (!editing) expandedItem.value = -1;
+  }
+);
+
+function locateItem(index: number) {
+  if (props.disabled) return;
+  if (isRow.value) expandedItem.value = expandedItem.value === index ? -1 : index;
+  emit("locate", { kind: "item", index });
+}
+
 function rows(): ConfigTextItem[] {
   return Array.isArray(props.items) ? props.items : [];
 }
 
 function commitRows(next: ConfigTextItem[]) {
+  if (isRow.value && props.disabled) return;
   emit("update:items", next);
 }
 
 function setText(index: number, raw: string) {
+  if (isRow.value && rows()[index]?.text === raw) return;
   commitRows(rows().map((row, position) => (position === index ? { ...row, text: raw } : { ...row })));
 }
 
@@ -177,14 +226,18 @@ async function addRow() {
   if (props.disabled || rows().length >= props.maxItems) return;
   const index = rows().length;
   commitRows([...rows(), { text: "", x: 0, y: 0, placed: false }]);
+  // 宿主收到 locate 即进入调整模式。另发 toggleEdit 会把已开启的拖动关掉。
+  if (isRow.value && props.canvasLinked) locateItem(index);
   // 焦点落到新行的输入框：点了「加一行字」却要用户再找一下输入框，是白丢一步。
   await nextTick();
-  const control = document.querySelector<HTMLElement>(`[data-testid="osd-text-${index}"]`);
+  const control = textBody.value?.querySelector<HTMLElement>(`[data-testid="osd-text-${index}"]`);
   const input = control instanceof HTMLInputElement ? control : control?.querySelector<HTMLInputElement>("input");
   input?.focus();
+  if (isRow.value && textBody.value) textBody.value.scrollTop = textBody.value.scrollHeight;
 }
 
 function removeRow(index: number) {
+  expandedItem.value = -1;
   commitRows(rows().filter((_, position) => position !== index));
 }
 
@@ -244,7 +297,7 @@ function fmtKey(value: string): string {
               aria-label="时间格式"
               data-testid="osd-fmt-select"
               @popup-visible-change="setTimeSelectVisible"
-              @change="emit('update:timeType', String($event ?? ''))"
+              @change="(!isRow || !disabled) && emit('update:timeType', String($event ?? ''))"
             >
               <a-option
                 v-for="option in OSD_TIME_TYPE_OPTIONS"
@@ -252,7 +305,7 @@ function fmtKey(value: string): string {
                 :value="option.value"
                 :data-testid="`osd-fmt-${fmtKey(option.value)}`"
               >
-                {{ option.sample ? sampleFromTemplate(option.sample, sampleAt) : option.label }}
+                {{ option.sample ? sampleFromTemplate(option.sample, sampleAt) : isRow ? "设备默认" : option.label }}
               </a-option>
             </a-select>
           </div>
@@ -287,21 +340,22 @@ function fmtKey(value: string): string {
               X {{ posValue("x") || 0 }} · Y {{ posValue("y") || 0 }}
             </span>
             <a-button
-              v-if="canvasLinked"
+              v-if="canvasLinked || isRow"
               html-type="button"
               type="text"
               class="osd-pos-toggle"
+              :disabled="isRow && disabled"
               :aria-expanded="posExpanded"
               data-testid="osd-pos-toggle"
               @click="posExpanded = !posExpanded"
             >
-              精确数值
+              {{ isRow ? (posExpanded ? "收起" : "精确") : "精确数值" }}
               <ChevronDownIcon :size="10" :class="{ 'is-open': posExpanded }" />
             </a-button>
           </div>
         </div>
 
-        <div v-if="posExpanded || !canvasLinked" class="osd-exact" data-testid="osd-pos-exact">
+        <div v-if="posExpanded || (!isRow && !canvasLinked)" class="osd-exact" data-testid="osd-pos-exact">
           <label v-for="(axis, index) in POINT_AXES" :key="axis" class="osd-exact-axis">
             <span>{{ axis }}</span>
             <a-input
@@ -316,6 +370,20 @@ function fmtKey(value: string): string {
             />
           </label>
         </div>
+        <div v-else-if="isRow" class="osd-corners">
+          <a-button
+            v-for="corner in corners"
+            :key="corner"
+            html-type="button"
+            type="outline"
+            class="osd-corner"
+            :disabled="!canPlace"
+            :aria-label="`时间戳定位到${corner}角`"
+            @click="placeCorner(corner)"
+          >
+            {{ corner }}
+          </a-button>
+        </div>
       </div>
     </section>
 
@@ -324,6 +392,18 @@ function fmtKey(value: string): string {
       <header class="osd-card-head" :class="{ 'linked-card-hd': layout === 'row' }">
         <span class="osd-card-title" :class="{ 'section-title': layout === 'row' }"><Type :size="13" />叠加文字</span>
         <span class="osd-card-count" data-testid="osd-text-count">{{ rows().length }}/{{ maxItems }}</span>
+        <a-button
+          v-if="isRow"
+          html-type="button"
+          type="outline"
+          class="osd-add"
+          :disabled="disabled || rows().length >= maxItems"
+          aria-label="添加一行叠加文字"
+          data-testid="osd-add"
+          @click="addRow"
+        >
+          <Plus :size="11" />添加
+        </a-button>
         <span v-if="!textEnable" class="osd-card-off" data-testid="osd-text-off">已关闭</span>
         <a-button
           html-type="button"
@@ -340,10 +420,16 @@ function fmtKey(value: string): string {
         </a-button>
       </header>
 
-      <div class="osd-card-body" :class="{ 'is-muted': !textEnable }">
+      <div ref="textBody" class="osd-card-body" :class="{ 'is-muted': !textEnable }">
         <p v-if="!rows().length" class="osd-empty" data-testid="osd-text-empty">未配置叠加文字</p>
 
-        <div v-for="(row, index) in rows()" :key="index" class="osd-text-row" :data-testid="`osd-text-row-${index}`">
+        <div
+          v-for="(row, index) in rows()"
+          :key="index"
+          class="osd-text-row"
+          :class="{ 'is-selected': focusKey === `item-${index}` }"
+          :data-testid="`osd-text-row-${index}`"
+        >
           <!-- 编号与画布锚点同源：画面上那个圆点里的数字就是这个 -->
           <span class="osd-index" :class="{ 'is-unplaced': isUnplaced(row) }">{{ index + 1 }}</span>
           <a-input
@@ -355,6 +441,7 @@ function fmtKey(value: string): string {
             :placeholder="`第 ${index + 1} 条文字`"
             :aria-label="`第 ${index + 1} 条叠加文字`"
             :data-testid="`osd-text-${index}`"
+            @input="isRow && setText(index, $event)"
             @change="setText(index, $event)"
           />
           <!-- 字符计数就地显示：原实现要等 `buildOSD` 拒发才说「第 N 条超 32 个字符」，用户得回去找 -->
@@ -365,14 +452,15 @@ function fmtKey(value: string): string {
             type="outline"
             class="osd-locate"
             :class="{ 'is-unplaced': isUnplaced(row) }"
+            :aria-expanded="isRow ? expandedItem === index : undefined"
             :disabled="disabled"
             :title="isUnplaced(row) ? '这一行还没在画面上定位，拖一下标记' : '在画面上定位并高亮这一行'"
             :data-testid="`osd-locate-${index}`"
-            @click="emit('locate', { kind: 'item', index })"
+            @click="locateItem(index)"
           >
             <Crosshair :size="10" /><span>定位</span>
           </a-button>
-          <span v-if="isUnplaced(row)" class="osd-unplaced-tag" :data-testid="`osd-unplaced-${index}`">未定位</span>
+          <span v-if="!isRow && isUnplaced(row)" class="osd-unplaced-tag" :data-testid="`osd-unplaced-${index}`">未定位</span>
           <a-button
             html-type="button"
             type="text"
@@ -384,9 +472,26 @@ function fmtKey(value: string): string {
           >
             <Trash2 :size="11" />
           </a-button>
+          <div v-if="isRow && expandedItem === index" class="osd-corners">
+            <span v-if="isUnplaced(row)" class="osd-unplaced-tag" :data-testid="`osd-unplaced-${index}`">未定位</span>
+            <span v-else class="osd-pos-value">X {{ row.x }} · Y {{ row.y }}</span>
+            <a-button
+              v-for="corner in corners"
+              :key="corner"
+              html-type="button"
+              type="outline"
+              class="osd-corner"
+              :disabled="!canPlace"
+              :aria-label="`第 ${index + 1} 条文字定位到${corner}角`"
+              @click="placeCorner(corner, index)"
+            >
+              {{ corner }}
+            </a-button>
+          </div>
         </div>
 
         <a-button
+          v-if="!isRow"
           html-type="button"
           type="outline"
           class="osd-add"
@@ -434,20 +539,17 @@ export default { name: "DeviceConfigOsdBlocks" };
   }
 }
 
-/* 行版式（2026-09-20）：底栏把整块摆到画面下方，容器是"矮而宽" ——
-   时间戳 / 叠加文字并排，画布事实压成整行的最后一条。
-   ⛔ 高度靠 `min-height: 0` + 面板体自己滚：宿主给的是定高格子（148px），
-      不给这条链，文字行会把整格撑破、或反过来被静默裁掉
-      （同本仓「嵌入形态宿主必须给定高」那条契约）。 */
+/* 与画面底栏的四列对齐。标题和添加按钮固定，多条文字在卡内滚动。 */
 .osd-blocks.is-row {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 6px 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   height: 100%;
   min-height: 0;
 }
 .osd-blocks.is-row > .osd-card {
+  gap: 6px;
   align-self: stretch;
   height: auto;
   min-height: 0;
@@ -457,16 +559,98 @@ export default { name: "DeviceConfigOsdBlocks" };
   min-height: 0;
   overflow-y: auto;
 }
-.osd-blocks.is-row .osd-card {
-  gap: 8px;
-}
 
-/* 窄列里把标签列收到 2 个字（格式 / 位置 / 画布）—— 省下的宽度全给下拉框。 */
-.osd-blocks.is-row .osd-row-label {
-  width: 22px;
-}
-.osd-blocks.is-row .osd-text-row {
-  gap: 4px;
+.osd-blocks.is-row .osd-card {
+  .osd-card-off + .osd-switch.arco-btn[type="button"] {
+    height: 16px;
+  }
+
+  .osd-card-body:has(.osd-select) {
+    gap: 9px;
+  }
+
+  .osd-row-label {
+    width: 2.2em;
+    white-space: nowrap;
+  }
+
+  .osd-row-control {
+    gap: 4px;
+  }
+
+  .osd-pos-value {
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+
+  .osd-pos-toggle.arco-btn[type="button"],
+  .osd-del.arco-btn[type="button"] {
+    height: 22px;
+    padding: 0;
+  }
+
+  .osd-adjust.arco-btn[type="button"] {
+    padding: 0 5px;
+  }
+
+  .osd-text-row {
+    flex: none;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+
+  .osd-locate.arco-btn[type="button"] {
+    min-width: 0;
+    padding: 0 5px;
+  }
+
+  .osd-text-row .osd-input {
+    flex: 1 1 0;
+    width: 0;
+    height: 24px;
+  }
+
+  .osd-text-row .osd-corners > span {
+    flex: 0 0 96px;
+  }
+
+  .osd-input.arco-input-wrapper {
+    padding: 0 5px;
+  }
+
+  .osd-input :deep(.arco-input) {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .osd-corners {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    align-items: center;
+    width: 100%;
+  }
+
+  .osd-corner.arco-btn[type="button"] {
+    flex: 1;
+    min-width: 0;
+    height: 20px;
+    padding: 0;
+    font-size: 11px;
+    color: var(--uvp-text-secondary);
+    background: var(--uvp-dialog-control-bg);
+    border: 1px solid var(--uvp-panel-border);
+    border-radius: 4px;
+
+    &:hover:not(:disabled) {
+      color: var(--uvp-brand);
+      border-color: var(--uvp-brand);
+    }
+
+    &:disabled {
+      color: var(--uvp-text-disabled);
+    }
+  }
 }
 
 .osd-card {
@@ -738,6 +922,7 @@ body[arco-theme="dark"] .osd-switch.arco-btn[type="button"].is-on i {
   color: var(--uvp-text-primary);
 }
 
+.osd-text-row.is-selected .osd-input,
 .osd-input:focus-within {
   border-color: var(--uvp-brand);
 }

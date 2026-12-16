@@ -632,7 +632,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     api.getChannelTargetTrack.mockResolvedValue(targetTrackResponse());
     api.setChannelTargetTrack.mockReset();
     api.getChannelDeviceConfigs.mockReset();
-    api.getChannelDeviceConfigs.mockResolvedValue(pictureDeviceConfigResponse());
+    api.getChannelDeviceConfigs.mockResolvedValue(pictureDeviceConfigResponse(undefined, { length: 704, width: 576 }));
     api.applyChannelDeviceConfigs.mockReset();
     api.applyChannelDeviceConfigs.mockResolvedValue({
       code: 0,
@@ -6627,11 +6627,191 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
     return wrapper;
   }
 
-  it("遮挡卡片按 Seq 列出设备回读区域，未用的槽位是空位", async () => {
+  it("首次进入只发一次三块联合查询，切页不重复读，公共读取可以手动重试", async () => {
+    const wrapper = await openPictureTab();
+    expect(api.getChannelDeviceConfigs).toHaveBeenCalledTimes(1);
+    expect(api.getChannelDeviceConfigs).toHaveBeenCalledWith(channel.id, {
+      refresh: true,
+      configTypes: ["PictureMask", "FrameMirror", "OSDConfig"]
+    });
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("部分");
+    expect(wrapper.find("[data-testid='osd-fmt-select']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='picture-mask-card'] [data-testid='picture-read-btn']").exists()).toBe(false);
+    await wrapper.get("[data-testid='linked-tab-ptz']").trigger("click");
+    await wrapper.get("[data-testid='linked-tab-deviceconfig']").trigger("click");
+    expect(api.getChannelDeviceConfigs).toHaveBeenCalledTimes(1);
+    api.getChannelDeviceConfigs.mockResolvedValue(pictureDeviceConfigResponse(undefined, { length: 704, width: 576 }));
+    await wrapper.get("[data-testid='picture-read-btn']").trigger("click");
+    await flushPromises();
+    expect(api.getChannelDeviceConfigs).toHaveBeenCalledTimes(2);
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("已同步");
+    expect(wrapper.find("[data-testid='osd-fmt-select']").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("刷新必须确认，设备查询失败时不丢镜像草稿", async () => {
+    const wrapper = await openPictureTab();
+    const confirm = vi.spyOn(Modal, "confirm").mockImplementation(() => ({}) as any);
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    await wrapper.get("[data-testid='picture-read-btn']").trigger("click");
+    expect(api.getChannelDeviceConfigs).toHaveBeenCalledTimes(1);
+    const response = pictureDeviceConfigResponse();
+    api.getChannelDeviceConfigs.mockResolvedValue({ ...response, data: { ...response.data, refreshError: "设备读取失败" } });
+    await (confirm.mock.calls[0]![0] as any).onOk();
+    await flushPromises();
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("失败");
+    expect(wrapper.get("[data-testid='picture-mirror-1']").classes()).toContain("active");
+    expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(true);
+    confirm.mockRestore();
+    wrapper.unmount();
+  });
+
+  it("只回镜像不把默认遮挡当设备值，镜像依然能改", async () => {
+    const response = pictureDeviceConfigResponse();
+    response.data.list = response.data.list.slice(0, 1);
+    api.getChannelDeviceConfigs.mockResolvedValue(response);
+    const wrapper = await openPictureTab();
+    expect(wrapper.find("[data-testid='picture-mask-switch']").exists()).toBe(false);
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    await wrapper.get("[data-testid='picture-draft-apply']").trigger("click");
+    expect(api.applyChannelDeviceConfigs.mock.calls[0]?.[1]).toEqual({ frameMirror: { value: 1 } });
+    wrapper.unmount();
+  });
+
+  it("回读只更新镜像，保留遮挡区域，回读完成前禁止重复下发", async () => {
+    vi.useFakeTimers();
+    const wrapper = await openPictureTab();
+    api.applyChannelDeviceConfigs.mockResolvedValue({ code: 0, data: { configTypes: ["FrameMirror"], reconcilePending: true } });
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    await wrapper.get("[data-testid='picture-draft-apply']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("回读");
+    expect(wrapper.get("[data-testid='picture-draft-apply']").attributes("disabled")).toBeDefined();
+    const response = pictureDeviceConfigResponse();
+    api.getChannelDeviceConfigs.mockResolvedValue({
+      code: 0,
+      data: {
+        ...response.data,
+        reconcile: { ...response.data.reconcile, derivedFromApply: true, operationId: "1403" },
+        list: [{ configType: "FrameMirror", sourceOperationId: "1403", payload: { value: 1 } }]
+      }
+    });
+    await vi.advanceTimersByTimeAsync(1300);
+    await flushPromises();
+    expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='picture-mask-slot-1']").text()).toContain("10,20");
+    expect(api.getChannelDeviceConfigs).toHaveBeenLastCalledWith(channel.id, { refresh: false, configTypes: ["FrameMirror"] });
+    wrapper.unmount();
+  });
+
+  it("编辑已有遮挡区可移动和缩放，Esc 放弃当前手势，不立即写入设备", async () => {
+    const wrapper = await openPictureTab();
+    await wrapper.get("[data-testid='picture-mask-edit-1']").trigger("click");
+    const layer = wrapper.get("[data-testid='mask-draw-layer']");
+    stubMaskDrawRect(layer.element, 1280, 720);
+    const box = layer.get("[data-testid='mask-adjust-box']");
+    await box.trigger("pointerdown", { clientX: 50, clientY: 50, button: 0, pointerId: 3 });
+    await layer.trigger("pointermove", { clientX: 100, clientY: 80, pointerId: 3 });
+    await layer.trigger("pointerup", { clientX: 100, clientY: 80, pointerId: 3 });
+    expect(wrapper.get("[data-testid='picture-mask-slot-1']").text()).toContain("60,50 → 350,430");
+    await wrapper.get("[data-testid='picture-mask-edit-1']").trigger("click");
+    const adjust = wrapper.get("[data-testid='mask-draw-layer']");
+    stubMaskDrawRect(adjust.element, 1280, 720);
+    await adjust
+      .get("[data-testid='mask-resize']")
+      .trigger("pointerdown", { clientX: 350, clientY: 430, button: 0, pointerId: 4 });
+    await adjust.trigger("pointerup", { clientX: 380, clientY: 500, pointerId: 4 });
+    expect(wrapper.get("[data-testid='picture-mask-slot-1']").text()).toContain("60,50 → 380,500");
+    await wrapper.get("[data-testid='picture-mask-edit-1']").trigger("click");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(wrapper.find("[data-testid='mask-draw-layer']").exists()).toBe(false);
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("轮询期间保留已有草稿，只有新操作回读的数据才能标记同步", async () => {
+    vi.useFakeTimers();
+    const wrapper = await openPictureTab();
+    const confirm = vi.spyOn(Modal, "confirm").mockImplementation(() => ({}) as any);
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    const response = pictureDeviceConfigResponse();
+    api.getChannelDeviceConfigs.mockResolvedValueOnce({
+      code: 0,
+      data: { ...response.data, refreshOperationId: "1403", reconcile: { state: "pending", operationId: "1403" } }
+    });
+    await wrapper.get("[data-testid='picture-read-btn']").trigger("click");
+    await (confirm.mock.calls[0]![0] as any).onOk();
+    await flushPromises();
+    expect(wrapper.get("[data-testid='picture-mirror-1']").classes()).toContain("active");
+    expect(wrapper.get("[data-testid='picture-read-btn']").attributes("disabled")).toBeDefined();
+    api.getChannelDeviceConfigs.mockResolvedValue({
+      code: 0,
+      data: { ...response.data, reconcile: { state: "failed", operationId: "1403", errorMessage: "读取超时" } }
+    });
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(wrapper.get("[data-testid='picture-mirror-1']").classes()).toContain("active");
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("超时");
+    confirm.mockRestore();
+    wrapper.unmount();
+  });
+
+  it("离线只展示缓存，重新上线自动同步一次", async () => {
+    const wrapper = mount(PlayConsoleLinked, {
+      props: { visible: true, channel: { ...channel, status: 0 } },
+      global: { stubs: { "a-select": StreamSelectStub } }
+    });
+    await flushPromises();
+    await wrapper.get("[data-testid='linked-tab-deviceconfig']").trigger("click");
+    await flushPromises();
+    expect(api.getChannelDeviceConfigs.mock.calls[0]?.[1]?.refresh).toBe(false);
+    expect(wrapper.get("[data-testid='picture-read-btn']").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("[data-testid='picture-mirror-1']").attributes("disabled")).toBeDefined();
+    await wrapper.setProps({ channel });
+    await flushPromises();
+    expect(api.getChannelDeviceConfigs.mock.calls.map(call => call[1].refresh)).toEqual([false, true]);
+    wrapper.unmount();
+  });
+
+  it("旧遮挡缓存不冒充本轮设备值，缺失的 OSD 也不能编辑", async () => {
+    const response = pictureDeviceConfigResponse();
+    response.data.list[1]!.sourceOperationId = "old";
+    api.getChannelDeviceConfigs.mockResolvedValue(response);
+    const wrapper = await openPictureTab();
+    expect(wrapper.find("[data-testid='picture-mask-switch']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='mask-overlay-layer']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='osd-time-pos']").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("部分");
+    wrapper.unmount();
+  });
+
+  it("回读不一致保留意图，还原以设备实际值为准", async () => {
+    vi.useFakeTimers();
+    const wrapper = await openPictureTab();
+    api.applyChannelDeviceConfigs.mockResolvedValue({ code: 0, data: { configTypes: ["FrameMirror"], reconcilePending: true } });
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    await wrapper.get("[data-testid='picture-draft-apply']").trigger("click");
+    await flushPromises();
+    api.getChannelDeviceConfigs.mockResolvedValue({
+      code: 0,
+      data: {
+        reconcile: { state: "mismatch", derivedFromApply: true, operationId: "1403" },
+        list: [{ configType: "FrameMirror", sourceOperationId: "1403", payload: { value: 2 } }]
+      }
+    });
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(wrapper.get("[data-testid='picture-sync-status']").text()).toContain("不一致");
+    expect(wrapper.get("[data-testid='picture-mirror-1']").classes()).toContain("active");
+    await wrapper.get("[data-testid='picture-draft-revert']").trigger("click");
+    expect(wrapper.get("[data-testid='picture-mirror-2']").classes()).toContain("active");
+    wrapper.unmount();
+  });
+
+  it("遮挡卡片只列出已使用的区域，保留实际 Seq", async () => {
     const wrapper = await openPictureTab();
     const card = wrapper.get("[data-testid='picture-mask-card']");
     expect(card.find("[data-testid='picture-mask-slot-1']").text()).toContain("10,20 → 300,400");
-    expect(card.find("[data-testid='picture-mask-slot-2']").text()).toContain("空位");
+    expect(card.find("[data-testid='picture-mask-slot-2']").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -6799,8 +6979,8 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
   it("基准没拿到设备声明时标成「未验证」：退路不能伪装成设备值", async () => {
     const wrapper = await openPictureTab();
     const base = wrapper.get("[data-testid='picture-mask-base']");
-    expect(base.text()).toContain("1280×720");
-    expect(base.text()).toContain("未读到设备声明");
+    expect(base.attributes("title")).toContain("1280×720");
+    expect(base.text()).toContain("落点可能偏移");
     expect(base.classes()).toContain("is-unverified");
     wrapper.unmount();
   });
@@ -6840,7 +7020,7 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
     wrapper.unmount();
   });
 
-  it("下发把镜像与遮挡作为同一组一起发出去", async () => {
+  it("只改镜像时不附带未修改的遮挡", async () => {
     const wrapper = await openPictureTab();
     // 没改动时浮条**不存在**：它是零存在的，不占画面底部、也不制造"这里是不是该点一下"的干扰。
     expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(false);
@@ -6854,13 +7034,7 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
 
     expect(api.applyChannelDeviceConfigs).toHaveBeenCalledTimes(1);
     const blocks = api.applyChannelDeviceConfigs.mock.calls[0]![1] as Record<string, unknown>;
-    expect(Object.keys(blocks).sort()).toEqual(["frameMirror", "pictureMask"]);
-    expect((blocks.frameMirror as { value: number }).value).toBe(1);
-    // 总闸与区域列表同属 PictureMask 一块：设备回读时 on 已开，没动它就原样发回去
-    expect((blocks.pictureMask as { on: unknown }).on).toBeTruthy();
-    // ⛔ seq 用的是**槽位编号**（mask3 → Seq=3）而不是数组下标：
-    //    删掉区域 2 之后把 3/4 前移，等于给设备上的区域静默改名。
-    expect((blocks.pictureMask as { regions: Array<{ seq: number }> }).regions.map(r => r.seq)).toEqual([1]);
+    expect(blocks).toEqual({ frameMirror: { value: 1 } });
     wrapper.unmount();
   });
 
@@ -6902,38 +7076,23 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
     wrapper.unmount();
   });
 
-  it("点开关即下发：**只发 PictureMask 这一块**，发完就地成事实（不停在「将启用」）", async () => {
-    // 2026-09-19 产品决定。用户原话：「点这个启用，能不能直接调用专门对应的启用信令？
-    // 还是说，必须得新建一条它才启用？」——真机实测给出了答案：
-    //   ① 协议里**没有**"独立的启用信令"，`<On>` 只是 `PictureMask` 里的一个字段，
-    //      和区域列表挤在同一条 DeviceConfig 报文里；
-    //   ② 但设备**接受**单独发 `<On>1</On><SumNum>0</SumNum>`（不带 `RegionList`），
-    //      回读 `On=1` 且不会凭空创建区域 ⇒ "只启用"完全可执行，没有理由逼用户先画区域；
-    //   ③ 所以开关改成"点即发" —— 攒草稿等浮条「下发」会让用户以为点了没生效。
-    api.getChannelDeviceConfigs.mockResolvedValue(
-      pictureDeviceConfigResponse({ on: 0, regions: [{ seq: 1, left: 144, top: 295, right: 704, bottom: 576 }] })
-    );
+  it("遮挡开关进入草稿，可以还原，和镜像一次下发", async () => {
+    api.getChannelDeviceConfigs.mockResolvedValue(pictureDeviceConfigResponse({ on: 0, regions: [] }));
     const wrapper = await openPictureTab();
     const toggle = () => wrapper.get("[data-testid='picture-mask-switch']");
-
-    // 没动过 ⇒ 草稿与设备一致，这时才可以如实说「已停用」。
-    expect(toggle().text()).toContain("已停用");
-    expect(toggle().text()).not.toContain("将");
-
     await toggle().trigger("click");
-    await flushPromises();
-
-    // ⛔ 核心：点一下就发出去了，不用再去点浮条的「下发」。
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    expect(toggle().text()).toContain("将启用");
+    await wrapper.get("[data-testid='picture-draft-revert']").trigger("click");
+    expect(toggle().text()).toContain("已停用");
+    await toggle().trigger("click");
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    await wrapper.get("[data-testid='picture-draft-apply']").trigger("click");
     expect(api.applyChannelDeviceConfigs).toHaveBeenCalledTimes(1);
-    const blocks = api.applyChannelDeviceConfigs.mock.calls[0]![1] as Record<string, unknown>;
-    // ⛔ 只发遮挡这一块：用户点的是遮挡开关，不该顺手把还没下发的镜像草稿一起提交出去。
-    expect(Object.keys(blocks)).toEqual(["pictureMask"]);
-    expect((blocks.pictureMask as { on: number }).on).toBe(1);
-    // 发完就地推基准（草稿成事实）⇒ 按钮如实说「已启用」，不再吊在"将启用"上、
-    // 浮条也不会挂着"1 项画面改动未下发"。
-    expect(toggle().text()).toContain("已启用");
-    expect(toggle().classes()).not.toContain("pending");
-    expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(false);
+    expect(api.applyChannelDeviceConfigs.mock.calls[0]![1]).toEqual({
+      pictureMask: { on: 1, regions: [] },
+      frameMirror: { value: 1 }
+    });
     wrapper.unmount();
   });
 
@@ -6946,16 +7105,13 @@ describe("PlayConsoleLinked 画面设置底栏卡片", () => {
     await flushPromises();
     // ⛔ 只能显示「将停用」，**不能**显示「已停用」：这一步只改了草稿，设备那边
     //    `on` 还是 1（回读值没变、一个字节都没发出去）。
-    //    （区域编辑仍是草稿制 —— 删错了还能「还原」；只有总闸开关是点即发。）
     expect(wrapper.get("[data-testid='picture-mask-switch']").text()).toContain("将停用");
     expect(wrapper.get("[data-testid='picture-mask-switch']").attributes("title")).toContain("下发");
 
-    // ② 用户又点开总闸，但一块区域都没画 ⇒ 立刻下发 `On=1`（设备接受），
-    //    并就地说明"看不到遮挡 + 设备里那点残留区域会一起活过来"。
-    //    ⛔ 放行不等于沉默：这句提示是"启用了却没有遮挡"唯一的事后解释。
     await wrapper.get("[data-testid='picture-mask-switch']").trigger("click");
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
+    await wrapper.get("[data-testid='picture-draft-apply']").trigger("click");
     await flushPromises();
-
     expect(api.applyChannelDeviceConfigs).toHaveBeenCalledTimes(1);
     const blocks = api.applyChannelDeviceConfigs.mock.calls[0]![1] as Record<string, unknown>;
     expect((blocks.pictureMask as { on: number }).on).toBe(1);
@@ -7289,9 +7445,7 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     //    那正是遮挡侧踩过的"我画的框挡住了别的地方"。
     expect(layer.get("[data-anchor='time']").attributes("style")).not.toContain(`${(44 / 1280) * 100}`);
 
-    // 这层只在编辑模式存在，所以那条说明也就是"编辑模式的说明"，且必须指向**侧栏**的按钮
-    //（2026-09-20 之前它在画面下方工具条，照旧文案会让用户低头找）。
-    expect(layer.get("[data-testid='osd-layer-hint']").text()).toContain("侧栏");
+    expect(layer.get("[data-testid='osd-layer-hint']").text()).toContain("底栏");
     wrapper.unmount();
   });
 
@@ -7333,6 +7487,19 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     await input.trigger("change");
     await flushPromises();
     expect(wrapper.get("[data-testid='osd-charcount-2']").text()).toBe("33/32");
+    wrapper.unmount();
+  });
+
+  it("点击画面文字标记选中对应行，未拖动时不改坐标", async () => {
+    const wrapper = await openOsdTab();
+    await enterOsdEdit(wrapper);
+    stubLayerRect(wrapper.get("[data-testid='osd-overlay-layer']").element);
+    const anchor = wrapper.get("[data-anchor='item-1']");
+    const point = { clientX: 120, clientY: 80, button: 0, pointerId: 2 };
+    await anchor.trigger("pointerdown", point);
+    await anchor.trigger("pointerup", point);
+    expect(wrapper.get("[data-testid='osd-text-row-1']").classes()).toContain("is-selected");
+    expect(wrapper.find("[data-testid='picture-draft-bar']").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -7427,6 +7594,9 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     await wrapper.get("[data-testid='osd-fmt-select']").setValue("0");
     await flushPromises();
 
+    await wrapper.get("[data-testid='picture-mask-switch']").trigger("click");
+    await wrapper.get("[data-testid='picture-mirror-1']").trigger("click");
+    expect(api.applyChannelDeviceConfigs).not.toHaveBeenCalled();
     const bar = wrapper.get("[data-testid='picture-draft-bar']");
     expect(bar.get("[data-testid='picture-draft-summary']").text()).toContain("时间格式");
 
@@ -7437,8 +7607,7 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     //    合并成一条报文 —— 两条浮条会重演「同一屏两套同名按钮」。
     const [, blocks] = api.applyChannelDeviceConfigs.mock.calls.at(-1)!;
     const keys = Object.keys(blocks as object).sort();
-    expect(keys).toContain("osdConfig");
-    expect(keys).toContain("pictureMask");
+    expect(keys).toEqual(["frameMirror", "osdConfig", "pictureMask"]);
     wrapper.unmount();
   });
 
@@ -7462,9 +7631,8 @@ describe("PlayConsoleLinked 图像叠加（OSD）画布锚点层", () => {
     expect(wrapper.find("[data-testid='osd-overlay-layer']").exists()).toBe(false);
     // 紧凑底栏不重复渲染只读画布行；没有设备事实时同样不能凭空展示尺寸。
     expect(wrapper.find("[data-testid='osd-canvas-value']").exists()).toBe(false);
-    // ⛔ 「调整位置」此时**禁用**：`familyValues.osd` 里躺的是平台空白模板（timeX=10 这类），
-    //    放进去拖一把就等于把平台初值当成设备现状了。按钮禁用 + `enterOsdEditMode` 里再拦一道。
-    expect(wrapper.get("[data-testid='osd-edit-toggle']").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("[data-testid='osd-edit-toggle']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='osd-text-switch']").exists()).toBe(false);
     wrapper.unmount();
   });
 });

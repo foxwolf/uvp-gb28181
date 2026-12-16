@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Clock, Type } from "lucide-vue-next";
 import DeviceConfigOsdBlocks from "../../device-mgmt/DeviceConfigOsdBlocks.vue";
 
 type OsdBlocksBag = {
@@ -13,7 +14,7 @@ type OsdBlocksBag = {
   maxItems: number;
 };
 
-defineProps<{ bag: OsdBlocksBag; editing: boolean }>();
+defineProps<{ bag: OsdBlocksBag; editing: boolean; unavailable: string; focusKey: string }>();
 const emit = defineEmits<{
   (e: "update:time-enable", value: boolean): void;
   (e: "update:time-type", value: string): void;
@@ -28,9 +29,22 @@ const emit = defineEmits<{
 
 <template>
   <section class="linked-section picture-osd-cell" data-testid="picture-osd-cell">
+    <div v-if="unavailable" class="picture-osd-missing">
+      <section
+        v-for="(label, index) in ['时间戳', '叠加文字']"
+        :key="label"
+        class="linked-card"
+        :data-testid="index ? 'osd-block-text' : 'osd-block-time'"
+      >
+        <header class="section-title"><component :is="index ? Type : Clock" :size="13" />{{ label }}</header>
+        <p class="picture-missing">{{ unavailable }}</p>
+      </section>
+    </div>
     <DeviceConfigOsdBlocks
+      v-else
       v-bind="bag"
       :editing="editing"
+      :focus-key="focusKey"
       :canvas-linked="true"
       layout="row"
       @update:time-enable="emit('update:time-enable', $event)"

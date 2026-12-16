@@ -498,8 +498,7 @@ interface DeviceConfigCardHandle {
   pictureCanvasSize: { width: number; height: number } | null;
   pictureDirtyCount: number;
   pictureDirtyFields: string[];
-  pictureFactsMissing: boolean;
-  pictureAbsentTypes: string[];
+  pictureSync: { busy: boolean; phase: string; observedAt: string; missing: string[]; error: string };
   /** 画面组最近一次下发错误（含本地校验拦下的原因）。 */
   pictureError: string;
   /** 本次下发"确实发出去了、但结果不是你以为的那样"的说明（如：启用了却没带区域）。 */
@@ -510,10 +509,7 @@ interface DeviceConfigCardHandle {
   setPictureMaskOn: (value: boolean) => void;
   setPictureMirror: (value: string) => void;
   revertPictureGroup: () => void;
-  readPictureGroup: () => void;
-  applyPictureGroup: () => Promise<void>;
-  /** 点开关时的即时下发：只发 `PictureMask` 这一块，不捎带镜像草稿。 */
-  applyPictureMaskOnly: () => Promise<void>;
+  readPictureSettings: () => Promise<void> | undefined;
   // ── 图像叠加（OSD）：钉在 `osd` 组上，与画面组共用同一套读写口 ──
   osdEditable: boolean;
   /** 画布要画的锚点（时间戳 + 各条文字），含四态：已生效 / 待下发 / 未定位 / 已关闭。 */
@@ -529,7 +525,6 @@ interface DeviceConfigCardHandle {
   osdFocusToken: { kind: "time" | "item"; index: number; seq: number } | null;
   setOsdTimePosition: (axis: "x" | "y", value: number) => void;
   setOsdItemPosition: (index: number, x: number, y: number) => void;
-  readOsdGroup: () => void;
   revertOsdGroup: () => void;
   applyOsdGroup: () => Promise<void>;
   // ── 底栏「图像叠加」整块面板专用（2026-09-20）──
@@ -4134,8 +4129,14 @@ const maskCanvasText = computed(() => {
   return canvas ? `${canvas.width}×${canvas.height}` : "—";
 });
 const pictureDirtyCount = computed(() => deviceConfigRef.value?.pictureDirtyCount ?? 0);
-const pictureFactsMissing = computed(() => deviceConfigRef.value?.pictureFactsMissing === true);
-const pictureAbsentTypes = computed<string[]>(() => deviceConfigRef.value?.pictureAbsentTypes ?? []);
+const pictureSync = computed(() => deviceConfigRef.value?.pictureSync);
+const pictureMaskMissing = computed(() => pictureSync.value?.missing.includes("PictureMask") ?? true);
+const pictureMirrorMissing = computed(() => pictureSync.value?.missing.includes("FrameMirror") ?? true);
+const pictureUnavailable = computed(() => {
+  if (pictureSync.value?.busy) return "正在读取设备配置…";
+  if (props.channel?.status !== 1) return "设备离线，暂无历史配置";
+  return "未获取到设备配置";
+});
 const pictureError = computed(() => deviceConfigRef.value?.pictureError ?? "");
 const pictureMaskNotice = computed(() => deviceConfigRef.value?.pictureMaskNotice ?? "");
 const pictureCanAddRegion = computed(() => deviceConfigRef.value?.pictureCanAddRegion === true);
@@ -4184,7 +4185,7 @@ const osdEditMode = ref(false);
 /** 拖拽状态：`key` = 正在拖的锚点（空串 = 没在拖）；`pos` = 拖动中的实时**画布像素**。 */
 const osdDragKey = ref("");
 const osdDragPos = ref<{ x: number; y: number } | null>(null);
-let osdDragMoved = false;
+let osdDragStart: { x: number; y: number } | null = null;
 
 /** 锚点层本身：拖动换算要拿它的 `.play-window` 命中矩形做基准。 */
 const osdLayerRef = ref<HTMLElement | null>(null);
@@ -4326,7 +4327,7 @@ const maskOverlayBoxes = computed(() => {
   //    画布像素，拿画面尺寸去除就会把框画歪 —— 而且歪的方向和用户抱怨的
   //    "画的框挡在别处"是同一个错。
   const size = maskCanvasSize.value;
-  if (!size) return [];
+  if (!size || pictureMaskMissing.value) return [];
   return (
     pictureRegions.value
       .filter(region => region.used)
@@ -4416,7 +4417,9 @@ function beginOsdDrag(event: PointerEvent, anchor: OsdAnchorSlot) {
   const el = event.currentTarget as HTMLElement;
   osdDragKey.value = anchor.key;
   osdDragPos.value = { x: Number(anchor.x) || 0, y: Number(anchor.y) || 0 };
-  osdDragMoved = false;
+  osdDragStart = { x: event.clientX, y: event.clientY };
+  osdFocusKey.value = anchor.key;
+  if (osdFocusTimer !== undefined) window.clearTimeout(osdFocusTimer);
   // 合成事件（测试）里 `setPointerCapture` 可能抛 `NotFoundError`：包住，
   // 否则 handler 会中断在这里，而外面看起来只是"拖了没反应"。
   try {
@@ -4433,7 +4436,6 @@ function updateOsdDrag(event: PointerEvent) {
   const point = osdPointToCanvas(event);
   if (!point) return;
   osdDragPos.value = point;
-  osdDragMoved = true;
 }
 
 function finishOsdDrag(event: PointerEvent) {
@@ -4441,10 +4443,10 @@ function finishOsdDrag(event: PointerEvent) {
   if (!key) return;
   updateOsdDrag(event);
   const point = osdDragPos.value;
-  const moved = osdDragMoved;
+  const moved = osdDragStart && (event.clientX !== osdDragStart.x || event.clientY !== osdDragStart.y);
   osdDragKey.value = "";
   osdDragPos.value = null;
-  osdDragMoved = false;
+  osdDragStart = null;
   // 只是点了一下（没移动）不该改任何东西 —— 否则"点一下看看"会把某行字挪到脚下。
   if (!moved || !point) return;
   const anchor = osdAnchors.value.find(item => item.key === key);
@@ -4462,7 +4464,7 @@ function finishOsdDrag(event: PointerEvent) {
 function cancelOsdDrag() {
   osdDragKey.value = "";
   osdDragPos.value = null;
-  osdDragMoved = false;
+  osdDragStart = null;
 }
 
 /**
@@ -4489,6 +4491,7 @@ function enterOsdEditMode() {
 }
 
 function exitOsdEditMode() {
+  osdFocusKey.value = "";
   osdEditMode.value = false;
   // 拖到一半退出（按钮 / Esc / 换页签）：拖拽状态也要收干净，
   // 否则下次进编辑模式，锚点会带着上一次那个"拖到一半"的临时坐标。
@@ -4524,9 +4527,9 @@ watch(osdEditMode, (active, _previous, onCleanup) => {
 const osdBlocksBag = computed(() => deviceConfigRef.value?.osdBlocks);
 
 /** 点「新建」：占一个空槽位并进入框选。 */
-function startMaskDraw() {
-  if (!pictureEditable.value) return;
-  const seq = deviceConfigRef.value?.nextPictureRegionSeq() ?? 0;
+function startMaskDraw(existingSeq?: number) {
+  if (!pictureEditable.value || pictureMaskMissing.value) return;
+  const seq = existingSeq ?? deviceConfigRef.value?.nextPictureRegionSeq() ?? 0;
   if (!seq) {
     Message.warning(`遮挡区最多 ${MAX_MASK_REGIONS} 个，请先删掉一个再新建`);
     return;
@@ -4562,20 +4565,45 @@ function cancelMaskDraw() {
   maskDrawPointerId = null;
 }
 
+const adjustedMask = computed(() => maskOverlayBoxes.value.find(box => box.seq === maskDrawSeq.value));
+let moveOrigin: { width: number; height: number; dx: number; dy: number } | undefined;
+
 function beginMaskDraw(event: PointerEvent) {
   if (!maskDrawMode.value || event.button !== 0) return;
   if (maskDrawPointerId !== null && maskDrawPointerId !== event.pointerId) return;
   const layer = event.currentTarget as HTMLElement;
   const point = maskDrawPoint(event);
+  moveOrigin = undefined;
+  const size = maskCanvasSize.value;
+  if (adjustedMask.value) {
+    const target = event.target as HTMLElement;
+    if (!target.closest(".mask-adjust-box") || !size) return;
+    const [left, top, right, bottom] = pictureRegions.value.find(region => region.seq === maskDrawSeq.value)!.coords;
+    const x = left / size.width,
+      y = top / size.height;
+    const width = (right - left) / size.width,
+      height = (bottom - top) / size.height;
+    maskDrawStart.value = { x, y };
+    maskDrawCurrent.value = { x: x + width, y: y + height };
+    if (!target.closest(".mask-resize")) moveOrigin = { width, height, dx: point.x - x, dy: point.y - y };
+  } else {
+    maskDrawStart.value = point;
+    maskDrawCurrent.value = point;
+  }
   maskDrawPointerId = event.pointerId;
-  maskDrawStart.value = point;
-  maskDrawCurrent.value = point;
   layer.setPointerCapture?.(event.pointerId);
 }
 
 function updateMaskDraw(event: PointerEvent) {
   if (!maskDrawStart.value || maskDrawPointerId !== event.pointerId) return;
-  maskDrawCurrent.value = maskDrawPoint(event);
+  const point = maskDrawPoint(event);
+  if (moveOrigin) {
+    const { dx, dy, width, height } = moveOrigin;
+    const x = Math.max(0, Math.min(1 - width, point.x - dx));
+    const y = Math.max(0, Math.min(1 - height, point.y - dy));
+    maskDrawStart.value = { x, y };
+    maskDrawCurrent.value = { x: x + width, y: y + height };
+  } else maskDrawCurrent.value = point;
 }
 
 function cancelMaskDrawPointer(event?: PointerEvent) {
@@ -4598,7 +4626,7 @@ function finishMaskDraw(event: PointerEvent) {
   const top = Math.min(start.y, current.y);
   const right = Math.max(start.x, current.x);
   const bottom = Math.max(start.y, current.y);
-  if (right - left < 0.02 || bottom - top < 0.02) {
+  if (!moveOrigin && (right - left < 0.02 || bottom - top < 0.02)) {
     Message.warning("框选范围太小，请重新拖动");
     return;
   }
@@ -4738,26 +4766,14 @@ function regionCoordsText(coords: number[]): string {
 
 function removeMaskRegion(seq: number) {
   if (!pictureEditable.value) return;
+  cancelMaskDraw();
   deviceConfigRef.value?.clearPictureRegion(seq);
 }
 
-/**
- * 总闸开关：**点即下发**，不再攒成草稿等浮条的「下发」。
- *
- * 2026-09-19 产品决定 + 真机实测支撑：
- * - 协议里**不存在**"独立的启用信令"——`<On>` 只是 `PictureMask` 里的一个字段，
- *   和区域列表挤在同一条 DeviceConfig 报文里。所以"只调用启用"必须落成"发一条只带
- *   `PictureMask` 的 DeviceConfig"。
- * - 这个请求是可执行的：实测发 `<On>1</On><SumNum>0</SumNum>`（不带 `RegionList`），
- *   设备回读 `On=1`，且不会凭空创建区域 ⇒ 没有理由让用户先画区域才能点启用。
- * - ⛔ 只发遮挡这一块（`applyPictureMaskOnly`），不捎带镜像草稿 —— 用户点的是遮挡。
- * - 发完就地推基准（Drawer 侧 `commitPictureMaskDraft`），否则按钮会一直停在"将启用"、
- *   浮条也一直挂着"未下发"，看起来像没发出去。
- */
-async function togglePictureMaskOn(value: boolean) {
-  if (!pictureEditable.value) return;
+function togglePictureMaskOn(value: boolean) {
+  if (!pictureEditable.value || pictureMaskMissing.value) return;
+  cancelMaskDraw();
   deviceConfigRef.value?.setPictureMaskOn(value);
-  await deviceConfigRef.value?.applyPictureMaskOnly();
 }
 
 /* ─────────── 下发浮条（取代原底栏「提交」卡片）─────────── */
@@ -4791,6 +4807,7 @@ const pictureDraftBarVisible = computed(
  *    只改了 OSD、而画面组没读到事实时，`pictureEditable` 是 false，会误把按钮禁掉。
  */
 const draftBlockedReason = computed(() => {
+  if (pictureSync.value?.busy) return "正在同步设备配置";
   if (osdUnplacedCount.value > 0) {
     return `有 ${osdUnplacedCount.value} 行文字还没在画面上定位 —— 拖动它的标记再下发`;
   }
@@ -4806,21 +4823,47 @@ async function applyPictureDraft() {
   if (draftBlockedReason.value) return;
   // ⭐ 两组草稿**合并成一条报文**发出去：协议上 `OSDConfig` 与 `PictureMask` 本来就是
   //    `DeviceConfig` 里的兄弟元素，分两次发只是把"两个按钮"的问题挪到网络层。
+  exitOsdEditMode();
   await deviceConfigRef.value?.applyPictureAndOsdGroups();
 }
 
 function revertPictureDraft() {
+  if (pictureSync.value?.busy) return;
+  exitOsdEditMode();
   if (pictureDirtyCount.value > 0) revertPictureCard();
   if (osdDirtyCount.value > 0) deviceConfigRef.value?.revertOsdGroup();
 }
 
 function choosePictureMirror(value: string) {
-  if (!pictureEditable.value) return;
+  if (!pictureEditable.value || pictureMirrorMissing.value) return;
   deviceConfigRef.value?.setPictureMirror(value);
 }
 
 function readPictureCard() {
-  deviceConfigRef.value?.readPictureGroup();
+  const drawer = deviceConfigRef.value;
+  const channelId = props.channel?.id;
+  const read = () => {
+    if (
+      !drawer ||
+      drawer !== deviceConfigRef.value ||
+      channelId !== props.channel?.id ||
+      !isConfigWorkspace.value ||
+      props.channel?.status !== 1 ||
+      drawer.pictureSync.busy
+    )
+      return;
+    cancelMaskDraw();
+    exitOsdEditMode();
+    return drawer.readPictureSettings();
+  };
+  if (!draftTotalCount.value) return void read();
+  Modal.confirm({
+    title: "重新读取画面配置？",
+    content: `有 ${draftTotalCount.value} 项修改尚未下发。读取成功后将使用设备配置替换，读取失败将保留修改。`,
+    okText: "放弃修改并重新读取",
+    cancelText: "继续编辑",
+    onOk: read
+  });
 }
 
 function revertPictureCard() {
@@ -5623,6 +5666,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
             >
               <span
                 v-for="box in maskOverlayBoxes"
+                v-show="box.seq !== maskDrawSeq"
                 :key="box.seq"
                 class="mask-overlay-box"
                 :class="{ 'is-draft': box.draft }"
@@ -5691,11 +5735,8 @@ provide(PLAY_CONSOLE_CONTEXT, {
                 </span>
               </span>
 
-              <!-- 操作说明：这层只在编辑模式存在，所以它也就是"编辑模式的说明"。
-                   ⛔ 指向必须写清**按钮在侧栏**（2026-09-20 起按钮搬进「时间戳」面板）——
-                     这一版之前它在画面下方工具条，照旧文案会让用户低头找。 -->
               <span class="osd-layer-hint" data-testid="osd-layer-hint">
-                拖动这些标记就能挪位置 · 点侧栏「完成调整」或按 Esc 退出
+                拖动标记调整位置 · 点底栏「完成调整」或按 Esc 退出
               </span>
             </div>
 
@@ -5709,11 +5750,20 @@ provide(PLAY_CONSOLE_CONTEXT, {
               @pointerup="finishMaskDraw"
               @pointercancel="cancelMaskDrawPointer"
             >
-              <span class="mask-draw-box" :style="maskDrawBoxStyle"></span>
+              <span
+                v-if="adjustedMask"
+                class="mask-draw-box mask-adjust-box"
+                data-testid="mask-adjust-box"
+                :style="maskDrawStart ? maskDrawBoxStyle : adjustedMask.style"
+              >
+                <i class="mask-resize" data-testid="mask-resize" title="拖动调整大小" />
+              </span>
+              <span v-else class="mask-draw-box" :style="maskDrawBoxStyle"></span>
               <!-- 基准写在用户正在框选的那一刻：偏差要在画之前就知道，
                                  而不是下发之后对着画面比。 -->
               <span class="mask-draw-hint">
-                在画面上拖出要遮挡的区域（第 {{ maskDrawSeq }} 区）· 基准 {{ maskCanvasText }} · Esc 取消
+                {{ adjustedMask ? "拖动区域移动，拖动右下角缩放" : "在画面上拖出要遮挡的区域" }}（第 {{ maskDrawSeq }} 区）· 基准
+                {{ maskCanvasText }} · Esc 取消
               </span>
             </div>
 
@@ -5733,10 +5783,17 @@ provide(PLAY_CONSOLE_CONTEXT, {
               <p v-if="draftError" class="picture-draft-error" data-testid="picture-draft-error">
                 {{ draftError }}
               </p>
+              <p v-if="pictureAppliedMaskOn && !pictureMaskOn" class="picture-draft-error">停用后，原遮挡区域将重新可见</p>
               <div class="picture-draft-row">
                 <span class="picture-draft-text">
                   <strong>{{ draftTotalCount }}</strong>
-                  <span>项画面改动未下发</span>
+                  <span>{{
+                    pictureSync?.phase === "verifying"
+                      ? "项改动待回读"
+                      : pictureSync?.phase === "applying"
+                        ? "项改动正在下发"
+                        : "项画面改动未下发"
+                  }}</span>
                   <em class="picture-draft-summary" data-testid="picture-draft-summary">{{ pictureDraftSummary }}</em>
                 </span>
                 <span class="picture-draft-actions">
@@ -5746,10 +5803,11 @@ provide(PLAY_CONSOLE_CONTEXT, {
                     html-type="button"
                     class="picture-draft-revert"
                     data-testid="picture-draft-revert"
+                    :disabled="pictureSync?.busy"
                     title="丢弃本次改动，回到设备当前值"
                     @click="revertPictureDraft"
                   >
-                    还原
+                    还原修改
                   </a-button>
                   <a-button
                     type="primary"
@@ -5761,7 +5819,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
                     :title="draftBlockedReason || `下发到设备：${pictureDraftSummary}`"
                     @click="applyPictureDraft"
                   >
-                    <Send :size="12" /><span>下发</span>
+                    <Send :size="12" /><span>下发到设备</span>
                   </a-button>
                 </span>
               </div>
@@ -5849,7 +5907,14 @@ provide(PLAY_CONSOLE_CONTEXT, {
           </PlayConsolePtzPanel>
 
           <!-- 画面设置：功能拆成并列卡片铺在底栏（原「图像叠加/画面处理」两个二级 tab 取消） -->
-          <PlayConsolePicturePanel :visible="canViewPtz" :active="activeTab === 'deviceconfig'">
+          <PlayConsolePicturePanel
+            :visible="canViewPtz"
+            :active="activeTab === 'deviceconfig'"
+            :sync="pictureSync"
+            :online="props.channel?.status === 1"
+            :readonly="!canControlPtz"
+            @read="readPictureCard"
+          >
             <!-- ① 图像叠加（2026-09-20 从侧栏整块搬来，老板：「不想用切换的方式，要一页全展示」）
                    ⛔ 不套 `.linked-card` 外壳：里面那两块（时间戳 / 叠加文字）本来就有自己的框，
                       再套一层就等于为了一个标题吃掉 24px —— 而这一格的预算只有 148px。
@@ -5861,6 +5926,8 @@ provide(PLAY_CONSOLE_CONTEXT, {
             <PictureOsdCard
               v-if="osdBlocksBag"
               :bag="osdBlocksBag"
+              :focus-key="osdFocusKey"
+              :unavailable="osdFactsMissing ? pictureUnavailable : ''"
               :editing="osdEditMode"
               @update:time-enable="deviceConfigRef?.setOsdFlag('timeEnable', $event)"
               @update:time-type="deviceConfigRef?.setOsdFlag('timeType', $event)"
@@ -5884,8 +5951,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
               :max-regions="MAX_MASK_REGIONS"
               :error="pictureError"
               :notice="pictureMaskNotice"
-              :facts-missing="pictureFactsMissing"
-              :absent-types="pictureAbsentTypes"
+              :unavailable="pictureMaskMissing ? pictureUnavailable : ''"
               :retained-region-count="pictureRetainedRegionCount"
               :regions="pictureRegions"
               :canvas-size="maskCanvasSize"
@@ -5893,14 +5959,15 @@ provide(PLAY_CONSOLE_CONTEXT, {
               :coordinate-text="pictureCoordinateText"
               :coords-text="regionCoordsText"
               @toggle="togglePictureMaskOn"
-              @read="readPictureCard"
-              @add="startMaskDraw"
+              @add="startMaskDraw()"
+              @edit="startMaskDraw"
               @remove="removeMaskRegion"
             />
 
             <!-- ② 画面镜像（名字走 frame_mirror 字典，值/顺序恒由 MIRROR_OPTIONS 锁死） -->
             <PictureMirrorCard
               :editable="pictureEditable"
+              :unavailable="pictureMirrorMissing ? pictureUnavailable : ''"
               :mirror="pictureMirror"
               :options="frameMirrorOptions"
               :icon="mirrorChoiceIcon"
@@ -6010,6 +6077,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
                     抽屉这两个 prop 仍保留给**内联渲染 OSD 的宿主**（如免登录的设备配置预览页）。 -->
             <DeviceConfigDrawer
               ref="deviceConfigRef"
+              picture-console
               :visible="isConfigWorkspace"
               embedded
               :group-keys="activeConfigGroups"
@@ -6510,12 +6578,6 @@ provide(PLAY_CONSOLE_CONTEXT, {
 /* 图像叠加这一格不是"卡片"而是"两块面板的容器"（时间戳 + 叠加文字并排），
  * 所以不复用 `.linked-card` 的实线框，只保证高度链完整。 */
 
-/* 「启用遮挡」总闸：标准里 `On` 与区域列表是两块数据，总闸为 0 时画了也不生效。 */
-
-/* 草稿与设备事实不一致 ⇒ 这次改动还没下发。用琥珀色盖掉 `.on` 的绿：
-   绿色在这里会被读成"设备上就是这个状态"，而实际上一个字节都还没发出去。
-   ⛔ 必须写在 `.mask-switch.on` **之后**（同优先级，靠顺序覆盖）。 */
-
 /* 遮挡区槽位：标准固定 4 个。2026-09-20 起改**单列、一行一个**（原来是 2×2）——
  * 底栏把这一格的宽度收到约 195px（腾给图像叠加），2×2 时每格只剩 ~90px，
  * 而槽位里那串坐标（`0,0,704,576`）是这张卡唯一的信息：`.mask-slot-coords` 会被省略号
@@ -6880,6 +6942,21 @@ provide(PLAY_CONSOLE_CONTEXT, {
   box-shadow: 0 0 0 1px rgb(251 191 36 / 26%);
 }
 
+.mask-adjust-box {
+  cursor: move;
+  border: 2px solid #fbbf24;
+}
+.mask-resize {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background: #fbbf24;
+  border: 2px solid white;
+  border-radius: 3px;
+}
 .mask-draw-hint {
   position: absolute;
   top: 10px;
@@ -6887,6 +6964,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
   padding: 4px 8px;
   font-size: 10px;
   color: #fbbf24;
+  pointer-events: none;
   background: rgb(2 6 23 / 72%);
   border: 1px solid var(--uvp-panel-border);
   border-radius: 4px;

@@ -897,14 +897,14 @@ describe("DeviceConfigDrawer 设备配置中心", () => {
     const exposed = wrapper.vm as unknown as {
       clearPictureRegion: (seq: number) => void;
       setPictureMaskOn: (value: boolean) => void;
-      applyPictureMaskOnly: () => Promise<void>;
+      applyPictureAndOsdGroups: () => Promise<void>;
       pictureMaskNotice: string;
     };
 
     // 清掉草稿区域（设备事实不动）⇒ 报文里不会携带任何**区域**（意图层）。
     exposed.clearPictureRegion(1);
     exposed.setPictureMaskOn(true);
-    await exposed.applyPictureMaskOnly();
+    await exposed.applyPictureAndOsdGroups();
     await flushPromises();
 
     expect(exposed.pictureMaskNotice).toContain("没有携带任何遮挡区域");
@@ -914,12 +914,7 @@ describe("DeviceConfigDrawer 设备配置中心", () => {
     expect(exposed.pictureMaskNotice).not.toContain("会一起生效");
   });
 
-  it("点开关即时下发：**只发 PictureMask**，不捎带镜像草稿；发完草稿即基准", async () => {
-    // 2026-09-19 产品决定：总闸改成"点即发"。
-    // ⛔ 这里钉两个容易做错的点：
-    //    ① 只发遮挡那一块 —— 用户点的是遮挡开关，不该顺手把还没点下发的镜像草稿提交出去；
-    //    ② 发完把遮挡草稿推成基准 —— 否则浮条会一直挂着"1 项画面改动未下发"、
-    //       按钮也一直停在"将启用"，看起来像根本没发出去。
+  it("合并下发后等待回读才能更新基准", async () => {
     api.getChannelDeviceConfigs.mockResolvedValue(
       deviceConfigOk([
         frameMirrorEntry(),
@@ -936,23 +931,22 @@ describe("DeviceConfigDrawer 设备配置中心", () => {
     const exposed = wrapper.vm as unknown as {
       setPictureMirror: (value: string) => void;
       setPictureMaskOn: (value: boolean) => void;
-      applyPictureMaskOnly: () => Promise<void>;
+      applyPictureAndOsdGroups: () => Promise<void>;
       pictureDirtyCount: number;
       pictureError: string;
     };
 
-    // 先把镜像改脏：它必须**留在草稿里**，不能被这次遮挡下发顺手提交。
+    // 两个块同时变化，只有接到回读后才清除草稿。
     exposed.setPictureMirror("1");
     exposed.setPictureMaskOn(true);
-    await exposed.applyPictureMaskOnly();
+    await exposed.applyPictureAndOsdGroups();
     await flushPromises();
 
     expect(api.applyChannelDeviceConfigs).toHaveBeenCalledTimes(1);
     const blocks = api.applyChannelDeviceConfigs.mock.calls[0]![1] as Record<string, unknown>;
-    expect(Object.keys(blocks)).toEqual(["pictureMask"]);
+    expect(Object.keys(blocks).sort()).toEqual(["frameMirror", "pictureMask"]);
     expect((blocks.pictureMask as { on: number }).on).toBe(1);
-    // 镜像草稿还在（脏值剩 1 项 = mirror），没有被这次下发吞掉。
-    expect(exposed.pictureDirtyCount).toBe(1);
+    expect(exposed.pictureDirtyCount).toBe(2);
     expect(exposed.pictureError).toBe("");
   });
 
