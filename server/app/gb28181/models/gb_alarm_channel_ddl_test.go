@@ -26,6 +26,9 @@ func TestAlarmChannelBaselineMergedIntoGbChannel(t *testing.T) {
 		{"mysql-full", "resource/database/uvp-gb28181.sql"},
 		{"postgresql-full", "resource/database/postgresql_converted.sql"},
 		{"sqlserver-full", "resource/database/sqlserver_converted.sql"},
+		// 1.2.1 漏过 SQLite 基线（新装绿色包缺列，录像计划接口直接 500）——
+		// sqlitebaseline 由此纳入同一组断言，防止再来一次。
+		{"sqlite-baseline", "resource/database/sqlitebaseline/baseline.sql"},
 	}
 	for _, schema := range schemas {
 		schema := schema

@@ -66,6 +66,11 @@ func loadStatements(t *testing.T) []string {
 //	补上 gb_device.device_type 列、图像库两个按钮权限（140620/140621）、
 //	「一键清理」(140619)、批量下载接口(686)与 sys_openapi_security_state 初始行。
 //	种子语句 38 → 39（多出来的是 sys_openapi_security_state 的初始行）。
+// ⚠️ 2026-12-17 1.2.1 基线对齐：重生成 SQLite 基线追平 MySQL 全量脚本 ——
+//	报警/语音通道并入 gb_channel（删 gb_alarm_resource / gb_alarm_resource_parent
+//	两张表及 10 个索引，gb_channel 加 channel_type、gb_alarm_binding 改为
+//	alarm_channel_id），gb_recording_plan 加 retention_days。索引 339 → 336
+//	（删 10、增 idx_channel_type / idx_alarm_binding_channel / idx_catalog_channel_type 等 7 个）。
 func TestBaselineGoldenCounts(t *testing.T) {
 	stmts := loadStatements(t)
 	phases, counted, dupes, total := planStatements(stmts)
@@ -79,8 +84,8 @@ func TestBaselineGoldenCounts(t *testing.T) {
 	if got := counts[phaseTable]; got != 117 {
 		t.Errorf("建表语句数 = %d，期望 117", got)
 	}
-	if got := counts[phaseIndex]; got != 339 {
-		t.Errorf("能真正建出的索引数 = %d，期望 339", got)
+	if got := counts[phaseIndex]; got != 336 {
+		t.Errorf("能真正建出的索引数 = %d，期望 336", got)
 	}
 	if got := counts[phaseSeed]; got != 39 {
 		t.Errorf("种子数据语句数 = %d，期望 39", got)

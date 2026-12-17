@@ -238,6 +238,23 @@ var baselineColumnMigrations = map[string]baselineColumnRequirement{
 	"2026-11-30-sip-security-disposition-sqlserver.sql":  {table: "gb_sip_security_event", column: "disposition"},
 	"2026-11-30-sip-security-disposition-sqlite.sql":     {table: "gb_sip_security_event", column: "disposition"},
 	"2026-11-30-sip-security-disposition-dm.sql":         {table: "gb_sip_security_event", column: "disposition"},
+	// 录像计划保存天数：新装基线已带该列 ⇒ 探测命中后 runner 自动跳过；老库才 ALTER。
+	"2026-12-16-recording-plan-retention-days.sql":            {table: "gb_recording_plan", column: "retention_days"},
+	"2026-12-16-recording-plan-retention-days-postgresql.sql": {table: "gb_recording_plan", column: "retention_days"},
+	"2026-12-16-recording-plan-retention-days-sqlserver.sql":  {table: "gb_recording_plan", column: "retention_days"},
+	"2026-12-16-recording-plan-retention-days-sqlite.sql":     {table: "gb_recording_plan", column: "retention_days"},
+	"2026-12-16-recording-plan-retention-days-dm.sql":         {table: "gb_recording_plan", column: "retention_days"},
+	// 报警/语音通道并入 gb_channel：通道类型码列；告警绑定改用 alarm_channel_id。
+	"2026-12-16-channel-type.sql":                        {table: "gb_channel", column: "channel_type"},
+	"2026-12-16-channel-type-postgresql.sql":             {table: "gb_channel", column: "channel_type"},
+	"2026-12-16-channel-type-sqlserver.sql":              {table: "gb_channel", column: "channel_type"},
+	"2026-12-16-channel-type-sqlite.sql":                 {table: "gb_channel", column: "channel_type"},
+	"2026-12-16-channel-type-dm.sql":                     {table: "gb_channel", column: "channel_type"},
+	"2026-12-16-alarm-binding-channel-id.sql":            {table: "gb_alarm_binding", column: "alarm_channel_id"},
+	"2026-12-16-alarm-binding-channel-id-postgresql.sql": {table: "gb_alarm_binding", column: "alarm_channel_id"},
+	"2026-12-16-alarm-binding-channel-id-sqlserver.sql":  {table: "gb_alarm_binding", column: "alarm_channel_id"},
+	"2026-12-16-alarm-binding-channel-id-sqlite.sql":     {table: "gb_alarm_binding", column: "alarm_channel_id"},
+	"2026-12-16-alarm-binding-channel-id-dm.sql":         {table: "gb_alarm_binding", column: "alarm_channel_id"},
 }
 
 // baselineTableMigrations lists additive table migrations that must still run

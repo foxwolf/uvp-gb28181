@@ -14,11 +14,12 @@ CREATE TABLE IF NOT EXISTS "gb_alarm_binding" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
   "device_id" INTEGER NOT NULL CHECK ("device_id" IS NULL OR (typeof("device_id") = 'integer' AND "device_id" >= 0)),
   "channel_code" TEXT NOT NULL CHECK ("channel_code" IS NULL OR length("channel_code") <= 20),
-  "alarm_resource_id" INTEGER NOT NULL CHECK ("alarm_resource_id" IS NULL OR (typeof("alarm_resource_id") = 'integer' AND "alarm_resource_id" >= 0)),
+  "alarm_channel_id" INTEGER NOT NULL CHECK ("alarm_channel_id" IS NULL OR (typeof("alarm_channel_id") = 'integer' AND "alarm_channel_id" >= 0)),
   "source" TEXT NOT NULL CHECK ("source" IS NULL OR length("source") <= 16) DEFAULT 'manual',
   "created_at" DATETIME NOT NULL,
   "updated_at" DATETIME NOT NULL
 );
+  -- "alarm_channel_id": 指向 gb_channel.id(channel_type=134 的报警输入)
 CREATE TABLE IF NOT EXISTS "gb_alarm_event" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
   "device_id" INTEGER NOT NULL CHECK ("device_id" IS NULL OR (typeof("device_id") = 'integer' AND "device_id" >= 0)),
@@ -41,27 +42,6 @@ CREATE TABLE IF NOT EXISTS "gb_alarm_event" (
   "received_at" DATETIME NOT NULL,
   "created_at" DATETIME NULL,
   "updated_at" DATETIME NULL
-);
-CREATE TABLE IF NOT EXISTS "gb_alarm_resource" (
-  "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
-  "owner_dept_id" INTEGER NOT NULL CHECK ("owner_dept_id" IS NULL OR (typeof("owner_dept_id") = 'integer' AND "owner_dept_id" >= 0)),
-  "device_id" INTEGER NOT NULL CHECK ("device_id" IS NULL OR (typeof("device_id") = 'integer' AND "device_id" >= 0)) DEFAULT 0,
-  "device_code" TEXT NOT NULL CHECK ("device_code" IS NULL OR length("device_code") <= 20),
-  "alarm_code" TEXT NOT NULL CHECK ("alarm_code" IS NULL OR length("alarm_code") <= 20),
-  "resource_type" TEXT NOT NULL CHECK ("resource_type" IS NULL OR length("resource_type") <= 16),
-  "type_code" TEXT NOT NULL CHECK ("type_code" IS NULL OR length("type_code") <= 3),
-  "name" TEXT NOT NULL CHECK ("name" IS NULL OR length("name") <= 255),
-  "raw_parent_ids" TEXT NOT NULL CHECK ("raw_parent_ids" IS NULL OR length("raw_parent_ids") <= 512) DEFAULT '',
-  "status" INTEGER NOT NULL CHECK ("status" IS NULL OR typeof("status") = 'integer') DEFAULT 0,
-  "created_at" DATETIME NOT NULL,
-  "updated_at" DATETIME NOT NULL,
-  "deleted_at" DATETIME NULL
-);
-CREATE TABLE IF NOT EXISTS "gb_alarm_resource_parent" (
-  "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
-  "alarm_resource_id" INTEGER NOT NULL CHECK ("alarm_resource_id" IS NULL OR (typeof("alarm_resource_id") = 'integer' AND "alarm_resource_id" >= 0)),
-  "parent_code" TEXT NOT NULL CHECK ("parent_code" IS NULL OR length("parent_code") <= 20),
-  "created_at" DATETIME NOT NULL
 );
 CREATE TABLE IF NOT EXISTS "gb_anomaly_record" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
@@ -285,8 +265,7 @@ CREATE TABLE IF NOT EXISTS "gb_catalog_node" (
   "created_at" DATETIME NULL,
   "updated_at" DATETIME NULL,
   "deleted_at" DATETIME NULL,
-  "owner_dept_id" INTEGER NOT NULL CHECK ("owner_dept_id" IS NULL OR (typeof("owner_dept_id") = 'integer' AND "owner_dept_id" >= 0)) DEFAULT 0,
-  "alarm_resource_id" INTEGER NULL CHECK ("alarm_resource_id" IS NULL OR (typeof("alarm_resource_id") = 'integer' AND "alarm_resource_id" >= 0))
+  "owner_dept_id" INTEGER NOT NULL CHECK ("owner_dept_id" IS NULL OR (typeof("owner_dept_id") = 'integer' AND "owner_dept_id" >= 0)) DEFAULT 0
 );
   -- "node_type": civil_code/biz_group/virtual_org/device/channel
   -- "parent_id": 父节点;根 NULL
@@ -306,6 +285,7 @@ CREATE TABLE IF NOT EXISTS "gb_catalog_node" (
   -- "owner_dept_id": 所属部门ID
 CREATE TABLE IF NOT EXISTS "gb_channel" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
+  "channel_type" TEXT NOT NULL CHECK ("channel_type" IS NULL OR length("channel_type") <= 3) DEFAULT '',
   "channel_id" TEXT NOT NULL CHECK ("channel_id" IS NULL OR length("channel_id") <= 20) DEFAULT '',
   "device_id" TEXT NOT NULL CHECK ("device_id" IS NULL OR length("device_id") <= 20) DEFAULT '',
   "name" TEXT NOT NULL CHECK ("name" IS NULL OR length("name") <= 255) DEFAULT '',
@@ -354,6 +334,7 @@ CREATE TABLE IF NOT EXISTS "gb_channel" (
   "stream_identification" TEXT NOT NULL CHECK ("stream_identification" IS NULL OR length("stream_identification") <= 32) DEFAULT '',
   "current_stream_identification" TEXT NULL CHECK ("current_stream_identification" IS NULL OR length("current_stream_identification") <= 32)
 );
+  -- "channel_type": 国标类型码 131/132 视频,134/135/140 报警,136/137 语音
   -- "channel_id": 通道国标编码
   -- "device_id": 所属设备国标编码
   -- "name": 通道名称
@@ -1235,6 +1216,7 @@ CREATE TABLE IF NOT EXISTS "gb_recording_plan" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT CHECK ("id" IS NULL OR (typeof("id") = 'integer' AND "id" >= 0)),
   "name" TEXT NOT NULL CHECK ("name" IS NULL OR length("name") <= 128),
   "description" TEXT NOT NULL CHECK ("description" IS NULL OR length("description") <= 500) DEFAULT '',
+  "retention_days" INTEGER NOT NULL CHECK ("retention_days" IS NULL OR typeof("retention_days") = 'integer') DEFAULT 0,
   "status" INTEGER NOT NULL CHECK ("status" IS NULL OR typeof("status") = 'integer') DEFAULT 1,
   "version" INTEGER NOT NULL CHECK ("version" IS NULL OR (typeof("version") = 'integer' AND "version" >= 0)) DEFAULT 1,
   "owner_dept_id" INTEGER NOT NULL CHECK ("owner_dept_id" IS NULL OR (typeof("owner_dept_id") = 'integer' AND "owner_dept_id" >= 0)),
@@ -2434,21 +2416,12 @@ CREATE TABLE IF NOT EXISTS "sys_openapi_runtime_state" (
 -- 索引与表级约束（SQLite 不允许写在表定义内部；必须在建表之后执行）
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_alarm_binding_channel" ON "gb_alarm_binding" ("device_id", "channel_code");
 CREATE INDEX IF NOT EXISTS "idx_alarm_binding_device" ON "gb_alarm_binding" ("device_id");
-CREATE INDEX IF NOT EXISTS "idx_alarm_binding_resource" ON "gb_alarm_binding" ("alarm_resource_id");
+CREATE INDEX IF NOT EXISTS "idx_alarm_binding_channel" ON "gb_alarm_binding" ("alarm_channel_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_dedupe_key" ON "gb_alarm_event" ("dedupe_key");
 CREATE INDEX IF NOT EXISTS "idx_alarm_device_time" ON "gb_alarm_event" ("device_id", "alarm_time");
 CREATE INDEX IF NOT EXISTS "idx_alarm_time" ON "gb_alarm_event" ("alarm_time");
 CREATE INDEX IF NOT EXISTS "gb_alarm_event__idx_channel_id" ON "gb_alarm_event" ("channel_id");
 CREATE INDEX IF NOT EXISTS "idx_received_at" ON "gb_alarm_event" ("received_at");
-CREATE UNIQUE INDEX IF NOT EXISTS "uk_alarm_resource_code" ON "gb_alarm_resource" ("owner_dept_id", "device_code", "alarm_code");
-CREATE INDEX IF NOT EXISTS "idx_alarm_resource_alarm_code" ON "gb_alarm_resource" ("alarm_code");
-CREATE INDEX IF NOT EXISTS "idx_alarm_resource_deleted_at" ON "gb_alarm_resource" ("deleted_at");
-CREATE INDEX IF NOT EXISTS "idx_alarm_resource_device" ON "gb_alarm_resource" ("owner_dept_id", "device_code");
-CREATE INDEX IF NOT EXISTS "idx_alarm_resource_device_id" ON "gb_alarm_resource" ("device_id");
-CREATE INDEX IF NOT EXISTS "idx_alarm_resource_type" ON "gb_alarm_resource" ("resource_type");
-CREATE UNIQUE INDEX IF NOT EXISTS "uk_alarm_resource_parent" ON "gb_alarm_resource_parent" ("alarm_resource_id", "parent_code");
-CREATE INDEX IF NOT EXISTS "idx_alarm_parent_code" ON "gb_alarm_resource_parent" ("parent_code");
-CREATE INDEX IF NOT EXISTS "idx_alarm_parent_resource" ON "gb_alarm_resource_parent" ("alarm_resource_id");
 CREATE INDEX IF NOT EXISTS "idx_node" ON "gb_anomaly_record" ("catalog_node_id");
 CREATE INDEX IF NOT EXISTS "idx_owner_dept_resolved" ON "gb_anomaly_record" ("owner_dept_id", "resolved", "created_at");
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_cascade_alarm_delivery_key" ON "gb_cascade_alarm_delivery" ("delivery_key");
@@ -2478,7 +2451,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uk_cascade_snapshot_request" ON "gb_cascade_s
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_cascade_snapshot_session" ON "gb_cascade_snapshot_session" ("platform_id", "upstream_session_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_cascade_snapshot_upload" ON "gb_cascade_snapshot_session" ("upload_token");
 CREATE INDEX IF NOT EXISTS "idx_cascade_snapshot_expiry" ON "gb_cascade_snapshot_session" ("platform_id", "expires_at");
-CREATE INDEX IF NOT EXISTS "idx_catalog_alarm_resource" ON "gb_catalog_node" ("alarm_resource_id");
 CREATE INDEX IF NOT EXISTS "idx_code" ON "gb_catalog_node" ("code");
 CREATE INDEX IF NOT EXISTS "gb_catalog_node__idx_deleted_at" ON "gb_catalog_node" ("deleted_at");
 CREATE INDEX IF NOT EXISTS "idx_owner_dept_anomaly" ON "gb_catalog_node" ("owner_dept_id", "anomaly");
@@ -2492,6 +2464,7 @@ CREATE INDEX IF NOT EXISTS "idx_device_id" ON "gb_channel" ("device_id");
 CREATE INDEX IF NOT EXISTS "gb_channel__idx_owner_dept_deleted" ON "gb_channel" ("owner_dept_id", "deleted_at");
 CREATE INDEX IF NOT EXISTS "idx_stream_id" ON "gb_channel" ("stream_id");
 CREATE INDEX IF NOT EXISTS "idx_stream_transport" ON "gb_channel" ("stream_transport");
+CREATE INDEX IF NOT EXISTS "idx_channel_type" ON "gb_channel" ("channel_type");
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_gb_channel_favorite_group_owner_name" ON "gb_channel_favorite_group" ("owner_user_id", "name");
 CREATE INDEX IF NOT EXISTS "idx_gb_channel_favorite_group_owner" ON "gb_channel_favorite_group" ("owner_user_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "uk_gb_channel_favorite_item_code" ON "gb_channel_favorite_item" ("group_id", "device_code", "channel_code");
@@ -3265,7 +3238,8 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (701, '编辑推流接入', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (702, '重置推流接入密钥', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
-(704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1);
+(704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1),
+(705, '查询云端录像有录像日期', '/api/gb28181/cloud-recordings/files/dates', 'GET', '云端录像', '2026-12-16 15:10:00.000000', '2026-12-16 15:10:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -3809,7 +3783,9 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10373, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '*', '', ''),
 (10374, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '*', '', ''),
 (10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', ''),
-(10376, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '*', '', '');
+(10376, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '*', '', ''),
+(10377, 'p', 'role_1', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', ''),
+(10378, 'p', 'role_3', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -7496,7 +7472,7 @@ INSERT INTO "sys_menu" ("id", "parent_id", "path", "name", "redirect", "componen
 (140349, 140239, '', '', '', '', '大文件上传', 0, 0, 0, 1, 0, '', 0, '', '', 0, 3, 0, 'system:affix:bigupload', '2026-04-09 15:47:39.000000', '2026-04-09 15:47:39.000000', NULL, 1),
 (140355, 0, '/media', 'Media', '/media/overview', '', '流媒体管理', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Clapperboard', 160, 1, 0, '', '2026-06-30 09:59:39.000000', '2026-09-15 18:59:24.000000', NULL, 1),
 (140358, 0, '/gb28181/device-mgmt/index', 'device-mgmt-list', '', 'gb28181/device-mgmt/index', '设备列表', 0, 0, 0, 0, 0, '', 0, '', 'lucide:Cctv', 20, 2, 0, '', '2026-06-30 13:37:04.000000', '2026-09-15 18:59:24.000000', NULL, 0),
-(140359, 0, '/gb28181/sip/platform', 'gb28181-sip-platform', NULL, 'gb28181/sip/PlatformInfo', 'SIP 接入信息', 0, 0, 0, 0, 0, '', 0, '', 'lucide:Router', 100, 2, 0, '', '2026-07-09 19:06:03.000000', '2026-09-15 18:59:24.000000', NULL, NULL),
+(140359, 0, '/gb28181/sip/platform', 'gb28181-sip-platform', NULL, 'gb28181/sip/PlatformInfo', '国标平台接入信息', 0, 0, 0, 0, 0, '', 0, '', 'lucide:Router', 100, 2, 0, '', '2026-07-09 19:06:03.000000', '2026-09-15 18:59:24.000000', NULL, NULL),
 (140360, 140369, '', '', NULL, '', '查看 SIP 配置', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:sip:config:view', '2026-07-20 09:24:46.000000', '2026-07-20 09:24:46.000000', NULL, 1),
 (140361, 140369, '', '', NULL, '', '修改 SIP 配置', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:sip:config:update', '2026-07-20 09:24:46.000000', '2026-07-20 09:24:46.000000', NULL, 1),
 (140362, 140507, '/gb28181/sip-traces', 'gb28181-sip-traces', '', 'gb28181/sip-log-v2/index', 'SIP 日志', 0, 0, 0, 0, 0, '', 0, '', 'lucide:FileText', 10, 2, 0, '', '2026-07-20 13:46:36.000000', '2026-09-17 14:40:02.000000', NULL, 0),
@@ -7546,7 +7522,7 @@ INSERT INTO "sys_menu" ("id", "parent_id", "path", "name", "redirect", "componen
 (140425, 140430, '', '', NULL, '', '重启媒体服务', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:restart', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140426, 140355, '/media/overview', 'media-overview', '', 'gb28181/zlm/workbench/MediaOverview', '运行总览', 0, 0, 0, 1, 0, '', 0, '', 'lucide:LayoutDashboard', 10, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-09-02 02:44:32.000000', NULL, 1),
 (140427, 140355, '/media/monitoring', 'media-monitoring', '', 'gb28181/zlm/workbench/MediaMonitoring', '流与会话', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Activity', 40, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-09-17 13:51:05.000000', NULL, 1),
-(140428, 140355, '/media/ingress', 'media-ingress', '', 'gb28181/zlm/workbench/IngressManagement', '接入管理', 0, 1, 0, 1, 0, '', 0, '', 'lucide:RadioTower', 30, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-09-17 13:50:46.000000', NULL, 1),
+(140428, 0, '/media/ingress', 'media-ingress', '', 'gb28181/zlm/workbench/IngressManagement', '推拉流管理', 0, 0, 0, 1, 0, '', 0, '', 'lucide:ArrowDownUp', 155, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-12-16 14:55:00.000000', NULL, 1),
 (140430, 140355, '/media/nodes', 'media-nodes', '', 'gb28181/zlm/workbench/NodeManagement', '节点管理', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Server', 20, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-09-17 13:50:34.000000', NULL, 1),
 (140431, 140507, '/media/scheduling', 'media-scheduling', '', 'gb28181/zlm/workbench/SchedulingManagement', '调度日志', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Workflow', 70, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-10-06 15:09:52.000000', NULL, 1),
 (140432, 140430, '/media/nodes/:id', 'media-node-detail', '', 'gb28181/zlm/workbench/nodes/NodeDetail', '节点详情', 0, 0, 0, 1, 0, '', 0, '', 'lucide:Server', 99, 2, 0, '', '2026-08-30 13:46:37.000000', '2026-09-02 02:44:33.000000', NULL, 1),
@@ -8164,7 +8140,8 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140418, 701),
 (140418, 702),
 (140418, 703),
-(140418, 704);
+(140418, 704),
+(140373, 705);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, 0, NULL, 0);
 INSERT INTO "sys_role" ("id", "name", "sort", "status", "description", "parent_id", "created_at", "updated_at", "deleted_at", "created_by", "data_scope", "checked_depts") VALUES

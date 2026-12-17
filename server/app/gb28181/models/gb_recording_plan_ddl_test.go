@@ -102,7 +102,7 @@ func TestRecordingPlanDownMigrationsExist(t *testing.T) {
 func TestRecordingPlanRetentionColumnPresentInAllSnapshots(t *testing.T) {
 	_, sourceFile, _, _ := runtime.Caller(0)
 	serverRoot := filepath.Join(filepath.Dir(sourceFile), "..", "..", "..")
-	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql", "dameng_converted.sql"} {
+	for _, name := range []string{"uvp-gb28181.sql", "postgresql_converted.sql", "sqlserver_converted.sql", "dameng_converted.sql", "sqlitebaseline/baseline.sql"} {
 		t.Run(name, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join(serverRoot, "resource", "database", name))
 			require.NoError(t, err)
