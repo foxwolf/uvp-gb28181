@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 const api = vi.hoisted(() => ({
+  listDevices: vi.fn(),
+  listDirectoryTree: vi.fn(),
   listChannels: vi.fn()
 }));
 const favoriteDialog = vi.hoisted(() => ({ opened: false, channels: [] as ChannelVO[] }));
@@ -413,6 +415,61 @@ describe("multi-screen playback page", () => {
       }
       expect(wall.findAll(disconnect)).toHaveLength(8);
     });
+  });
+
+  it("drags a direct administrative channel to the chosen slot and clicks into the first empty slot", async () => {
+    const { default: ChannelSourceTree } = await vi.importActual<
+      typeof import("../components/channel-tree/ChannelSourceTree.vue")
+    >("../components/channel-tree/ChannelSourceTree.vue");
+    account.permissions = ["gb28181:device:view", "gb28181:play:start"];
+    const root = {
+      key: "administrative:catalog:123",
+      name: "东区",
+      type: "reported_area",
+      meta: { directKey: "administrative:direct:catalog:123" },
+      count: 3,
+      onlineCount: 2,
+      depth: 0
+    };
+    api.listDevices.mockResolvedValue({ code: 0, data: { list: [] } });
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [root] } });
+    const list = ["东门", "西门", "南门"].map((name, id) => ({
+      id: id + 1,
+      channelId: `channel-${id + 1}`,
+      deviceId: "device-1",
+      name,
+      status: id === 2 ? 0 : 1
+    }));
+    api.listChannels.mockResolvedValue({ code: 0, data: { list, total: 3 } });
+    const wrapper = mount(MultiScreenPlayback, {
+      global: {
+        stubs: { ChannelSourceTree, "a-spin": { template: "<div><slot /></div>" }, "a-pagination": true, "a-popconfirm": true }
+      }
+    });
+    await flushPromises();
+    await wrapper.get(".tree-node").trigger("click");
+    await flushPromises();
+    const row = (id: number) => wrapper.get(`[data-node-key="${root.key}:channel:${id}"] .tree-node`);
+    const slots = wrapper.findAll(".screen-slot");
+    expect(row(1).attributes("draggable")).toBe("true");
+    expect(row(3).attributes("draggable")).not.toBe("true");
+    await row(2).trigger("dragstart");
+    await row(2).trigger("dragend");
+    await slots[1].trigger("drop");
+    expect(playback.startPlay).not.toHaveBeenCalled();
+    await row(1).trigger("dragstart");
+    await slots[2].trigger("drop");
+    await flushPromises();
+    expect(slots[2].text()).toContain("东门");
+    expect(row(1).attributes("draggable")).not.toBe("true");
+    await row(2).trigger("click");
+    await flushPromises();
+    expect(slots[0].text()).toContain("西门");
+    expect(playback.startPlay.mock.calls).toEqual([
+      ["device-1", "channel-1"],
+      ["device-1", "channel-2"]
+    ]);
+    wrapper.unmount();
   });
 
   it("renders four stable slots and the dedicated playback source tree", async () => {

@@ -25,6 +25,21 @@ func resolveDirectoryDeviceScope(c *gin.Context, db *gorm.DB) (*directoryDeviceS
 		return nil, err
 	}
 	var ids []uint
+	if filter.Kind == gbdirectory.FilterReportedArea {
+		if strings.HasPrefix(filter.Key, "administrative:direct:catalog:") {
+			return resolveDirectCatalogScope(c, db, filter.NodeID)
+		}
+		return resolveAdministrativeScope(c, db, filter.Key)
+	}
+	if filter.View == "administrative" && (filter.Kind == gbdirectory.FilterNationalArea || filter.Kind == gbdirectory.FilterNationalUnknown) {
+		var active []uint
+		if err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbCatalogNode{}).Scopes(ownerDeptScope(c)).Where("node_type = ?", gbmodels.NodeTypeReportedArea).Limit(1).Pluck("id", &active).Error; err != nil {
+			return nil, err
+		}
+		if len(active) > 0 {
+			return resolveAdministrativeScope(c, db, filter.Key)
+		}
+	}
 	switch filter.Kind {
 	case gbdirectory.FilterDepartment:
 		departments, _, err := visibleDirectoryDepartments(c, db)
@@ -177,4 +192,85 @@ func areaContains(area, resolved string) bool {
 	default:
 		return area == resolved[:6]
 	}
+}
+
+// 多屏每次展开或刷新只读该目录的直属通道，避免为每一页重建整棵行政区划树。
+func resolveDirectCatalogScope(c *gin.Context, db *gorm.DB, id uint) (*directoryDeviceScope, error) {
+	db = db.WithContext(c.Request.Context())
+	result := &directoryDeviceScope{ChannelIDs: []uint{}}
+	var root gbmodels.GbCatalogNode
+	q := db.Scopes(ownerDeptScope(c)).Where("id = ? AND node_type = ? AND source = ?", id, gbmodels.NodeTypeReportedArea, gbmodels.NodeSourceCatalog).Limit(1).Find(&root)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return result, q.Error
+	}
+	if err := db.Model(&gbmodels.GbDevice{}).Where("owner_dept_id = ? AND device_id = ?", root.OwnerDeptID, root.SourceDeviceID).Pluck("id", &result.IDs).Error; err != nil {
+		return nil, err
+	}
+	if len(result.IDs) == 0 {
+		return result, nil
+	}
+	err := db.Model(&gbmodels.GbChannel{}).Where("owner_dept_id = ? AND device_id = ? AND civil_code = ?", root.OwnerDeptID, root.SourceDeviceID, root.Code).Pluck("id", &result.ChannelIDs).Error
+	if len(result.ChannelIDs) == 0 {
+		result.IDs = nil
+	} else {
+		result.Codes = []string{root.SourceDeviceID}
+	}
+	return result, err
+}
+
+// 行政区划可以同时包含普通设备、多个上报平台以及各自的直属通道。
+// 复用同一份可见树，防止按设备反查时把同平台的兄弟社区整体带入。
+func resolveAdministrativeScope(c *gin.Context, db *gorm.DB, key string) (*directoryDeviceScope, error) {
+	ctx := c.Request.Context()
+	depts, err := visibleDirectoryDeptIDs(c, db)
+	if err != nil {
+		return nil, err
+	}
+	lookup := civilcode.NewService(db)
+	if err = lookup.WarmCache(ctx); err != nil {
+		return nil, err
+	}
+	result := &directoryDeviceScope{ChannelIDs: []uint{}}
+	devices := map[string]bool{}
+	var ordinary []string
+	var visit func([]gbdirectory.DirectoryNodeVO, bool)
+	visit = func(nodes []gbdirectory.DirectoryNodeVO, inside bool) {
+		for _, n := range nodes {
+			selected := inside || n.Key == key
+			if selected && n.Device != nil {
+				ordinary = append(ordinary, n.Device.DeviceID)
+				devices[n.Device.DeviceID] = true
+			}
+			if selected || n.Meta["directKey"] == key {
+				for _, ch := range n.DirectChannels {
+					result.ChannelIDs = append(result.ChannelIDs, ch.ID)
+					devices[ch.DeviceID] = true
+				}
+			}
+			visit(n.Children, selected)
+		}
+	}
+	for _, dept := range depts {
+		part, e := gbdirectory.BuildAdministrativeTree(ctx, db, dept, lookup)
+		if e != nil {
+			return nil, e
+		}
+		visit(part, false)
+	}
+	if len(ordinary) > 0 {
+		var chIDs []uint
+		if err := db.WithContext(ctx).Model(&gbmodels.GbChannel{}).Scopes(ownerDeptScope(c)).Where("device_id IN ?", ordinary).Pluck("id", &chIDs).Error; err != nil {
+			return nil, err
+		}
+		result.ChannelIDs = append(result.ChannelIDs, chIDs...)
+	}
+	for device := range devices {
+		result.Codes = append(result.Codes, device)
+	}
+	if len(result.Codes) > 0 {
+		if err := db.WithContext(ctx).Model(&gbmodels.GbDevice{}).Scopes(ownerDeptScope(c)).Where("device_id IN ?", result.Codes).Order("id").Pluck("id", &result.IDs).Error; err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }

@@ -407,7 +407,16 @@ async function assignStream(stream: IngressStreamSource) {
   await playSlot(target);
 }
 
-async function assignChannel(channel: ChannelVO) {
+let draggedChannel: ChannelVO | null = null;
+
+function dropChannel(slot: PlaybackSlot) {
+  if (!draggedChannel) return;
+  const channel = draggedChannel;
+  draggedChannel = null;
+  void assignChannel(channel, slot);
+}
+
+async function assignChannel(channel: ChannelVO, dropTarget?: PlaybackSlot) {
   if (!canStartPlayback.value) return;
   playAllToken += 1;
   if (pollingSettings.enabled) stopPolling();
@@ -420,6 +429,7 @@ async function assignChannel(channel: ChannelVO) {
     return;
   }
   const target =
+    dropTarget ||
     visibleSlots.value.find(slot => !slotOccupied(slot)) ||
     (focusedSlot.value && slotOccupied(focusedSlot.value) && focusedSlot.value.index < layout.value ? focusedSlot.value : null);
   if (!target) {
@@ -890,6 +900,7 @@ onBeforeUnmount(() => {
         :streams-stats="streamStats"
         @update:streams-active="streamsTabActive = $event"
         @select="assignChannel"
+        @channel-drag="draggedChannel = $event"
         @select-group="playFavoriteGroup"
         @favorite-saved="handleFavoriteSaved"
         @refresh-streams="refreshStreams"
@@ -1028,6 +1039,8 @@ onBeforeUnmount(() => {
           data-test="screen-slot"
           tabindex="0"
           @click="focusSlot(slot)"
+          @dragover.prevent
+          @drop.prevent="dropChannel(slot)"
           @keydown.enter="focusSlot(slot)"
         >
           <template v-if="slotOccupied(slot)">

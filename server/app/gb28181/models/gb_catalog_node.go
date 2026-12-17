@@ -10,15 +10,16 @@ import (
 type NodeType string
 
 const (
-	NodeTypeCivilCode   NodeType = "civil_code"   // 行政区划
-	NodeTypeBizGroup    NodeType = "biz_group"    // 业务分组 (215)
-	NodeTypeVirtualOrg  NodeType = "virtual_org"  // 虚拟组织 (216) / anomaly 兜底落点
-	NodeTypeDevice      NodeType = "device"       // 物理设备
-	NodeTypeChannel     NodeType = "channel"      // 物理通道
-	NodeTypeAlarmInput  NodeType = "alarm_input"  // 报警输入设备 (134)
-	NodeTypeAlarmOutput NodeType = "alarm_output" // 报警输出设备 (135/140)
-	NodeTypeVoiceInput  NodeType = "voice_input"  // 语音输入通道 (136)
-	NodeTypeVoiceOutput NodeType = "voice_output" // 语音输出通道 (137)
+	NodeTypeCivilCode    NodeType = "civil_code"    // 行政区划
+	NodeTypeReportedArea NodeType = "reported_area" // 下级平台上报的目录，按来源隔离
+	NodeTypeBizGroup     NodeType = "biz_group"     // 业务分组 (215)
+	NodeTypeVirtualOrg   NodeType = "virtual_org"   // 虚拟组织 (216) / anomaly 兜底落点
+	NodeTypeDevice       NodeType = "device"        // 物理设备
+	NodeTypeChannel      NodeType = "channel"       // 物理通道
+	NodeTypeAlarmInput   NodeType = "alarm_input"   // 报警输入设备 (134)
+	NodeTypeAlarmOutput  NodeType = "alarm_output"  // 报警输出设备 (135/140)
+	NodeTypeVoiceInput   NodeType = "voice_input"   // 语音输入通道 (136)
+	NodeTypeVoiceOutput  NodeType = "voice_output"  // 语音输出通道 (137)
 )
 
 // ChannelLikeNodeTypes 是「落在 gb_channel 表里的资源类目录项」。

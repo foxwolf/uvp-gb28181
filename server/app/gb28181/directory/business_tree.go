@@ -48,7 +48,7 @@ func BuildAdministrativeTree(ctx context.Context, db *gorm.DB, ownerDeptID uint,
 		}
 		return out
 	}
-	return strip(tree), nil
+	return mergeReportedAreas(ctx, db, ownerDeptID, lookup, strip(tree))
 }
 
 func collectDeviceNodes(nodes []DirectoryNodeVO) []DirectoryNodeVO {

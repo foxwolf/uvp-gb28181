@@ -21,6 +21,8 @@ type DirectoryNodeVO struct {
 	Meta        map[string]string  `json:"meta,omitempty"`
 	Device      *DirectoryDeviceVO `json:"device,omitempty"`
 	Children    []DirectoryNodeVO  `json:"children,omitempty"`
+	// 只参与服务端汇总与筛选。多屏按 directKey 分页加载直属通道。
+	DirectChannels []AreaChannel `json:"-"`
 }
 
 // DirectoryView 是设备管理页的目录投影视图。

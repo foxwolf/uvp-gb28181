@@ -329,6 +329,7 @@ func manscdpToCatalogItem(it manscdp.CatalogItem) catalog.CatalogItem {
 	info := it.InfoOrEmpty()
 	return catalog.CatalogItem{
 		DeviceID:        it.DeviceID,
+		CatalogType:     it.CatalogType,
 		Name:            it.Name,
 		Manufacturer:    it.Manufacturer,
 		Model:           it.Model,

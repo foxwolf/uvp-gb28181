@@ -111,10 +111,6 @@ func (p *Pipeline) acquire(ctx context.Context) (context.Context, func(), error)
 // 错误返回:第一个失败的 item 错误;不全部停下(失败的跳过,继续后续)
 // 这种设计让 anomaly 单条不阻塞整批入库
 func (p *Pipeline) Ingest(ctx context.Context, sender Sender, items []CatalogItem) error {
-	return p.ingest(ctx, sender, items, false)
-}
-
-func (p *Pipeline) ingest(ctx context.Context, sender Sender, items []CatalogItem, preserveIdentity bool) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -147,7 +143,7 @@ func (p *Pipeline) ingest(ctx context.Context, sender Sender, items []CatalogIte
 				if it.DeviceID == "" {
 					continue
 				}
-				if err := p.ingestOne(ctx, tx, sender, it, parents[it.DeviceID], preserveIdentity, civilNodeCache); err != nil {
+				if err := p.ingestOne(ctx, tx, sender, it, parents[it.DeviceID], civilNodeCache); err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}
@@ -165,9 +161,28 @@ func (p *Pipeline) ingest(ctx context.Context, sender Sender, items []CatalogIte
 	return firstErr
 }
 
-func (p *Pipeline) ingestOne(ctx context.Context, db *gorm.DB, sender Sender, it CatalogItem, hasChildren, preserveIdentity bool, civilNodeCache map[string]*gbmodels.GbCatalogNode) error {
+func (p *Pipeline) ingestOne(ctx context.Context, db *gorm.DB, sender Sender, it CatalogItem, hasChildren bool, civilNodeCache map[string]*gbmodels.GbCatalogNode) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		cls, err := classifyCatalogItem(tx, sender, it, hasChildren, preserveIdentity)
+		// 稀疏 UPDATE 可能只有编码和名称，先恢复来源内的目录身份，避免按编码误判成通道。
+		if it.preserveIdentity && (it.CatalogType == "" || it.CatalogType == "0") {
+			area, err := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, it.DeviceID)
+			if err != nil {
+				return err
+			}
+			if area != nil {
+				it.CatalogType = "0"
+				if strings.TrimSpace(it.ParentID) == "" {
+					if name := strings.TrimSpace(it.Name); name != "" && name != area.Name {
+						return tx.Model(area).Update("name", name).Error
+					}
+					return nil
+				}
+			}
+		}
+		if it.CatalogType == "0" {
+			return upsertReportedArea(tx, sender, it)
+		}
+		cls, err := classifyCatalogItem(tx, sender, it, hasChildren)
 		if err != nil {
 			return err
 		}
@@ -175,6 +190,10 @@ func (p *Pipeline) ingestOne(ctx context.Context, db *gorm.DB, sender Sender, it
 		// 判据只认类型码（不是 node_type），这样 200/215/216 这类非通道类型也能过滤。
 		if gbconfig.ChannelTypeDropped(cls.TypeCode) {
 			return nil
+		}
+		// UPDATE 缺省关系字段时由 resolveBusinessParent 复用原挂载，不能补物理父节点。
+		if !it.preserveIdentity && it.CatalogType == "1" && cls.NodeType == gbmodels.NodeTypeChannel && it.ParentID == "" {
+			it.ParentID = sender.SourceDeviceID
 		}
 
 		// 1. 行政区链(优先 item.CivilCode,没有则回退 classify 结果)
@@ -329,6 +348,9 @@ func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogIte
 		if cls.Anomaly {
 			return recordAnomaly(ctx, tx, sender.OwnerDeptID, node, cls, lookupSourceDeviceID(tx, sender))
 		}
+		if it.CatalogType == "1" && cls.NodeType == gbmodels.NodeTypeChannel {
+			return resolveReportedAnomaly(tx, node, cls.NodeType)
+		}
 	case cls.NodeType == gbmodels.NodeTypeDevice:
 		node, _, err := upsertDevice(ctx, tx, sender.OwnerDeptID, sender.SourceDeviceID, it, cls, parentNode)
 		if err != nil {
@@ -417,11 +439,9 @@ func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string
 	action = strings.ToUpper(strings.TrimSpace(action))
 	var err error
 	switch action {
-	case "ADD":
+	case "ADD", "UPDATE":
+		it.preserveIdentity = action == "UPDATE"
 		err = p.Ingest(ctx, sender, []CatalogItem{it})
-	case "UPDATE":
-		// 当前 ingestOne 自带 upsert 行为;UPDATE = ingest
-		err = p.ingest(ctx, sender, []CatalogItem{it}, true)
 	case "DEL", "DELETE":
 		err = p.softDelete(ctx, sender, it.DeviceID)
 	case "ON":

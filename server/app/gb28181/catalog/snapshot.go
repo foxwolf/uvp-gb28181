@@ -69,5 +69,25 @@ func (p *Pipeline) ReconcileChannels(ctx context.Context, sender Sender, keepCod
 		}
 		withdrawn += len(batch)
 	}
+	// keepCodes 包含完整目录和查询期间新到的通知。只撤销该来源的上报目录，
+	// 不碰部门共享行政区、人工节点及其他平台的同码目录。
+	var areas []gbmodels.GbCatalogNode
+	db := p.db.WithContext(ctx)
+	if err := db.Select("id, code").Where("owner_dept_id = ? AND source_device_id = ? AND source = ? AND node_type = ?",
+		sender.OwnerDeptID, sender.SourceDeviceID, gbmodels.NodeSourceCatalog, gbmodels.NodeTypeReportedArea).Find(&areas).Error; err != nil {
+		return withdrawn, err
+	}
+	stale = stale[:0]
+	for _, area := range areas {
+		if _, present := keep[area.Code]; !present {
+			stale = append(stale, area.ID)
+		}
+	}
+	for start := 0; start < len(stale); start += ingestTransactionBatchSize {
+		batch := stale[start:min(start+ingestTransactionBatchSize, len(stale))]
+		if err := db.Where("id IN ?", batch).Delete(&gbmodels.GbCatalogNode{}).Error; err != nil {
+			return withdrawn, err
+		}
+	}
 	return withdrawn, nil
 }

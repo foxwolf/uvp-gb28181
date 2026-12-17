@@ -252,3 +252,21 @@ func catalogResponseItemIDs(response manscdp.CatalogResponse) []string {
 	}
 	return ids
 }
+
+func TestCascadeCatalogKeepsStandardCodeForReportedArea(t *testing.T) {
+	db, platform, store := cascadeDeviceStatusFixture(t, "2022")
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbCatalogNode{}))
+	const raw = "51018009840032013901"
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", 20).Update("civil_code", raw).Error)
+	id := uint(20)
+	require.NoError(t, db.Create(&gbmodels.GbCatalogNode{NodeType: gbmodels.NodeTypeChannel, ChannelID: &id, Source: gbmodels.NodeSourceCatalog, CivilCode: "510184", Path: "/1/"}).Error)
+	snapshot, err := buildCascadeCatalogSnapshot(t.Context(), store, &platform)
+	require.NoError(t, err)
+	for _, item := range snapshot.Items {
+		if item.Kind == catalog.CatalogItemChannel {
+			require.Equal(t, "510184", item.CivilCode)
+			return
+		}
+	}
+	t.Fatal("shared channel missing")
+}

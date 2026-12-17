@@ -4,6 +4,7 @@ import { Camera, ChevronRight, Circle, Folder, FolderTree, MapPin, RefreshCcw, S
 import { Message } from "@arco-design/web-vue";
 import { listDirectoryTree, type DirectoryNode, type DirectoryResourceFilter } from "../api";
 import {
+  isReportedArea,
   persistDirectoryDeviceNodesPreference,
   persistDirectoryViewPreference,
   readDirectoryDeviceNodesPreference,
@@ -148,7 +149,11 @@ const emptyHint = computed(() => {
 });
 
 function nodeMatches(node: DirectoryNode, keyword: string) {
-  return node.name.toLocaleLowerCase().includes(keyword) || (node.code || "").toLocaleLowerCase().includes(keyword);
+  return (
+    node.name.toLocaleLowerCase().includes(keyword) ||
+    node.code?.toLocaleLowerCase().includes(keyword) ||
+    (isReportedArea(node) && node.meta?.sourceName?.toLocaleLowerCase().includes(keyword))
+  );
 }
 
 function filterTree(nodes: DirectoryNode[], keyword: string): DirectoryNode[] {
@@ -318,6 +323,8 @@ function nodeTitle(node: DirectoryNode) {
   // 设备叶子挂在行政区划叶子下，depth = 区域层级 + 1，20 位国标编码天然四五层，
   // 每台设备都会命中，提示既不指向问题也不告诉用户做什么，纯噪音。
   const title = node.code ? `${node.name} (${node.code})` : node.name;
+  const source = node.meta?.sourceName;
+  if (isReportedArea(node) && source && !node.name.endsWith(`（${source}）`)) return `${title} · 来源：${source}`;
   if (!node.device) return title;
   return `${title} · 设备${node.device.online ? "在线" : "离线"} · 通道在线 ${node.onlineCount}/${node.count}`;
 }
@@ -475,9 +482,11 @@ onMounted(() => load(props.modelValue.view));
                 <FolderTree v-else-if="node.type === 'biz_group'" :size="13" />
                 <Folder v-else :size="13" />
                 <span class="node-name">{{ node.name }}</span>
-                <span v-if="node.meta?.sourceName && node.type !== 'channel'" class="node-source">{{
-                  node.meta.sourceName
-                }}</span>
+                <span
+                  v-if="modelValue.view !== 'administrative' && node.meta?.sourceName && node.type !== 'channel'"
+                  class="node-source"
+                  >{{ node.meta.sourceName }}</span
+                >
                 <span v-if="node.type === 'channel'" class="channel-status" :class="{ online: node.onlineCount > 0 }"
                   ><Circle :size="8" fill="currentColor" />{{ node.onlineCount > 0 ? "在线" : "离线" }}</span
                 >
@@ -485,7 +494,7 @@ onMounted(() => load(props.modelValue.view));
                   v-else
                   class="node-count"
                   :aria-label="
-                    modelValue.view === 'business'
+                    modelValue.view === 'business' || isReportedArea(node)
                       ? `在线通道 ${node.onlineCount} 个，共 ${node.count} 个`
                       : `在线设备 ${node.onlineCount} 台，共 ${node.count} 台`
                   "

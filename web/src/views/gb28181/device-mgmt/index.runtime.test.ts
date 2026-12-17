@@ -57,6 +57,7 @@ const api = vi.hoisted(() => ({
   getDevice: vi.fn(),
   listChannelMounts: vi.fn(),
   listChannels: vi.fn(),
+  listDirectoryTree: vi.fn(),
   listDevices: vi.fn(),
   listDeviceStatusEvents: vi.fn(),
   listMapClusters: vi.fn(),
@@ -444,7 +445,7 @@ const passthroughStub = {
  *   teleport 摊成一对注释，内容根本不渲染）。视频小窗是 Teleport 进 MapLibre popup 的，
  *   要断言里面的按钮就必须打开真实 teleport。
  */
-function mountPage(options: { teleport?: boolean; workspace?: boolean } = {}) {
+function mountPage(options: { teleport?: boolean; workspace?: boolean; directory?: boolean } = {}) {
   return mount(DeviceMgmt, {
     shallow: true,
     global: {
@@ -516,6 +517,7 @@ function mountPage(options: { teleport?: boolean; workspace?: boolean } = {}) {
             <button data-testid="directory-business" @click="chooseView('business')">业务分组</button>
           </section>`
         },
+        ...(options.directory ? { DirectoryPanel: false } : {}),
         SubscriptionDialog: true,
         // 地图视角左栏换成可定位通道树：桩要能广播 locate / focus，
         // 否则"点击定位"整条链路在 index 层没有覆盖（组件自身有独立用例）。
@@ -923,6 +925,163 @@ describe("device-mgmt round-2 修复回归", () => {
     expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
     expect(api.listChannels.mock.calls.at(-1)?.[0]).toMatchObject({ deviceId: "34020000002000000031" });
     wrapper.unmount();
+  });
+
+  describe("行政区划下级目录", () => {
+    const area = { key: "administrative:area:370000", name: "山东省", type: "area", count: 3, onlineCount: 2, depth: 0 };
+    const parent = { ...area, meta: { reported: "true", sourceName: "平台甲" } };
+    const catalog = {
+      ...area,
+      key: "administrative:catalog:83",
+      type: "reported_area",
+      name: "园区",
+      code: "37010001",
+      depth: 1,
+      meta: { reported: "true", sourceName: "下级平台 A", directKey: "administrative:direct:83" }
+    };
+    const device = { id: 31, deviceId: "34020000002000000031", name: "园区 NVR", alias: "", online: true };
+    const ordinary = {
+      ...area,
+      key: "administrative:area:320000",
+      name: "江苏省",
+      children: [{ ...area, key: "device:31", type: "device", name: device.name, device, depth: 1 }]
+    };
+    const row = (key: string) => `[data-node-key="${key}"] .directory-node`;
+
+    beforeEach(() => {
+      api.listDirectoryTree.mockImplementation((view: string) =>
+        Promise.resolve(okList(2, view === "administrative" ? [{ ...parent, children: [catalog] }, ordinary] : []))
+      );
+    });
+
+    it("行政区划行内只用后端名称，同名目录的来源后缀只显示一次", async () => {
+      const named = { ...catalog, name: "园区（下级平台 A）" };
+      api.listDirectoryTree.mockResolvedValueOnce(okList(1, [{ ...parent, children: [named] }]));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      for (const node of [parent, named]) {
+        const button = wrapper.get(row(node.key));
+        expect(button.get(".node-name").text()).toBe(node.name);
+        expect(button.find(".node-source").exists()).toBe(false);
+        expect(button.text()).toBe(node.name + "2/3");
+      }
+      wrapper.unmount();
+    });
+
+    it("树内按来源、名称或编码搜索扩展目录并保留标准父层", async () => {
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      const button = wrapper.get(row(catalog.key));
+      expect(button.text()).toBe("园区2/3");
+      expect(button.element.closest("[content]")?.getAttribute("content")).toContain(catalog.meta.sourceName);
+      for (const term of [" 下级平台 a ", "园区", catalog.code]) {
+        await wrapper.get('[data-testid="directory-search"]').setValue(term);
+        expect(wrapper.find(row(parent.key)).exists()).toBe(true);
+        expect(wrapper.find(row(catalog.key)).exists()).toBe(true);
+      }
+      expect(wrapper.find(row(ordinary.key)).exists()).toBe(false);
+      expect(wrapper.get(row(catalog.key)).get(".node-count").attributes("aria-label")).toContain("在线通道");
+      expect(wrapper.get(row(parent.key)).get(".node-count").attributes("aria-label")).toContain("在线通道");
+      expect(api.listDirectoryTree).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
+    it("已选标准区域刷新后新增下级通道，切换查询且迟到的设备响应不能覆盖通道分页", async () => {
+      const pending = deferred<ReturnType<typeof okList>>();
+      api.listDirectoryTree.mockResolvedValueOnce(okList(1, [area]));
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      api.listDevices.mockReturnValueOnce(pending.promise);
+      await wrapper.get(row(area.key)).trigger("click");
+      await wrapper.get('[aria-label="刷新目录"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+      pending.resolve(okList(60));
+      await flushPromises();
+      expect(wrapper.find(".card-pagination").exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("扩展目录和标准父层按原 key 查询子孙通道及统计，搜索后切回普通区域恢复设备", async () => {
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      api.listDevices.mockClear();
+      for (const node of [catalog, parent]) {
+        api.listChannels.mockClear();
+        await wrapper.get(row(node.key)).trigger("click");
+        await flushPromises();
+        expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+        expect(api.listChannels).toHaveBeenCalledTimes(3);
+        for (const [params] of api.listChannels.mock.calls) {
+          expect(params).toMatchObject({ directoryView: "administrative", directoryKey: node.key, page: 1 });
+          expect(params).not.toHaveProperty("deviceId");
+        }
+      }
+      const search = wrapper.get('[aria-label="搜索设备名称或通道名称或编码"]');
+      await search.setValue(" 门岗 ");
+      await search.trigger("keydown.enter");
+      await vi.advanceTimersByTimeAsync(300);
+      await flushPromises();
+      expect(api.listDirectoryTree).toHaveBeenLastCalledWith(
+        "administrative",
+        expect.objectContaining({ assetKind: "channel", q: "门岗" })
+      );
+      expect(api.listChannels).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "门岗", directoryKey: parent.key, pageSize: 12 })
+      );
+      expect(api.listDevices).not.toHaveBeenCalled();
+      await wrapper.get(row(ordinary.key)).trigger("click");
+      await flushPromises();
+      expect(lastDevicePageRequest()).toMatchObject({ directoryView: "administrative", directoryKey: ordinary.key, q: "门岗" });
+      wrapper.unmount();
+    });
+
+    it("跨视图恢复选中的上报目录，清除后恢复原偏好，手选通道不被切回设备", async () => {
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(row(catalog.key)).trigger("click");
+      for (const view of ["business", "administrative"]) {
+        await wrapper.get(`[data-view="${view}"]`).trigger("click");
+        await flushPromises();
+        expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+      }
+      await wrapper.get(".filter-chip .close").trigger("click");
+      expect(wrapper.get('[data-asset-kind="device"]').classes()).toContain("active");
+      expect(lastDevicePageRequest()).not.toHaveProperty("directoryKey");
+      await wrapper.get('[data-asset-kind="channel"]').trigger("click");
+      await wrapper.get(row(parent.key)).trigger("click");
+      await wrapper.get(row(ordinary.key)).trigger("click");
+      expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+      expect(api.listChannels.mock.calls.at(-1)?.[0].directoryKey).toBe(ordinary.key);
+      wrapper.unmount();
+    });
+
+    it("通道详情沿用所属设备名和编码，切回普通设备叶子只按设备查", async () => {
+      const channel = { ...coordinatedChannel, deviceName: "下级平台 A", deviceId: "34020000002000000088" };
+      api.listChannels.mockResolvedValue(okList(1, [channel]));
+      api.getChannel.mockResolvedValueOnce({ code: 0, data: channel });
+      api.listChannelMounts.mockResolvedValueOnce(okList());
+      api.getChannelTimeline.mockResolvedValueOnce({ code: 0, data: { slots: [] } });
+      const wrapper = mountPage({ directory: true });
+      await flushPromises();
+      await wrapper.get(row(catalog.key)).trigger("click");
+      await flushPromises();
+      await wrapper.get('[aria-label="查看通道详情"]').trigger("click");
+      await flushPromises();
+      const details = wrapper.get(".drawer-body .kv-grid");
+      expect(details.text()).toContain(channel.deviceName);
+      expect(details.get(".device-code-hint").text()).toBe(channel.deviceId);
+      await wrapper.get(row("device:31")).trigger("click");
+      await flushPromises();
+      const params = api.listChannels.mock.calls.at(-1)?.[0];
+      expect(params.deviceId).toBe(device.deviceId);
+      expect(params).not.toHaveProperty("directoryKey");
+      expect(params).not.toHaveProperty("directoryView");
+      await wrapper.get('[aria-label="清除所属设备筛选"]').trigger("click");
+      expect(wrapper.get('[data-asset-kind="device"]').classes()).toContain("active");
+      expect(lastDevicePageRequest()).not.toHaveProperty("directoryKey");
+      wrapper.unmount();
+    });
   });
 
   it("业务分组视图强制按通道渲染，离开时还回原来的设备视图", async () => {

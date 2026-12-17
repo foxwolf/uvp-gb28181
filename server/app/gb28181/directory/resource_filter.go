@@ -24,6 +24,20 @@ func FilterResources(tree []DirectoryNodeVO, devices map[uint]bool, channels map
 				own = map[string]bool{fmt.Sprintf("channel:%d", id): item.OnlineCount > 0}
 			} else {
 				item.Children, own = walk(item.Children)
+				if len(item.DirectChannels) > 0 {
+					kept := item.DirectChannels[:0]
+					for _, ch := range item.DirectChannels {
+						key := fmt.Sprintf("administrative:channel:%d", ch.ID)
+						if _, ok := channels[key]; ok {
+							own[key] = ch.Status == 1
+							kept = append(kept, ch)
+						}
+					}
+					item.DirectChannels = kept
+					if len(kept) == 0 {
+						delete(item.Meta, "directKey")
+					}
+				}
 				if len(own) == 0 {
 					continue
 				}

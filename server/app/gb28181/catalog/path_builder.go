@@ -139,6 +139,10 @@ func findOrCreateNodeWithSource(
 	q := db.Where("owner_dept_id = ? AND node_type = ? AND code = ?", ownerDeptID, nodeType, code).
 		Where("(source = ? OR source = ?)", gbmodels.NodeSourceCatalog, "").
 		Where("source_device_id = ?", strings.TrimSpace(sourceDeviceID))
+	if nodeType == gbmodels.NodeTypeReportedArea {
+		// 撤销后重报复用原 ID，仍在目录里的孩子不需要重新上报。
+		q = q.Unscoped().Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END")
+	}
 	if !moveByIdentity {
 		if parentID != nil {
 			q = q.Where("parent_id = ?", *parentID)
@@ -151,6 +155,11 @@ func findOrCreateNodeWithSource(
 		return nil, res.Error
 	}
 	if res.RowsAffected > 0 {
+		if existed.DeletedAt.Valid {
+			if err := db.Unscoped().Model(&existed).Update("deleted_at", nil).Error; err != nil {
+				return nil, err
+			}
+		}
 		if err := updateCatalogNodePlacement(db, &existed, parentID, parentPath, name, sourceDeviceID); err != nil {
 			return nil, err
 		}

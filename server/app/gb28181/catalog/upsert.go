@@ -28,6 +28,34 @@ func SetCivilCodeLookup(lookup CivilCodeLookup) {
 	civilCodeLookup = lookup
 }
 
+// 上报目录只连接同来源目录。独立通知中子先父后时先占位，父项到达后复用 ID 并更新子树路径。
+func upsertReportedArea(tx *gorm.DB, sender Sender, it CatalogItem) error {
+	var parent *gbmodels.GbCatalogNode
+	for _, code := range SplitParentIDs(it.ParentID) {
+		if code == sender.SourceDeviceID || code == it.DeviceID || code == "0" || code == "-1" {
+			continue
+		}
+		var err error
+		parent, err = findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, code)
+		if err != nil {
+			return err
+		}
+		if parent == nil {
+			parent, err = findOrCreateSourceNode(tx, sender.OwnerDeptID, sender.SourceDeviceID, gbmodels.NodeTypeReportedArea, code, nil, "/", code)
+			if err != nil {
+				return err
+			}
+		}
+		break
+	}
+	cls := Classification{NodeType: gbmodels.NodeTypeReportedArea}
+	if err := reconcileCatalogIdentity(tx, sender, it, cls, parent); err != nil {
+		return err
+	}
+	_, err := findOrCreateSourceNode(tx, sender.OwnerDeptID, sender.SourceDeviceID, cls.NodeType, it.DeviceID, civilNodeID(parent), civilNodePath(parent), it.Name)
+	return err
+}
+
 // upsertDevice 设备节点:gb_device upsert + 在 catalog tree 建/找节点
 //
 // 设备节点直接挂在 civil_code 链下;若 item.ParentID 是另一个 device/biz_group,
@@ -145,7 +173,12 @@ func upsertChannel(
 	if parentNode != nil {
 		parentCivilCode = parentNode.CivilCode
 	}
-	resolvedCivilCode := resolveCivilCode(item.CivilCode, cls.CivilCode, parentCivilCode)
+	standardCivilCode := resolveCivilCode(item.CivilCode, cls.CivilCode, parentCivilCode)
+	resolvedCivilCode := standardCivilCode
+	// 扩展视频的 CivilCode 是目录原码，不能按行政区字典降级或截断。
+	if code := strings.TrimSpace(item.CivilCode); nodeType == gbmodels.NodeTypeChannel && item.CatalogType == "1" && code != "" && len(code) <= 32 {
+		resolvedCivilCode = code
+	}
 
 	var ch gbmodels.GbChannel
 	res := db.WithContext(ctx).Unscoped().Where("device_id = ? AND channel_id = ? AND deleted_at IS NULL", sourceDeviceID, item.DeviceID).Limit(1).Find(&ch)
@@ -251,7 +284,10 @@ func upsertChannel(
 			"status":          status,
 			"status_event":    item.StatusEvent,
 		}
-		// 状态类 UPDATE 可能只带 DeviceID/Status，不能清空已知的物理父关系。
+		// 稀疏通知不重算已有目录码（可能恰好也是六位），也不清空物理父关系。
+		if strings.TrimSpace(item.CivilCode) == "" && ch.CivilCode != "" && (item.CatalogType == "1" || item.preserveIdentity) {
+			delete(updates, "civil_code")
+		}
 		if strings.TrimSpace(item.ParentID) != "" {
 			updates["parent_id"] = strings.TrimSpace(item.ParentID)
 		}
@@ -328,8 +364,16 @@ func upsertChannel(
 	if err != nil {
 		return nil, nil, err
 	}
+	// 本地按通道原码关联下级目录，级联沿用原有六位区划。稀疏通知不覆盖已解析的值。
+	updates := map[string]any{}
+	if item.CatalogType == "1" && item.CivilCode != "" && node.CivilCode != standardCivilCode {
+		updates["civil_code"] = standardCivilCode
+	}
 	if node.ChannelID == nil || *node.ChannelID != chIDCopy {
-		if err := db.WithContext(ctx).Model(node).Update("channel_id", chIDCopy).Error; err != nil {
+		updates["channel_id"] = chIDCopy
+	}
+	if len(updates) > 0 {
+		if err := db.WithContext(ctx).Model(node).Updates(updates).Error; err != nil {
 			return nil, nil, err
 		}
 		node.ChannelID = &chIDCopy

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	gbdirectory "uvplatform.com/uvp-gb28181/app/gb28181/directory"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 )
@@ -19,15 +20,7 @@ func filterDirectoryResources(c *gin.Context, db *gorm.DB, tree []gbdirectory.Di
 	devices := db.WithContext(c.Request.Context()).Model(&gbmodels.GbDevice{}).Scopes(ownerDeptScope(c))
 	channels := db.WithContext(c.Request.Context()).Model(&gbmodels.GbChannel{}).Scopes(ownerDeptScope(c))
 	if c.Query("assetKind") == "channel" {
-		if keyword != "" {
-			channels = channels.Where("name LIKE ? OR channel_id LIKE ?", "%"+keyword+"%", "%"+keyword+"%")
-		}
-		if status == "online" {
-			channels = channels.Where("status = ?", gbmodels.ChannelStatusOnline)
-		}
-		if status == "offline" {
-			channels = channels.Where("status = ?", gbmodels.ChannelStatusOffline)
-		}
+		channels = filterDirectoryChannels(c, channels)
 		devices = devices.Where("device_id IN (?)", channels.Session(&gorm.Session{}).Select("device_id"))
 	} else {
 		if keyword != "" {
@@ -50,6 +43,15 @@ func filterDirectoryResources(c *gin.Context, db *gorm.DB, tree []gbdirectory.Di
 		allowedDevices[id] = true
 	}
 	allowedChannels := map[string]uint{}
+	if c.Query("view") == "administrative" && hasReportedAreas(tree) {
+		var ids []uint
+		if err := channels.Pluck("id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			allowedChannels[fmt.Sprintf("administrative:channel:%d", id)] = id
+		}
+	}
 	if c.Query("view") == "business" {
 		var nodes []gbmodels.GbCatalogNode
 		err := db.WithContext(c.Request.Context()).Model(&gbmodels.GbCatalogNode{}).Scopes(ownerDeptScope(c)).
@@ -64,4 +66,39 @@ func filterDirectoryResources(c *gin.Context, db *gorm.DB, tree []gbdirectory.Di
 		}
 	}
 	return gbdirectory.FilterResources(tree, allowedDevices, allowedChannels), nil
+}
+
+func hasReportedAreas(tree []gbdirectory.DirectoryNodeVO) bool {
+	for _, n := range tree {
+		if n.Meta["reported"] == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+func filterDirectoryChannels(c *gin.Context, channels *gorm.DB) *gorm.DB {
+	keyword, status := strings.TrimSpace(c.Query("q")), c.Query("status")
+	if keyword != "" {
+		channels = channels.Where("name LIKE ? OR alias LIKE ? OR channel_id LIKE ?", "%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%")
+	}
+	if status == "online" {
+		channels = channels.Where("status = ?", gbmodels.ChannelStatusOnline)
+	}
+	if status == "offline" {
+		channels = channels.Where("status = ?", gbmodels.ChannelStatusOffline)
+	}
+
+	return channels
+}
+
+func administrativeChannelCounts(c *gin.Context, db *gorm.DB) *gorm.DB {
+	q := db.Model(&gbmodels.GbChannel{}).Scopes(ownerDeptScope(c))
+	if dropped := gbconfig.ChannelTypeFilter(); len(dropped) > 0 {
+		q = q.Where("channel_type NOT IN ?", dropped)
+	}
+	if c.Query("assetKind") == "channel" {
+		q = filterDirectoryChannels(c, q)
+	}
+	return q
 }

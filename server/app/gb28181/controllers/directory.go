@@ -123,9 +123,16 @@ func (dc *DirectoryController) Tree(c *gin.Context) {
 	// ⛔ 必须放在资源过滤之后、增量快照之前：过滤会砍掉节点，快照要按最终顺序算，
 	// 否则前端拿增量时顺序会和上一版对不上，设备上下线后位置不更新。
 	gbdirectory.SortOnlineDevicesFirst(tree)
-	if err = fillDirectoryDeviceChannelCounts(c.Request.Context(), db, tree); err != nil {
+	countsDB := db
+	if view == "administrative" && hasReportedAreas(tree) {
+		countsDB = administrativeChannelCounts(c, db)
+	}
+	if err = fillDirectoryDeviceChannelCounts(c.Request.Context(), countsDB, tree); err != nil {
 		dc.Fail(c, "统计设备通道数失败", err, http.StatusInternalServerError)
 		return
+	}
+	if view == "administrative" {
+		gbdirectory.FinalizeReportedAreas(tree)
 	}
 	if c.Query("sync") == "1" {
 		scope, _ := json.Marshal([]any{deptIDs, view, c.Query("assetKind"), strings.TrimSpace(c.Query("q")), c.Query("status")})
@@ -182,6 +189,15 @@ func mergeDirectoryNodes(base, incoming []gbdirectory.DirectoryNodeVO) []gbdirec
 	}
 	for _, node := range incoming {
 		if i, ok := index[node.Key]; ok {
+			if len(node.Meta) > 0 {
+				if base[i].Meta == nil {
+					base[i].Meta = map[string]string{}
+				}
+				for k, v := range node.Meta {
+					base[i].Meta[k] = v
+				}
+			}
+			base[i].DirectChannels = append(base[i].DirectChannels, node.DirectChannels...)
 			base[i].Count += node.Count
 			base[i].OnlineCount += node.OnlineCount
 			base[i].Children = mergeDirectoryNodes(base[i].Children, node.Children)

@@ -46,21 +46,32 @@ func orderCatalogItems(items []CatalogItem) ([]CatalogItem, map[string]bool) {
 
 // Scope identity recovery to resources reported by this device, not merely a code
 // shared by other devices in the department.
-func sourceCatalogNodes(tx *gorm.DB, sender Sender, code string) *gorm.DB {
-	return tx.Model(&gbmodels.GbCatalogNode{}).
-		Where("owner_dept_id = ? AND code = ? AND source = ?", sender.OwnerDeptID, code, gbmodels.NodeSourceCatalog).
-		Where(`(channel_id IN (SELECT id FROM gb_channel WHERE owner_dept_id = ? AND device_id = ? AND deleted_at IS NULL)
+func sourceCatalogNodes(tx *gorm.DB, sender Sender, it CatalogItem) *gorm.DB {
+	q := tx.Model(&gbmodels.GbCatalogNode{}).
+		Where("owner_dept_id = ? AND code = ? AND source = ?", sender.OwnerDeptID, it.DeviceID, gbmodels.NodeSourceCatalog)
+	legacy := tx.Where(`(channel_id IN (SELECT id FROM gb_channel WHERE owner_dept_id = ? AND device_id = ? AND deleted_at IS NULL)
    OR device_id IN (SELECT id FROM gb_device WHERE owner_dept_id = ? AND device_id = ? AND deleted_at IS NULL)
    OR id IN (SELECT catalog_node_id FROM gb_anomaly_record WHERE owner_dept_id = ? AND source_device_id IN
     (SELECT id FROM gb_device WHERE owner_dept_id = ? AND device_id = ? AND deleted_at IS NULL)))`,
-			sender.OwnerDeptID, sender.SourceDeviceID, sender.OwnerDeptID, sender.SourceDeviceID,
-			sender.OwnerDeptID, sender.OwnerDeptID, sender.SourceDeviceID)
+		sender.OwnerDeptID, sender.SourceDeviceID, sender.OwnerDeptID, sender.SourceDeviceID,
+		sender.OwnerDeptID, sender.OwnerDeptID, sender.SourceDeviceID)
+	// 216 等旧目录没有资源外键，扩展报文优先按来源纠正。仅无来源的历史行按关联恢复。
+	if (it.CatalogType == "0" || it.CatalogType == "1") && sender.SourceDeviceID != "" {
+		return q.Where(tx.Where("source_device_id = ?", sender.SourceDeviceID).Or(legacy.Where("source_device_id = ''")))
+	}
+	return q.Where(legacy)
 }
 
-func classifyCatalogItem(tx *gorm.DB, sender Sender, it CatalogItem, hasChildren, preserveIdentity bool) (Classification, error) {
+func classifyCatalogItem(tx *gorm.DB, sender Sender, it CatalogItem, hasChildren bool) (Classification, error) {
 	cls := Classify(it.DeviceID)
 	// Explicit non-video types retain their meaning, including alarm resources.
 	if !cls.Anomaly && cls.NodeType != gbmodels.NodeTypeChannel {
+		return cls, nil
+	}
+	if it.CatalogType == "1" {
+		// 003 等厂商编码已显式声明视频身份，无需再做异常兜底。
+		cls.NodeType = gbmodels.NodeTypeChannel
+		cls.Anomaly = false
 		return cls, nil
 	}
 	if it.Parental == 1 || (hasChildren && !it.ParentalPresent) {
@@ -72,10 +83,10 @@ func classifyCatalogItem(tx *gorm.DB, sender Sender, it CatalogItem, hasChildren
 	}
 	if !it.ParentalPresent {
 		var existing gbmodels.GbCatalogNode
-		q := sourceCatalogNodes(tx, sender, it.DeviceID)
+		q := sourceCatalogNodes(tx, sender, it)
 		// A sparse UPDATE does not declare a new resource identity. A root remains
 		// a device until an explicit leaf declaration is received.
-		sparse := preserveIdentity && it.Name == "" && it.ParentID == "" && it.BusinessGroupID == "" && it.Manufacturer == "" && it.Model == ""
+		sparse := it.preserveIdentity && (cls.Anomaly || (it.Name == "" && it.ParentID == "" && it.BusinessGroupID == "" && it.Manufacturer == "" && it.Model == ""))
 		if sparse || it.DeviceID == sender.SourceDeviceID {
 			if !sparse {
 				q = q.Where("node_type = ?", gbmodels.NodeTypeDevice)
@@ -86,6 +97,9 @@ func classifyCatalogItem(tx *gorm.DB, sender Sender, it CatalogItem, hasChildren
 			}
 			if result.RowsAffected > 0 {
 				cls.NodeType = existing.NodeType
+				if sparse && !existing.Anomaly {
+					cls.Anomaly = false
+				}
 				return cls, nil
 			}
 		}
@@ -96,12 +110,24 @@ func classifyCatalogItem(tx *gorm.DB, sender Sender, it CatalogItem, hasChildren
 	return cls, nil
 }
 
+// 显式 CatalogType 纠正旧兜底时保留审计记录，但不再标为待处理异常。
+func resolveReportedAnomaly(tx *gorm.DB, node *gbmodels.GbCatalogNode, kind gbmodels.NodeType) error {
+	if !node.Anomaly {
+		return nil
+	}
+	if err := tx.Model(node).Updates(map[string]any{"anomaly": false, "anomaly_reason": "", "raw_code": ""}).Error; err != nil {
+		return err
+	}
+	return tx.Model(&gbmodels.GbAnomalyRecord{}).Where("catalog_node_id = ? AND resolved = ?", node.ID, false).
+		Updates(map[string]any{"resolved": true, "resolved_at": time.Now(), "resolved_action": kind}).Error
+}
+
 // Reclassify a catalog-owned node in place so its children and historical audit
 // records retain their identity. Active or manually mounted channels need to be
 // stopped/unmounted before their video identity can be removed.
 func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Classification, parent *gbmodels.GbCatalogNode) error {
 	var nodes []gbmodels.GbCatalogNode
-	if err := sourceCatalogNodes(tx, sender, it.DeviceID).Where("node_type <> ?", cls.NodeType).Find(&nodes).Error; err != nil {
+	if err := sourceCatalogNodes(tx, sender, it).Where("node_type <> ?", cls.NodeType).Find(&nodes).Error; err != nil {
 		return err
 	}
 	for _, node := range nodes {
@@ -138,8 +164,13 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 			parentID = &parent.ID
 		}
 		var target gbmodels.GbCatalogNode
-		q := sourceCatalogNodes(tx, sender, it.DeviceID).Where("node_type = ? AND id <> ?", cls.NodeType, node.ID)
-		if parentID == nil {
+		q := sourceCatalogNodes(tx, sender, it).Where("node_type = ? AND id <> ?", cls.NodeType, node.ID)
+		if cls.NodeType == gbmodels.NodeTypeReportedArea {
+			// 父节点晚到时可能已有同编码占位，父关系不参与上报目录判重。
+			if err := resolveReportedAnomaly(tx, &node, cls.NodeType); err != nil {
+				return err
+			}
+		} else if parentID == nil {
 			q = q.Where("parent_id IS NULL")
 		} else {
 			q = q.Where("parent_id = ?", *parentID)
@@ -148,7 +179,8 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 		if found.Error != nil {
 			return found.Error
 		}
-		if found.RowsAffected > 0 && node.ChannelID == nil {
+		merge := found.RowsAffected > 0 && (node.ChannelID == nil || cls.NodeType == gbmodels.NodeTypeReportedArea)
+		if merge {
 			var mounts []gbmodels.GbChannelMount
 			if err := tx.Where("owner_dept_id = ? AND parent_node_id = ?", sender.OwnerDeptID, node.ID).Find(&mounts).Error; err != nil {
 				return err
@@ -183,7 +215,7 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 			}
 		}
 		path := BuildPath(parentPath, node.ID)
-		if found.RowsAffected > 0 && node.ChannelID == nil {
+		if merge {
 			path = target.Path
 		}
 		// Empty placeholder paths must not match the whole department.
@@ -199,13 +231,14 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 				}
 			}
 		}
-		if found.RowsAffected > 0 && node.ChannelID == nil {
+		if merge {
 			if err := tx.Delete(&node).Error; err != nil {
 				return err
 			}
 			continue
 		}
-		if err := tx.Model(&node).Updates(map[string]any{"source_device_id": strings.TrimSpace(sender.SourceDeviceID), "node_type": cls.NodeType, "channel_id": nil, "device_id": nil, "parent_id": parentID, "path": path, "depth": DepthFromPath(parentPath)}).Error; err != nil {
+		updates := map[string]any{"source_device_id": strings.TrimSpace(sender.SourceDeviceID), "node_type": cls.NodeType, "channel_id": nil, "device_id": nil, "parent_id": parentID, "path": path, "depth": DepthFromPath(parentPath)}
+		if err := tx.Model(&node).Updates(updates).Error; err != nil {
 			return err
 		}
 	}

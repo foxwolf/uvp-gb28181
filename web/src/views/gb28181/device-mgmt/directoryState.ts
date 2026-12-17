@@ -89,6 +89,11 @@ export function selectDirectory(state: DirectoryState, key: string | null): Dire
   };
 }
 
+// 标准省市县仍是 area，是否包含下级通道由后端标记，不能从树的叶子推断。
+export function isReportedArea(node: DirectoryNode | null): boolean {
+  return node?.type === "reported_area" || node?.meta?.reported === "true";
+}
+
 export function directoryQuery(state: DirectoryState): { directoryView?: DirectoryView; directoryKey?: string } {
   const key = state.selectedKey[state.view];
   if (key) return { directoryView: state.view, directoryKey: key };

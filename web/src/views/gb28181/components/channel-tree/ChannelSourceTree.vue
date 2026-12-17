@@ -41,6 +41,7 @@ import { useDeviceStatusLabel } from "../../useDeviceStatusDict";
 const deviceStatusLabel = useDeviceStatusLabel();
 
 type SourceView = "devices" | "administrative" | "department" | "business" | "favorites";
+type DirectoryView = Exclude<SourceView, "devices" | "favorites">;
 const preferenceKey = "uvp.gb28181.multi-screen-playback.directory-view";
 function readPreference(): SourceView {
   try {
@@ -63,6 +64,9 @@ interface SourceTreeNode {
   key: string;
   name: string;
   kind: SourceNodeKind;
+  directoryView?: DirectoryView;
+  directKey?: string;
+  sourceName?: string;
   depth: number;
   count: number;
   onlineCount: number;
@@ -82,6 +86,7 @@ interface SourceTreeNode {
 
 const props = defineProps<{
   usedChannelIds?: number[];
+  onChannelDrag?: (channel: ChannelVO | null) => void;
   view?: SourceView;
   /**
    * 当前正在查看/播放的通道（主键 id）。
@@ -190,7 +195,8 @@ const filtersOpen = ref(false);
 const hasDeviceFilters = computed(() => Boolean(appliedDeviceKeyword.value || deviceStatusFilter.value));
 let refreshTimer: number | null = null;
 let deviceSearchTimer: number | null = null;
-let refreshInFlight = false;
+let filterVersion = 0;
+let refreshInFlight: number | null = null;
 let unmounted = false;
 /**
  * 刷新按钮的动态效果开关（含 10 秒静默刷新）。
@@ -439,7 +445,7 @@ function displayChannelName(channel: ChannelVO) {
   return channel.name || channel.alias || channel.channelId;
 }
 
-function directoryNode(node: DirectoryNode, depth = node.depth): SourceTreeNode {
+function directoryNode(node: DirectoryNode, directoryView: DirectoryView, depth = node.depth): SourceTreeNode {
   if (node.device) {
     return {
       ...deviceNode(
@@ -455,17 +461,22 @@ function directoryNode(node: DirectoryNode, depth = node.depth): SourceTreeNode 
       key: node.key
     };
   }
-  const staticChildren = (node.children || []).map(child => directoryNode(child, depth + 1));
+  const staticChildren = (node.children || []).map(child => directoryNode(child, directoryView, depth + 1));
+  const administrative = directoryView === "administrative";
+  const directKey = administrative ? node.meta?.directKey : undefined;
   return {
     key: node.key,
     name: node.name,
+    sourceName: administrative ? node.meta?.sourceName : undefined,
     kind: "directory",
+    directoryView,
+    directKey,
     depth,
     count: node.count,
     onlineCount: node.onlineCount,
     children: staticChildren,
     staticChildren,
-    hasChildren: staticChildren.length > 0 || node.count > 0,
+    hasChildren: staticChildren.length > 0 || (administrative ? Boolean(directKey) : node.count > 0),
     expanded: false,
     loaded: false,
     loading: false
@@ -550,7 +561,7 @@ async function loadDeviceList(summaryOnly = false) {
  * ⛔ 不要一边改 `node.children` 一边等网络：展开中的目录/设备只要有一拍子节点
  *    为空（或被清过），Vue 就会先渲染出「展开但下面没东西」的一帧 —— 10 秒一次
  *    刷新在行政区划 / 部门目录这种多级树上看起来就是整棵树反复折叠再展开。
- * ⭐ 折叠着的分支不主动拉网络，保留旧子树；等用户展开时再按需加载。
+ * ⭐ 折叠分支不主动拉网络。行政区划重新展开时按新目录加载，再按旧子树恢复展开路径。
  */
 async function hydrateRefreshedNodes(nextNodes: SourceTreeNode[], previousNodes: SourceTreeNode[]): Promise<SourceTreeNode[]> {
   const previousByKey = new Map(previousNodes.map(node => [node.key, node]));
@@ -569,7 +580,7 @@ async function hydrateRefreshedNodes(nextNodes: SourceTreeNode[], previousNodes:
     }
     if (!node.expanded) {
       node.children = previous.children;
-      node.loaded = previous.loaded;
+      node.loaded = node.directoryView !== "administrative" && previous.loaded;
       result.push(node);
       continue;
     }
@@ -589,9 +600,11 @@ async function hydrateRefreshedNodes(nextNodes: SourceTreeNode[], previousNodes:
         node.loaded = true;
       }
     } catch {
-      // 这一支刷新失败就留着上一批子节点，别把用户正在看的树清掉。
-      node.children = previous.children;
-      node.loaded = previous.loaded;
+      // 直属范围变了就不能回填旧通道。
+      if (node.directKey === previous.directKey) {
+        node.children = previous.children;
+        node.loaded = previous.loaded;
+      }
     }
     result.push(node);
   }
@@ -612,6 +625,7 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
     void loadDeviceList(true).catch(() => undefined);
   }
   if (loaded.value[nextView] && !force) return;
+  const version = filterVersion;
   if (!silent) loading.value = true;
   error.value = "";
   try {
@@ -619,6 +633,7 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
       await loadFavorites();
     } else if (nextView === "devices") {
       const response = await loadDeviceList();
+      if (version !== filterVersion) return;
       const devices = responseList<DeviceVO>(response);
       deviceListTotal.value = response.data?.total || 0;
       const maxPage = Math.max(1, Math.ceil(deviceListTotal.value / devicePageSize));
@@ -628,18 +643,24 @@ async function loadRoot(nextView: SourceView = view.value, force = false, silent
         return;
       }
       const nextNodes = devices.map(device => deviceNode(device, "root", 0));
-      trees.value.devices = await hydrateRefreshedNodes(nextNodes, trees.value.devices);
+      const hydrated = await hydrateRefreshedNodes(nextNodes, trees.value.devices);
+      if (version !== filterVersion) return;
+      trees.value.devices = hydrated;
     } else {
       const directories = responseList<DirectoryNode>(await listDirectoryTree(nextView, resourceFilter()));
-      const nextNodes = directories.map(node => directoryNode(node));
-      trees.value[nextView] = await hydrateRefreshedNodes(nextNodes, trees.value[nextView]);
+      if (version !== filterVersion) return;
+      const nextNodes = directories.map(node => directoryNode(node, nextView));
+      const hydrated = await hydrateRefreshedNodes(nextNodes, trees.value[nextView]);
+      if (version !== filterVersion) return;
+      trees.value[nextView] = hydrated;
     }
     loaded.value[nextView] = true;
   } catch (reason: any) {
+    if (version !== filterVersion) return;
     error.value = reason?.message || "设备树加载失败";
     if (!loaded.value[nextView]) trees.value[nextView] = [];
   } finally {
-    if (!silent) loading.value = false;
+    if (!silent && version === filterVersion) loading.value = false;
   }
 }
 
@@ -657,10 +678,24 @@ async function fetchNodeChildren(node: SourceTreeNode): Promise<SourceTreeNode[]
     return channels.map(channel => channelNode(channel, node.key, node.depth + 1));
   }
   if (node.kind === "directory") {
-    if (view.value !== "business") {
-      // New directory projections already contain their directly assigned devices.
-      return node.staticChildren;
+    if (node.directoryView === "administrative" && node.directKey) {
+      const params = {
+        directoryView: node.directoryView,
+        directoryKey: node.directKey,
+        ...resourceFilter(),
+        pageSize: 200
+      } as const;
+      const children = [...node.staticChildren];
+      for (let page = 1; ; page++) {
+        const response = await listChannels({ ...params, page });
+        const channels = responseList<ChannelVO>(response);
+        children.push(...channels.map(channel => channelNode(channel, node.key, node.depth + 1)));
+        const { total, pageSize } = response.data;
+        if (!channels.length || !total || page * (pageSize || params.pageSize) >= total) break;
+      }
+      return children;
     }
+    if (node.directoryView !== "business") return node.staticChildren;
     const channels = responseList<ChannelVO>(
       await listChannels({
         directoryView: "business",
@@ -677,28 +712,36 @@ async function fetchNodeChildren(node: SourceTreeNode): Promise<SourceTreeNode[]
 
 async function loadNodeChildren(node: SourceTreeNode) {
   if (!canViewDevices.value || node.loaded || node.loading || !node.hasChildren) return;
+  const version = filterVersion;
   node.loading = true;
   error.value = "";
   try {
     const children = await fetchNodeChildren(node);
-    if (children) node.children = children;
+    if (children) {
+      node.children =
+        node.directoryView === "administrative" && node.children !== node.staticChildren
+          ? await hydrateRefreshedNodes(children, node.children)
+          : children;
+    }
     node.loaded = true;
   } catch (reason: any) {
-    error.value = reason?.message || "设备树节点加载失败";
+    if (version === filterVersion) error.value = reason?.message || "设备树节点加载失败";
   } finally {
     node.loading = false;
   }
 }
 
 async function toggle(node: SourceTreeNode) {
-  if (!node.hasChildren) return;
+  if (!node.hasChildren || node.loading) return;
+  const version = filterVersion;
   const key = node.key;
   if (!node.expanded) await loadNodeChildren(node);
+  if (version !== filterVersion) return;
   // 拉子节点期间树可能被静默刷新重建过 ⇒ 按 key 取回当前对象再翻状态，
   // 否则这次点击会落在一个已经不在渲染树里的旧对象上，看起来就是「点了没反应」。
   const fresh = findNodeByKey(currentTree.value, key);
   if (!fresh || !fresh.hasChildren) return;
-  if (!fresh.loaded) await loadNodeChildren(fresh);
+  if (fresh !== node && !fresh.loaded) await loadNodeChildren(fresh);
   fresh.expanded = !fresh.expanded;
 }
 
@@ -799,6 +842,7 @@ async function changeDeviceStatus(status: "" | "online" | "offline") {
 }
 
 function invalidateResourceViews() {
+  filterVersion++;
   deviceTotalsRequest++;
   deviceOnlineTotal.value = undefined;
   deviceOfflineTotal.value = undefined;
@@ -810,19 +854,20 @@ function invalidateResourceViews() {
 
 async function refresh(silent = false) {
   if (view.value === "favorites" ? !canManageFavorites.value : !canViewDevices.value) return;
-  if (refreshInFlight) {
+  const version = filterVersion;
+  if (refreshInFlight === version) {
     if (!silent) {
       refreshVisibleUntil = Math.max(refreshVisibleUntil, Date.now() + REFRESH_MIN_SPIN_MS);
       refreshing.value = true;
     }
     return;
   }
-  refreshInFlight = true;
+  refreshInFlight = version;
   beginRefreshSpin(REFRESH_MIN_SPIN_MS);
   try {
     await loadRoot(view.value, true, silent);
   } finally {
-    refreshInFlight = false;
+    if (refreshInFlight === version) refreshInFlight = null;
     endRefreshSpin();
   }
 }
@@ -1162,7 +1207,16 @@ defineExpose({ openFavoriteDialogForChannels });
             >
               <ChevronRight :size="12" />
             </button>
-            <button class="tree-node" type="button" :disabled="!channelSelectable(node)" @click="choose(node)">
+            <button
+              class="tree-node"
+              type="button"
+              :title="node.sourceName ? `来源：${node.sourceName}` : undefined"
+              :disabled="!channelSelectable(node)"
+              :draggable="Boolean(onChannelDrag && node.channel && channelSelectable(node))"
+              @dragstart="node.channel && channelSelectable(node) && onChannelDrag?.(node.channel)"
+              @dragend="onChannelDrag?.(null)"
+              @click="choose(node)"
+            >
               <component :is="nodeIcon(node)" :size="13" aria-hidden="true" />
               <span class="node-name">{{ node.name }}</span>
               <span v-if="node.kind === 'directory' || node.kind === 'favorite-group'" class="node-status">{{

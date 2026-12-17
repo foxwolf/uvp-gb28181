@@ -72,6 +72,7 @@ type CatalogInfo struct {
 // CatalogItem Catalog 应答里的单个通道项
 type CatalogItem struct {
 	DeviceID     string `xml:"DeviceID"`
+	CatalogType  string `xml:"CatalogType,omitempty"`
 	Name         string `xml:"Name"`
 	Manufacturer string `xml:"Manufacturer"`
 	Model        string `xml:"Model"`
@@ -131,6 +132,7 @@ func (it *CatalogItem) UnmarshalXML(d *xml.Decoder, start xml.StartElement) erro
 //
 // normalize 是幂等的,可安全重复调用。
 func (it *CatalogItem) normalize() {
+	it.CatalogType = strings.TrimSpace(it.CatalogType)
 	info := it.Info
 	if info == nil {
 		it.PTZType = it.PTZTypeAtItem

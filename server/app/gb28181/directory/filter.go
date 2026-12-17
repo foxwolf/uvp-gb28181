@@ -15,6 +15,7 @@ const (
 	FilterNationalArea    FilterKind = "national_area"
 	FilterNationalUnknown FilterKind = "national_unknown"
 	FilterNationalCatalog FilterKind = "national_catalog"
+	FilterReportedArea    FilterKind = "reported_area"
 	FilterBusinessCatalog FilterKind = "business_catalog"
 	FilterBusinessDevice  FilterKind = "business_device"
 	// FilterDevice 是「把某台设备选成筛选范围」。目录树里设备是叶子、不是目录容器，
@@ -61,6 +62,18 @@ func ParseFilter(view, key, legacyNodeID string) (*Filter, error) {
 		return nil, ErrDirectoryFilterInvalid
 	}
 	f := &Filter{View: view, Key: key}
+	if part, ok := strings.CutPrefix(key, "administrative:"); view == "administrative" && ok {
+		part, direct := strings.CutPrefix(part, "direct:")
+		kind, code, _ := strings.Cut(part, ":")
+		if kind == "catalog" || kind == "unassigned" || (direct && kind == "area") {
+			id, err := strconv.ParseUint(code, 10, 64)
+			if err != nil || id == 0 || (kind == "area" && len(code) != 6) {
+				return nil, ErrDirectoryFilterInvalid
+			}
+			f.Kind, f.NodeID = FilterReportedArea, uint(id)
+			return f, nil
+		}
+	}
 	switch {
 	case (view == "national" || view == "administrative") && (key == "national:unknown" || key == "administrative:unknown"):
 		f.Kind = FilterNationalUnknown

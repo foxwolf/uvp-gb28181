@@ -163,7 +163,8 @@ func isNegativeChannelStatusEvent(event string) bool {
 func catalogItemFromMANSCDP(item manscdp.CatalogItem) catalog.CatalogItem {
 	info := item.InfoOrEmpty()
 	return catalog.CatalogItem{
-		DeviceID: item.DeviceID, Name: item.Name, Manufacturer: item.Manufacturer,
+		CatalogType: item.CatalogType,
+		DeviceID:    item.DeviceID, Name: item.Name, Manufacturer: item.Manufacturer,
 		Model: item.Model, Owner: item.Owner, CivilCode: item.CivilCode,
 		ParentID: item.ParentID, BusinessGroupID: item.BusinessGroupID,
 		Parental: item.Parental, PTZType: item.PTZType, Longitude: item.Longitude,

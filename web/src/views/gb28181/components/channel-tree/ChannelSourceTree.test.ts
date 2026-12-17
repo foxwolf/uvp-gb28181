@@ -52,6 +52,22 @@ const channel = {
   audioEnabled: false
 };
 
+const area = {
+  key: "administrative:area:370100",
+  type: "area",
+  name: "济南市",
+  depth: 0,
+  count: 3,
+  onlineCount: 2
+};
+const catalog = {
+  ...area,
+  key: "administrative:catalog:123",
+  type: "reported_area",
+  name: "东区",
+  meta: { sourceName: "一号平台", reported: "true", directKey: "administrative:direct:catalog:123" }
+};
+
 function mountTree(extraProps: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
   return mount(ChannelSourceTree, {
     props: { usedChannelIds: [], view: "devices", ...extraProps },
@@ -739,6 +755,171 @@ describe("ChannelSourceTree", () => {
     await flushPromises();
 
     expect(api.listDevices).toHaveBeenLastCalledWith({ q: "摄像机", status: "offline", page: 1, pageSize: 50 });
+    wrapper.unmount();
+  });
+
+  it("loads every filtered direct page next to static directories and keeps channel selection", async () => {
+    const child = { ...catalog, key: "administrative:catalog:43", name: "园区（二号平台）", meta: { sourceName: "二号平台" } };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [{ ...catalog, children: [child] }] } });
+    const second = { ...channel, id: 12, channelId: "channel-12", name: "东门二号" };
+    api.listChannels
+      .mockResolvedValueOnce({ code: 0, data: { list: [channel], total: 2, pageSize: 1 } })
+      .mockResolvedValueOnce({ code: 0, data: { list: [second], total: 2, pageSize: 1 } });
+    const wrapper = mountTree({ view: "administrative", usedChannelIds: [11] });
+    await flushPromises();
+    await wrapper.get("[data-test=device-filter-toggle]").trigger("click");
+    await wrapper.get("[data-test=device-status-online]").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-test=device-search]").setValue("东门");
+    await wrapper.get("[data-test=device-search]").trigger("keydown.enter");
+    await flushPromises();
+    expect(api.listChannels).not.toHaveBeenCalled();
+    await wrapper.get(".tree-node").trigger("click");
+    await flushPromises();
+
+    expect(api.listChannels.mock.calls.map(([params]) => params)).toEqual(
+      [1, 2].map(page =>
+        expect.objectContaining({
+          directoryView: "administrative",
+          directoryKey: catalog.meta.directKey,
+          status: "online",
+          q: "东门",
+          page
+        })
+      )
+    );
+    expect(wrapper.findAll(".tree-row").map(row => row.attributes("data-node-key"))).toEqual([
+      catalog.key,
+      child.key,
+      `${catalog.key}:channel:11`,
+      `${catalog.key}:channel:12`
+    ]);
+    expect(wrapper.findAll(".node-name").map(node => node.text())).toEqual(["东区", "园区（二号平台）", "东门", "东门二号"]);
+    expect(wrapper.get(".tree-node").attributes("title")).toContain("一号平台");
+    expect(wrapper.get(`[data-node-key="${catalog.key}:channel:11"] .tree-node`).attributes("disabled")).toBeDefined();
+    await wrapper.get(`[data-node-key="${catalog.key}:channel:12"] .tree-node`).trigger("click");
+    expect(wrapper.emitted("select")).toEqual([[second]]);
+    wrapper.unmount();
+  });
+
+  it("uses only directKey for standard areas and preserves embedded devices under a directory without one", async () => {
+    const embedded = { ...area, key: "administrative:device:1", type: "device", device: device(1, "device-1", "一号设备") };
+    const child = { ...catalog, meta: { reported: "true" }, children: [embedded] };
+    const root = { ...area, meta: { reported: "true", directKey: "opaque:city" }, children: [child] };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [root] } });
+    const wrapper = mountTree({ view: "administrative" });
+    await flushPromises();
+    for (const key of [area.key, catalog.key, embedded.key]) {
+      await wrapper.get(`[data-node-key="${key}"] .twist-button`).trigger("click");
+      await flushPromises();
+    }
+    expect(api.listChannels.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({ directoryView: "administrative", directoryKey: "opaque:city" }),
+      expect.objectContaining({ deviceId: "device-1" })
+    ]);
+    expect(wrapper.find(`[data-node-key="${embedded.key}:channel:11"]`).exists()).toBe(true);
+    await wrapper.get(".twist-button").trigger("click");
+    await wrapper.get(".tree-refresh").trigger("click");
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    await wrapper.get(".twist-button").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(`[data-node-key="${embedded.key}:channel:11"]`).exists()).toBe(true);
+    expect(wrapper.get(".node-name").text()).toBe("济南市");
+    expect(wrapper.get(`[data-node-key="${catalog.key}"] .node-name`).text()).toBe("东区");
+    wrapper.unmount();
+  });
+
+  it("refreshes expanded direct channels atomically and discards a collapsed branch's obsolete directKey", async () => {
+    vi.useFakeTimers();
+    const root = { ...area, children: [catalog] };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [root] } });
+    const wrapper = mountTree({ view: "administrative" });
+    await flushPromises();
+    const toggle = async (key: string) => {
+      await wrapper.get(`[data-node-key="${key}"] .twist-button`).trigger("click");
+      await flushPromises();
+    };
+    await toggle(area.key);
+    await toggle(catalog.key);
+    expect(wrapper.text()).toContain("东门");
+    api.listChannels.mockResolvedValue({ code: 0, data: { list: [{ ...channel, name: "新东门" }] } });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+    expect(wrapper.get(`[data-node-key="${catalog.key}:channel:11"]`).text()).toContain("新东门");
+    await toggle(area.key);
+    const next = {
+      ...catalog,
+      meta: { reported: "true" },
+      children: [{ ...area, key: "administrative:area:370102", name: "历下区" }]
+    };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [{ ...area, children: [next] }] } });
+    await wrapper.get(".tree-refresh").trigger("click");
+    await flushPromises();
+    await toggle(area.key);
+    expect(wrapper.text()).toContain("历下区");
+    expect(wrapper.text()).not.toContain("东门");
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("keeps a new search when an earlier direct-channel refresh finishes late", async () => {
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [catalog] } });
+    const wrapper = mountTree({ view: "administrative" });
+    await flushPromises();
+    await wrapper.get(".tree-node").trigger("click");
+    await flushPromises();
+    let release!: (value: unknown) => void;
+    api.listChannels.mockImplementationOnce(() => new Promise(resolve => (release = resolve)));
+    await wrapper.get(".tree-refresh").trigger("click");
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [area] } });
+    await wrapper.get("[data-test=device-search]").setValue("济南");
+    await wrapper.get("[data-test=device-search]").trigger("keydown.enter");
+    await flushPromises();
+    expect(wrapper.text()).toContain("济南市");
+    release({ code: 0, data: { list: [channel] } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("济南市");
+    expect(wrapper.text()).not.toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("keeps static children on a failed second page and only retries on demand", async () => {
+    const root = { ...catalog, children: [area] };
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [root] } });
+    api.listChannels
+      .mockResolvedValueOnce({ code: 0, data: { list: [channel], total: 2, pageSize: 1 } })
+      .mockRejectedValueOnce(new Error("第二页获取失败"));
+    const wrapper = mountTree({ view: "administrative" });
+    await flushPromises();
+    await wrapper.get(".tree-node").trigger("click");
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(2);
+    expect(wrapper.get("[role=alert]").text()).toContain("第二页获取失败");
+    expect(wrapper.text()).toContain("济南市");
+    expect(wrapper.text()).not.toContain("东门");
+    await wrapper.get("[role=alert] button").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("does not expand the same directory in new search results for a stale click", async () => {
+    api.listDirectoryTree.mockResolvedValue({ code: 0, data: { list: [catalog] } });
+    let release!: (value: unknown) => void;
+    api.listChannels.mockImplementationOnce(() => new Promise(resolve => (release = resolve)));
+    const wrapper = mountTree({ view: "administrative" });
+    await flushPromises();
+    await wrapper.get(".tree-node").trigger("click");
+    await wrapper.get("[data-test=device-search]").setValue("南门");
+    await wrapper.get("[data-test=device-search]").trigger("keydown.enter");
+    await flushPromises();
+    release({ code: 0, data: { list: [channel] } });
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalledTimes(1);
+    expect(wrapper.get(".tree-row").attributes("aria-expanded")).toBe("false");
     wrapper.unmount();
   });
 

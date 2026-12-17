@@ -18,6 +18,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/civilcode"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 )
@@ -153,7 +154,27 @@ func buildCascadeCatalogSnapshotWithDB(ctx context.Context, db *gorm.DB, store *
 		if err = db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select("id,status,status_event,manufacturer,model,owner,civil_code,ptz_type").Where("id IN ? AND deleted_at IS NULL", channelIDs).Find(&channels).Error; err != nil {
 			return catalog.Snapshot{}, err
 		}
+		// 下级的扩展目录编码只在本地展示。向上级仍使用入库时解析的标准区划。
+		var extended []uint64
+		for _, ch := range channels {
+			if ch.CivilCode != "" && len(ch.CivilCode) != 6 {
+				extended = append(extended, ch.ID)
+			}
+		}
+		standard := map[uint64]string{}
+		if len(extended) > 0 {
+			var nodes []gbmodels.GbCatalogNode
+			if err := db.WithContext(ctx).Select("channel_id,civil_code").Where("channel_id IN ? AND source = ? AND node_type = ? AND civil_code <> ''", extended, gbmodels.NodeSourceCatalog, gbmodels.NodeTypeChannel).Find(&nodes).Error; err != nil {
+				return catalog.Snapshot{}, err
+			}
+			for _, n := range nodes {
+				standard[uint64(*n.ChannelID)] = n.CivilCode
+			}
+		}
 		for _, r := range channels {
+			if code := standard[r.ID]; code != "" {
+				r.CivilCode = code
+			}
 			facts.ChannelOnline[r.ID] = r.Status == 1
 			switch r.StatusEvent {
 			case "VLOST":
