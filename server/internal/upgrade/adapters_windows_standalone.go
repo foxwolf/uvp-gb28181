@@ -347,7 +347,9 @@ func (a *WindowsStandaloneAdapter) Activate(ctx context.Context, record TaskReco
 	if _, err := stageHelperImage(packageRoot, a.Layout.Root, HelperWindowsImage); err != nil {
 		return err
 	}
-	if err := syncTree(a.Layout.Root); err != nil {
+	// 解包、写回证书和旁挂助手时已同步文件。这里只同步重命名所在的目录，
+	// 不能递归打开仍在服务的 run/updater.sock 或其他运行时文件。
+	if err := syncDirectory(a.Layout.Root); err != nil {
 		return fmt.Errorf("sync activated installation: %w", err)
 	}
 	return nil
@@ -409,6 +411,9 @@ func (a *WindowsStandaloneAdapter) Rollback(ctx context.Context, record TaskReco
 	if err := a.runControl(ctx, standaloneUpgradeStopAction(a.Layout)); err != nil {
 		return err
 	}
+	if _, err := a.programSnapshot(record); err != nil {
+		return err
+	}
 	if err := restoreRollbackDatabase(ctx, a.Layout, record); err != nil {
 		return err
 	}
@@ -426,12 +431,31 @@ func (a *WindowsStandaloneAdapter) Rollback(ctx context.Context, record TaskReco
 	return validateRollbackRuntime(ctx, a.Layout, record, a.Probe)
 }
 
-func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) error {
+// 旧助手使用重命名还原程序，失败后快照可能已被搬空。必须在恢复数据库或
+// 删除现场文件前拒绝这样的快照，不能把缺失的旧文件当作新版新增文件。
+func (a *WindowsStandaloneAdapter) programSnapshot(record TaskRecord) (string, error) {
 	backupRoot, err := a.backupRoot(record)
+	if err != nil {
+		return "", err
+	}
+	snapshot := filepath.Join(backupRoot, "program")
+	for _, name := range []string{"version.json", filepath.Join("bin", serverBinaryFile)} {
+		info, err := os.Lstat(filepath.Join(snapshot, name))
+		if err != nil {
+			return "", fmt.Errorf("incomplete program snapshot: %w", err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return "", fmt.Errorf("invalid program snapshot entry %q", name)
+		}
+	}
+	return snapshot, nil
+}
+
+func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) error {
+	snapshot, err := a.programSnapshot(record)
 	if err != nil {
 		return err
 	}
-	snapshot := filepath.Join(backupRoot, "program")
 	items, err := os.ReadDir(snapshot)
 	if err != nil {
 		return fmt.Errorf("read program snapshot: %w", err)
@@ -447,6 +471,13 @@ func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) err
 	}
 	for _, item := range items {
 		name := item.Name()
+		if name == windowsResourceDir {
+			// 旧助手不备份 resource。仅在有快照时按条目恢复，保留用户上传。
+			if err := restoreWindowsResource(a.Layout.Root, snapshot); err != nil {
+				return err
+			}
+			continue
+		}
 		target := filepath.Join(a.Layout.Root, name)
 		if !isWithin(a.Layout.Root, target) {
 			return fmt.Errorf("snapshot entry %q escapes installation root", name)
@@ -455,8 +486,6 @@ func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) err
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
 	}
-	if err := restoreWindowsResource(a.Layout.Root, snapshot); err != nil {
-		return err
-	}
-	return syncTree(a.Layout.Root)
+	// 快照文件在备份时已同步，恢复只做重命名，与激活使用相同的同步边界。
+	return syncDirectory(a.Layout.Root)
 }

@@ -59,7 +59,6 @@ func TestStandaloneActivatePreservesOperatorZLMConfig(t *testing.T) {
 	writeZLMUpgradeTar(t, artifact, shippedINI)
 	a := &StandaloneAdapter{
 		Layout: RegisteredLayout{Root: root, Control: filepath.Join(root, "ctl")},
-		Runner: &fakeCommandRunner{},
 	}
 	record := TaskRecord{TaskID: strings.Repeat("c", 32), StagingPath: artifact}
 	if err := a.Activate(context.Background(), record); err != nil {
