@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/sdp"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 )
@@ -131,4 +132,53 @@ func TestPrepareBroadcastInviteFallsBackToSessionSSRCWhenOfferMissingSSRC(t *tes
 	stored, err := repo.FindBySession(ctx, session.SessionID)
 	require.NoError(t, err)
 	require.Equal(t, session.SSRC, stored.SSRC)
+}
+
+// 设备在 NAT 后面时，SDP c= 仍写自己的局域网地址（现场抓包 192.168.1.80），
+// 平台往这个地址发 UDP RTP 必然不可达。UDP/TCP 主动发流应改用 INVITE 的实际
+// 来源公网 IP，端口仍用 SDP 声明的媒体端口；局域网直连（来源也是私网）时保持原样。
+func TestPrepareBroadcastInviteUDPSendsToPeerPublicIPWhenOfferAddressIsPrivate(t *testing.T) {
+	ctx := context.Background()
+	base := &fakeActivationMedia{info: pcmaTalkInfo(), localPort: 31000}
+	service, repo, session, _, _ := newBroadcastActivationService(t, base)
+	media := &recordingBroadcastMedia{fakeActivationMedia: base}
+	service.activation.deps.ClientFor = func(*node.Node) TalkMediaClient { return media }
+	service.activation.deps.Platform.ServerID = "37010000002000000001"
+	require.NoError(t, repo.db.Model(&models.GbTalkSession{}).Where("session_id = ?", session.SessionID).
+		Updates(map[string]any{
+			"device_id": "35020000001110000001", "target_id": "35020000001320000001",
+		}).Error)
+	offer := "v=0\r\no=35020000001110000001 0 0 IN IP4 192.168.1.80\r\ns=Play\r\n" +
+		"i=VCam BroadCast Session\r\nc=IN IP4 192.168.1.80\r\nt=0 0\r\n" +
+		"m=audio 10008 RTP/AVP 8 96\r\na=recvonly\r\n" +
+		"a=rtpmap:8 PCMA/8000/1\r\na=rtpmap:96 PS/90000\r\n" +
+		"a=y:0271963231\r\na=f:v/0/0/0/0/0a/1/8/1\r\n" +
+		"y=0271963231\r\nf=v/0/0/0/0/0a/1/8/1\r\n"
+	invite := BroadcastInvite{
+		PeerID: "35020000001110000001", TargetID: "35020000001320000001",
+		CallID: "dahua-udp-nat", CSeq: 1, SDP: offer, PeerIP: "211.97.132.202",
+	}
+	prepared, err := service.PrepareBroadcastInvite(ctx, invite)
+	require.NoError(t, err)
+	require.Contains(t, prepared.AnswerSDP, "m=audio 31000 RTP/AVP 8\r\n")
+	require.Contains(t, prepared.AnswerSDP, "a=sendonly\r\n")
+	require.Contains(t, prepared.AnswerSDP, "y=0271963231\r\n")
+	require.NotContains(t, prepared.AnswerSDP, "a=setup:")
+	require.Equal(t, "211.97.132.202", media.request.RemoteIP)
+	require.Equal(t, 10008, media.request.RemotePort)
+	require.True(t, media.request.IsUDP)
+	stored, err := repo.FindBySession(ctx, session.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "211.97.132.202", stored.RemoteMediaIP)
+	require.Equal(t, 10008, stored.RemoteMediaPort)
+}
+
+func TestBroadcastMediaRemoteIP(t *testing.T) {
+	udp := sdp.BroadcastMedia{RemoteIP: "192.168.1.80", SenderMode: sdp.BroadcastSenderUDP}
+	require.Equal(t, "211.97.132.202", broadcastMediaRemoteIP(udp, "211.97.132.202"), "私网 c= + 公网来源 → 用来源地址")
+	require.Equal(t, "192.168.1.80", broadcastMediaRemoteIP(udp, "192.168.1.90"), "局域网直连保持 SDP 地址")
+	require.Equal(t, "192.168.1.80", broadcastMediaRemoteIP(udp, ""), "没有来源地址时保持 SDP 地址")
+	require.Equal(t, "203.0.113.9", broadcastMediaRemoteIP(sdp.BroadcastMedia{RemoteIP: "203.0.113.9", SenderMode: sdp.BroadcastSenderUDP}, "211.97.132.202"), "SDP 已是公网地址时不覆盖")
+	require.Equal(t, "192.168.1.80", broadcastMediaRemoteIP(sdp.BroadcastMedia{RemoteIP: "192.168.1.80", SenderMode: sdp.BroadcastSenderTCPPassive}, "211.97.132.202"), "TCP 被动由设备连入，不改远端地址")
+	require.Equal(t, "211.97.132.202", broadcastMediaRemoteIP(sdp.BroadcastMedia{RemoteIP: "192.168.1.80", SenderMode: sdp.BroadcastSenderTCPActive}, "211.97.132.202"), "TCP 主动也改用可达来源地址")
 }

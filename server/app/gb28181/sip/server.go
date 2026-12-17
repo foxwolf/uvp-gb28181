@@ -582,8 +582,16 @@ func (s *Server) handleBroadcastInvite(req *siplib.Request, tx siplib.ServerTran
 	if req.CSeq() != nil {
 		cseq = uint(req.CSeq().SeqNo)
 	}
+	peerIP := ""
+	if source := strings.TrimSpace(req.Source()); source != "" {
+		if host, _, splitErr := net.SplitHostPort(source); splitErr == nil {
+			peerIP = strings.Trim(host, "[]")
+		} else {
+			peerIP = strings.Trim(source, "[]")
+		}
+	}
 	prepared, prepareErr := s.broadcastProcessor.PrepareBroadcastInvite(context.Background(), handler.BroadcastInviteRequest{
-		PeerID: peerID, TargetID: targetID, CallID: callID, CSeq: cseq, SDP: string(req.Body()),
+		PeerID: peerID, TargetID: targetID, CallID: callID, CSeq: cseq, SDP: string(req.Body()), PeerIP: peerIP,
 	})
 	if prepareErr != nil {
 		status := siplib.StatusNotAcceptableHere

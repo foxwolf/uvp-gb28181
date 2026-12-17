@@ -23,6 +23,9 @@ type BroadcastInvite struct {
 	CallID   string
 	CSeq     uint
 	SDP      string
+	// PeerIP 是 INVITE 的实际来源地址（NAT 后的公网 IP），用于把设备 SDP 里
+	// 的私网 c= 地址替换成可达地址。
+	PeerIP string
 }
 
 type PreparedBroadcastInvite struct {
@@ -169,6 +172,10 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 	if err != nil {
 		return PreparedBroadcastInvite{}, &BroadcastSIPError{Status: 488, Reason: err.Error()}
 	}
+	// 设备在 SDP c= 里通常填自己的局域网地址（如 192.168.1.80）；跨 NAT 时平台
+	// 直接往私网地址发 RTP 必然不可达。UDP / TCP 主动发流的目的地址改用 INVITE
+	// 的实际来源公网 IP，端口仍用 SDP 里声明的媒体端口。
+	remoteIP := broadcastMediaRemoteIP(media, invite.PeerIP)
 	// 平台只能发会话配置的那一种编码（ZLM 按 PT 打包、不转码），所以设备
 	// offer 里必须真的包含它；否则回 488 并在 reason 里写清楚差在哪，
 	// 现场照着改设备编码即可，不用再猜「为什么没声音」。
@@ -220,7 +227,7 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 		}
 		localPort = result.LocalPort
 	} else {
-		result, startErr := broadcastClient.StartBroadcastSendRtp(ctx, zlm.BroadcastSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, SSRC: ssrc, RemoteIP: media.RemoteIP, RemotePort: media.RemotePort, IsUDP: media.SenderMode == sdp.BroadcastSenderUDP, PayloadType: &pt})
+		result, startErr := broadcastClient.StartBroadcastSendRtp(ctx, zlm.BroadcastSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, SSRC: ssrc, RemoteIP: remoteIP, RemotePort: media.RemotePort, IsUDP: media.SenderMode == sdp.BroadcastSenderUDP, PayloadType: &pt})
 		if startErr != nil {
 			return PreparedBroadcastInvite{}, s.failActivation(ctx, session, client, "", false, startErr)
 		}
@@ -257,7 +264,7 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 	phase := models.TalkSignalPhaseWaitingAck
 	transport := strings.ToLower(media.Transport)
 	senderMode := string(media.SenderMode)
-	changed, err := s.repo.UpdateBroadcastFacts(ctx, session.SessionID, BroadcastFactsPatch{SignalPhase: &phase, RemoteMediaIP: &media.RemoteIP, RemotePort: &media.RemotePort, Transport: &transport, SenderMode: &senderMode, LocalPort: &localPort, SSRC: &ssrc})
+	changed, err := s.repo.UpdateBroadcastFacts(ctx, session.SessionID, BroadcastFactsPatch{SignalPhase: &phase, RemoteMediaIP: &remoteIP, RemotePort: &media.RemotePort, Transport: &transport, SenderMode: &senderMode, LocalPort: &localPort, SSRC: &ssrc})
 	if err != nil {
 		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 		return PreparedBroadcastInvite{}, err
@@ -299,6 +306,39 @@ func isValidBroadcastSSRC(value string) bool {
 	}
 	parsed, err := strconv.ParseUint(value, 10, 32)
 	return err == nil && parsed > 0
+}
+
+// broadcastMediaRemoteIP 决定平台往哪里发广播媒体。设备 SDP 的 c= 常常是它
+// 自己的私网地址，而设备在公网/NAT 后面时只有 INVITE 来源地址可达；仅当
+// SDP 地址是私网/不可路由且来源地址是公网单播时替换，避免误伤局域网直连。
+func broadcastMediaRemoteIP(media sdp.BroadcastMedia, peerIP string) string {
+	remote := strings.TrimSpace(media.RemoteIP)
+	if media.SenderMode != sdp.BroadcastSenderUDP && media.SenderMode != sdp.BroadcastSenderTCPActive {
+		return remote
+	}
+	peer := strings.TrimSpace(peerIP)
+	if remote == "" || peer == "" {
+		return remote
+	}
+	remoteAddr := net.ParseIP(remote)
+	peerAddr := net.ParseIP(peer)
+	if remoteAddr == nil || peerAddr == nil || peerAddr.To4() == nil {
+		return remote
+	}
+	if !isRoutablePublicIP(peerAddr) {
+		return remote
+	}
+	if !isRoutablePublicIP(remoteAddr) {
+		return peerAddr.String()
+	}
+	return remote
+}
+
+func isRoutablePublicIP(ip net.IP) bool {
+	if ip == nil || ip.To4() == nil {
+		return false
+	}
+	return !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast()
 }
 
 func (s *Service) broadcastLocalIP(nodeID int64) string {

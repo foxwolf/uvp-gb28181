@@ -1851,7 +1851,7 @@ type broadcastSIPAdapter struct{ service *gbtalk.Service }
 
 func (a broadcastSIPAdapter) PrepareBroadcastInvite(ctx context.Context, request gbhandler.BroadcastInviteRequest) (gbhandler.BroadcastInviteResponse, error) {
 	prepared, err := a.service.PrepareBroadcastInvite(ctx, gbtalk.BroadcastInvite{
-		PeerID: request.PeerID, TargetID: request.TargetID, CallID: request.CallID, CSeq: request.CSeq, SDP: request.SDP,
+		PeerID: request.PeerID, TargetID: request.TargetID, CallID: request.CallID, CSeq: request.CSeq, SDP: request.SDP, PeerIP: request.PeerIP,
 	})
 	return gbhandler.BroadcastInviteResponse{SessionID: prepared.SessionID, AnswerSDP: prepared.AnswerSDP}, err
 }
