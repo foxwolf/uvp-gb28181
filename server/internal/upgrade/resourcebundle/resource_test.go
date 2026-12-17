@@ -281,3 +281,98 @@ func TestSyncFromCandidateWithoutCandidateDirIsNoop(t *testing.T) {
 		t.Fatal("expected no sync without candidates")
 	}
 }
+
+// 现场真实形态：Activate 会把候选包顶层的 version.json 搬进安装根（旧助手又跳过
+// resource），候选目录里只剩 resource；只能靠 updater-state/tasks.json 的任务记录
+// （version + build_id）把候选包和当前安装版本对应起来。
+func TestSyncFromCandidateUsesTaskRecordAfterActivation(t *testing.T) {
+	live := t.TempDir()
+	writeIdentityFile(t, live, "1.2.6", "1.2.6-d9eb5cc7")
+	writeFile(t, live, "resource/public/index.html", "old-index")
+	writeFile(t, live, "resource/public/static/js/old.js", "old-app")
+	writeFile(t, live, "resource/public/uploads/seed/admin.png", "old-seed")
+	writeFile(t, live, "resource/public/uploads/snapshots/user.png", "user-data")
+
+	state := filepath.Join(live, "updater-state")
+	candidate := filepath.Join(state, "candidate", "task-new", "uvp-gb28181")
+	if err := os.MkdirAll(candidate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// version.json 在 Activate 时已被搬走，候选目录里没有它。
+	writeFile(t, candidate, "resource/public/index.html", "new-index")
+	writeFile(t, candidate, "resource/public/static/js/new.js", "new-app")
+	writeFile(t, candidate, "resource/public/uploads/seed/admin.png", "new-seed")
+
+	// 另一个旧任务的候选包（版本不同）不能被误用。
+	oldCandidate := filepath.Join(state, "candidate", "task-old", "uvp-gb28181")
+	if err := os.MkdirAll(oldCandidate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, oldCandidate, "resource/public/index.html", "stale-index")
+	writeFile(t, oldCandidate, "resource/public/upload-old-only.txt", "stale-only")
+
+	tasks := `[
+	  {"task_id":"task-old","version":"1.2.5","build_id":"1.2.5-768ae586","phase":"rolled_back","updated_at":"2026-12-17T05:00:00Z"},
+	  {"task_id":"task-new","version":"1.2.6","build_id":"1.2.6-d9eb5cc7","phase":"succeeded","updated_at":"2026-12-17T06:15:00Z"}
+	]`
+	if err := os.WriteFile(filepath.Join(state, "tasks.json"), []byte(tasks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	synced, err := SyncFromCandidate(live, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !synced {
+		t.Fatal("expected task-record matched candidate to be synced")
+	}
+	if got := readFile(t, live, "resource/public/index.html"); got != "new-index" {
+		t.Errorf("frontend index.html not synced: %q", got)
+	}
+	if got := readFile(t, live, "resource/public/static/js/new.js"); got != "new-app" {
+		t.Errorf("new static asset missing: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(live, "resource", "public", "static", "js", "old.js")); !os.IsNotExist(err) {
+		t.Errorf("old static file should be replaced wholesale, stat err = %v", err)
+	}
+	if got := readFile(t, live, "resource/public/uploads/seed/admin.png"); got != "new-seed" {
+		t.Errorf("seed upload not refreshed: %q", got)
+	}
+	if got := readFile(t, live, "resource/public/uploads/snapshots/user.png"); got != "user-data" {
+		t.Errorf("user uploads must be preserved: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(live, "resource", "upload-old-only.txt")); !os.IsNotExist(err) {
+		t.Errorf("candidate of another version must not be copied, stat err = %v", err)
+	}
+	// 幂等：同 build_id 第二次跳过。
+	if syncedAgain, err := SyncFromCandidate(live, state); err != nil || syncedAgain {
+		t.Fatalf("expected second sync to be skipped, got synced=%v err=%v", syncedAgain, err)
+	}
+}
+
+func TestSyncFromCandidateTaskRecordVersionMismatchSkips(t *testing.T) {
+	live := t.TempDir()
+	writeIdentityFile(t, live, "1.2.6", "1.2.6-d9eb5cc7")
+	writeFile(t, live, "resource/public/index.html", "old-index")
+
+	state := filepath.Join(live, "updater-state")
+	candidate := filepath.Join(state, "candidate", "task-new", "uvp-gb28181")
+	if err := os.MkdirAll(candidate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, candidate, "resource/public/index.html", "new-index")
+	tasks := `[{"task_id":"task-new","version":"1.2.5","build_id":"1.2.5-768ae586"}]`
+	if err := os.WriteFile(filepath.Join(state, "tasks.json"), []byte(tasks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	synced, err := SyncFromCandidate(live, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if synced {
+		t.Fatal("task record with another version must not trigger sync")
+	}
+	if got := readFile(t, live, "resource/public/index.html"); got != "old-index" {
+		t.Errorf("root resource must stay unchanged: %q", got)
+	}
+}

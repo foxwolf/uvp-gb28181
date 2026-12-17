@@ -245,6 +245,14 @@ type resourceSyncMarker struct {
 
 const syncMarkerName = "resource-sync.json"
 
+// taskIdentity 是 tasks.json 里用于匹配候选包归属的字段。
+type taskIdentity struct {
+	TaskID    string `json:"task_id"`
+	Version   string `json:"version"`
+	BuildID   string `json:"build_id"`
+	UpdatedAt string `json:"updated_at"`
+}
+
 // SyncFromCandidate 在服务启动时兜底修复「升级后前端仍是旧版」：
 //
 // ⛔ 执行升级的是客户机上当时安装的 uvp-updater。若它还是旧版本（没有 resource
@@ -252,10 +260,13 @@ const syncMarkerName = "resource-sync.json"
 // 网页文件却留在旧版本，页面一直提示「前端与服务端不一致」。新助手要等下一次
 // 启动才能换上，所以不能只靠助手侧修复。
 //
-// 升级助手在 Migrate 阶段会把升级包解压到 <state>/candidate/<taskID>/ 下；
-// 本函数在安装根 version.json 与某个候选包的 version.json（version + build_id）
-// 完全一致时，把候选包 resource 的程序条目复制到安装根（保留 uploads 用户数据），
-// 成功后写 <state>/resource-sync.json 标记。同一 build_id 不再重复同步。
+// 升级助手在 Migrate 阶段会把升级包解压到 <state>/candidate/<taskID>/ 下，
+// 但 Activate 会把候选包顶层的 version.json 搬进安装根（旧助手跳过 resource，
+// 所以 candidates 里只剩 resource 目录）⇒ 不能只靠候选包里的 version.json 认版本。
+// 这里以 <state>/tasks.json 的任务记录（task_id/version/build_id）匹配当前安装根
+// version.json，把对应候选包的 resource 程序条目复制到安装根（保留 uploads 用户
+// 数据）；兼容候选包仍带 version.json 的情况。成功后写 <state>/resource-sync.json
+// 标记，同一 build_id 不再重复同步。
 func SyncFromCandidate(root, state string) (bool, error) {
 	if state == "" {
 		state = filepath.Join(root, "updater-state")
@@ -272,28 +283,32 @@ func SyncFromCandidate(root, state string) (bool, error) {
 		marker.Version == current.Version && marker.BuildID == current.BuildID {
 		return false, nil
 	}
-	candidates, err := os.ReadDir(filepath.Join(state, "candidate"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
+
+	roots := taskCandidateRoots(state, current)
+	// 兼容候选包仍保留 version.json 的情况（未激活/未来保留身份文件）。
+	if candidates, err := os.ReadDir(filepath.Join(state, "candidate")); err == nil {
+		for _, candidate := range candidates {
+			if !candidate.IsDir() {
+				continue
+			}
+			packageRoot, err := candidatePackageRoot(filepath.Join(state, "candidate", candidate.Name()))
+			if err != nil {
+				continue
+			}
+			identity, ok, err := readIdentity(packageRoot)
+			if err != nil || !ok {
+				continue
+			}
+			if identity.Version != current.Version || identity.BuildID != current.BuildID {
+				continue
+			}
+			roots = append(roots, packageRoot)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("read upgrade candidates: %w", err)
 	}
-	for _, candidate := range candidates {
-		if !candidate.IsDir() {
-			continue
-		}
-		packageRoot, err := candidatePackageRoot(filepath.Join(state, "candidate", candidate.Name()))
-		if err != nil {
-			continue
-		}
-		identity, ok, err := readIdentity(packageRoot)
-		if err != nil || !ok {
-			continue
-		}
-		if identity.Version != current.Version || identity.BuildID != current.BuildID {
-			continue
-		}
+
+	for _, packageRoot := range roots {
 		entries, err := Entries(packageRoot)
 		if err != nil {
 			return false, err
@@ -315,6 +330,41 @@ func SyncFromCandidate(root, state string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// taskCandidateRoots 按 tasks.json 的任务记录（version + build_id 与当前安装根
+// 一致）解析候选包目录，最新的任务优先。tasks.json 缺失或损坏时返回空。
+func taskCandidateRoots(state string, current releaseIdentity) []string {
+	data, err := os.ReadFile(filepath.Join(state, "tasks.json"))
+	if err != nil {
+		return nil
+	}
+	var tasks []taskIdentity
+	if err := json.Unmarshal(data, &tasks); err != nil {
+		return nil
+	}
+	sort.SliceStable(tasks, func(i, j int) bool {
+		return tasks[i].UpdatedAt > tasks[j].UpdatedAt
+	})
+	var roots []string
+	for _, task := range tasks {
+		if task.TaskID == "" || task.Version != current.Version || task.BuildID != current.BuildID {
+			continue
+		}
+		if filepath.Base(task.TaskID) != task.TaskID || task.TaskID == "." || task.TaskID == ".." {
+			continue
+		}
+		directory := filepath.Join(state, "candidate", task.TaskID)
+		packageRoot, err := candidatePackageRoot(directory)
+		if err != nil {
+			continue
+		}
+		if !isWithin(state, packageRoot) {
+			continue
+		}
+		roots = append(roots, packageRoot)
+	}
+	return roots
 }
 
 // copyActivate 与 Activate 语义相同，但复制而不是移动候选包里的文件，

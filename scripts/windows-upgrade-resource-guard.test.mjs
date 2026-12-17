@@ -46,6 +46,9 @@ test('resource 合并规则：uploads 下仅 seed 随包更新，其余用户数
   assert.match(bundle, /func SyncFromCandidate\(root, state string\)/);
   assert.match(bundle, /filepath\.Join\(state, "candidate"\)/);
   assert.match(bundle, /identity\.Version != current\.Version \|\| identity\.BuildID != current\.BuildID/);
+  // Activate 会把候选包顶层的 version.json 搬走 ⇒ 必须按 tasks.json 任务记录匹配候选包
+  assert.match(bundle, /func taskCandidateRoots\(state string, current releaseIdentity\)/);
+  assert.match(bundle, /filepath\.Join\(state, "tasks\.json"\)/);
   assert.match(bundle, /syncMarkerName = "resource-sync\.json"/);
   assert.match(bundle, /staged := target \+ "\.uvp-sync"/, '自愈同步必须复制而不是搬空候选包');
 });

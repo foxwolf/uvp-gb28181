@@ -16,9 +16,11 @@ import (
 // 按条目合并逻辑），升级会把整个 resource 当持久目录跳过 —— 后端已是新版本，
 // resource/public 里的网页文件却是旧版本，页面持续提示「前端与服务端版本不一致」
 // 且刷新无效。新助手要等下一次启动才能换上，所以由控制脚本每次启动调用本命令兜底：
-// 当 <state>/candidate/<taskID>/ 下的候选包与安装根 version.json（version + build_id）
-// 一致时，按同一套条目规则把前端等程序资源同步到安装根（保留 uploads 用户数据），
-// 并按 build_id 记录已同步，后续启动不重复拷贝。
+// 按 <state>/tasks.json 的任务记录（version + build_id）与安装根 version.json 匹配
+// <state>/candidate/<taskID>/ 下的候选包（Activate 会把候选包顶层 version.json
+// 搬走，所以不能只看候选包内的 version.json），匹配后按同一套条目规则把前端等
+// 程序资源同步到安装根（保留 uploads 用户数据），并按 build_id 记录已同步，
+// 后续启动不重复拷贝。
 func runSyncResource(args []string) error {
 	fs := newFlagSet("sync-resource")
 	root := fs.String("root", "", "安装根目录")
