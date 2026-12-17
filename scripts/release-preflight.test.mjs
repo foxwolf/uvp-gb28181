@@ -4,12 +4,17 @@
 // 这些检查的价值全在"缺了就拦"，所以这里逐条造缺失场景，确认真的会 BLOCK。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 
 import {
   checkArtifacts,
+  checkNginxVersion,
   checkSchemaBaseline,
   checkZlmFreshness,
-  collectFiles
+  collectFiles,
+  expectedNginxVersion,
+  nginxVersionFromTarGz,
+  nginxVersionFromZip
 } from './release-preflight.mjs';
 
 const VERSION = '9.9.9';
@@ -194,4 +199,122 @@ test('规则④：找不到 python3 只 WARN，不冒充基线错误', () => {
 
 test('levels 辅助函数可读（避免将来断言写错位置）', () => {
   assert.deepEqual(levels([{ level: 'OK', title: 'x' }]), ['OK:x']);
+});
+
+// 规则⑤：三平台包内嵌 nginx 版本一致（2026-12-17 加，Windows vendor 停在 1.26.2 没人发现）
+function makeTarGz(entries) {
+  const parts = [];
+  for (const { name, data } of entries) {
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, 'utf8');
+    header.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124, 'ascii');
+    header.write('0', 156, 'ascii');
+    parts.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512, 0));
+  }
+  parts.push(Buffer.alloc(1024, 0));
+  return gzipSync(Buffer.concat(parts));
+}
+
+function makeZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const compressed = deflateRawSync(data);
+    const nameBuf = Buffer.from(name, 'utf8');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBuf, compressed);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + compressed.length;
+  }
+  const localPart = Buffer.concat(locals);
+  const centralPart = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralPart.length, 12);
+  eocd.writeUInt32LE(localPart.length, 16);
+  return Buffer.concat([localPart, centralPart, eocd]);
+}
+
+const fakeNginxBinary = (version) => Buffer.from(`\0\0prefix=/etc/nginx nginx/${version} built by gcc\0`);
+
+test('规则⑤：默认版本取自 build-nginx.sh（唯一真源，不在测试里写死）', () => {
+  assert.match(expectedNginxVersion(), /^\d+\.\d+\.\d+$/);
+});
+
+test('规则⑤：能从 tar.gz 与 zip 的包内 nginx 二进制读出真实版本串', async () => {
+  const version = expectedNginxVersion();
+  const tar = makeTarGz([
+    { name: './', data: Buffer.alloc(0) },
+    { name: 'uvp-gb28181/vendor/nginx/sbin/nginx', data: fakeNginxBinary(version) }
+  ]);
+  const zip = makeZip([
+    { name: 'uvp-gb28181/', data: Buffer.alloc(0) },
+    { name: 'uvp-gb28181/vendor/nginx/nginx.exe', data: fakeNginxBinary(version) }
+  ]);
+  assert.equal(nginxVersionFromTarGz(tar), version);
+  assert.equal(nginxVersionFromZip(zip), version);
+});
+
+test('规则⑤：三平台都是同一版就全 OK；Windows 那份落后必须 BLOCK', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'uvp-nginx-ver-'));
+  try {
+    const expected = expectedNginxVersion();
+    const stale = expected === '1.26.2' ? '1.26.3' : '1.26.2';
+    const linux = complete.filter((name) => name.includes('linux-')).map((name) => name.replace('.sha256', ''));
+    const names = [
+      `uvp-gb28181-linux-amd64-${VERSION}.tar.gz`,
+      `uvp-gb28181-linux-arm64-${VERSION}.tar.gz`,
+      `uvp-gb28181-windows-amd64-${VERSION}.zip`
+    ];
+    assert.ok(linux.length >= 2);
+    for (const name of names) {
+      writeFileSync(join(root, name), name.endsWith('.zip')
+        ? makeZip([{ name: 'uvp-gb28181/vendor/nginx/nginx.exe', data: fakeNginxBinary(expected) }])
+        : makeTarGz([{ name: 'uvp-gb28181/vendor/nginx/sbin/nginx', data: fakeNginxBinary(expected) }]));
+    }
+    const files = names.map((name) => ({ name, rel: name, path: join(root, name) }));
+
+    const ok = checkNginxVersion({ files, version: VERSION });
+    assert.equal(ok.length, 3);
+    assert.ok(ok.every((check) => check.level === 'OK'));
+
+    // Windows 包换成旧版：只有它 BLOCK，且信息里同时写出实际值与期望值
+    writeFileSync(files[2].path, makeZip([{ name: 'uvp-gb28181/vendor/nginx/nginx.exe', data: fakeNginxBinary(stale) }]));
+    const bad = checkNginxVersion({ files, version: VERSION });
+    const blocked = bad.filter((check) => check.level === 'BLOCK');
+    assert.equal(blocked.length, 1);
+    assert.match(blocked[0].detail, /windows-amd64/);
+    assert.match(blocked[0].detail, new RegExp(`nginx/${stale.replace(/\./g, '\\.')}`));
+    assert.match(blocked[0].detail, new RegExp(expected.replace(/\./g, '\\.')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('规则⑤：包里没有对应文件或读不出时只 WARN，不当作通过', () => {
+  const checks = checkNginxVersion({
+    files: [{ name: `uvp-gb28181-windows-amd64-${VERSION}.zip`, rel: 'x', path: '/nonexistent/x.zip' }],
+    version: VERSION,
+    expected: '1.30.9'
+  });
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].level, 'WARN');
 });
