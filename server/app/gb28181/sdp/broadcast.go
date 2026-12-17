@@ -56,6 +56,7 @@ func ParseBroadcastOffer(raw string) (BroadcastMedia, error) {
 	var transport string
 	var setup string
 	var ssrc string
+	var attrSSRC string
 	var audioPayloads []string
 	var codecs []AudioCodec
 	inAudio := false
@@ -100,10 +101,15 @@ func ParseBroadcastOffer(raw string) (BroadcastMedia, error) {
 			setup = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "a=setup:")))
 		case strings.HasPrefix(line, "y="):
 			ssrc = strings.TrimSpace(strings.TrimPrefix(line, "y="))
+		case strings.HasPrefix(strings.ToLower(line), "a=y:"):
+			attrSSRC = strings.TrimSpace(line[len("a=y:"):])
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return BroadcastMedia{}, err
+	}
+	if ssrc == "" {
+		ssrc = attrSSRC
 	}
 	if port == 0 || len(codecs) == 0 {
 		return BroadcastMedia{}, fmt.Errorf("broadcast SDP 缺少 G.711 音频（PCMA/8000 或 PCMU/8000）")
@@ -143,9 +149,9 @@ func BuildBroadcastAnswer(in BroadcastAnswerParams) (string, error) {
 	if in.SenderMode == BroadcastSenderTCPActive || in.SenderMode == BroadcastSenderTCPPassive {
 		transport = "TCP/RTP/AVP"
 		if in.SenderMode == BroadcastSenderTCPPassive {
-			setup = "a=setup:passive\r\na=connection:new\r\n"
+			setup = "a=connection:new\r\na=setup:passive\r\n"
 		} else {
-			setup = "a=setup:active\r\na=connection:new\r\n"
+			setup = "a=connection:new\r\na=setup:active\r\n"
 		}
 	}
 	codec := in.Codec.normalize()
@@ -158,9 +164,10 @@ func BuildBroadcastAnswer(in BroadcastAnswerParams) (string, error) {
 	fmt.Fprintf(&b, "c=IN IP4 %s\r\n", in.LocalIP)
 	b.WriteString("t=0 0\r\n")
 	fmt.Fprintf(&b, "m=audio %d %s %d\r\n", in.LocalPort, transport, codec.PayloadType())
-	b.WriteString(setup)
+	// 声道数写 /1：设备 offer 与大华设备实际接受的应答形态都是 PCMA/8000/1。
+	fmt.Fprintf(&b, "a=rtpmap:%d %s/1\r\n", codec.PayloadType(), codec.RTPMap())
 	b.WriteString("a=sendonly\r\n")
-	fmt.Fprintf(&b, "a=rtpmap:%d %s\r\n", codec.PayloadType(), codec.RTPMap())
+	b.WriteString(setup)
 	if strings.TrimSpace(in.SSRC) != "" {
 		fmt.Fprintf(&b, "y=%s\r\n", strings.TrimSpace(in.SSRC))
 	}

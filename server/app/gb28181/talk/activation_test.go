@@ -30,25 +30,30 @@ type fakeActivationMedia struct {
 	// 所以"这一步有没有跑"必须看 ctx 活不活，不能只看调用次数。
 	stopCtxErr  error
 	closeCtxErr error
+	// 记录最近一次被动发流请求与停止发流用的 SSRC，供广播协商用例断言。
+	passiveRequest zlm.TalkSendRtpRequest
+	stopSSRC       string
 }
 
 func (f *fakeActivationMedia) GetMediaInfo(context.Context, string, string, string, string) (*zlm.MediaInfo, error) {
 	return f.info, nil
 }
 
-func (f *fakeActivationMedia) StartSendRtpPassive(context.Context, zlm.TalkSendRtpRequest) (*zlm.StartSendRtpPassiveResult, error) {
+func (f *fakeActivationMedia) StartSendRtpPassive(_ context.Context, in zlm.TalkSendRtpRequest) (*zlm.StartSendRtpPassiveResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
+	f.passiveRequest = in
 	if f.startErr != nil {
 		return nil, f.startErr
 	}
 	return &zlm.StartSendRtpPassiveResult{LocalPort: f.localPort}, nil
 }
 
-func (f *fakeActivationMedia) StopSendRtp(ctx context.Context, _, _, _, _ string) error {
+func (f *fakeActivationMedia) StopSendRtp(ctx context.Context, _, _, _, ssrc string) error {
 	f.mu.Lock()
 	f.stops++
+	f.stopSSRC = ssrc
 	f.stopCtxErr = ctx.Err()
 	f.mu.Unlock()
 	return f.stopErr

@@ -179,6 +179,10 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 			Reason: fmt.Sprintf("设备 offer 不含会话编码 %s（设备提供：%s）", codec.Label(), describeCodecs(media.Codecs)),
 		}
 	}
+	// 广播的 SSRC 以设备 INVITE 的 y= 为准：设备用它标识这路广播流，应答 SDP 的 y=
+	// 和 ZLM 发出的 RTP 头 SSRC 必须与之一致（WVP 等平台同样回显设备 offer 的 y=）。
+	// 设备没带 y= 或值不合法时才回退到会话创建时的随机值。
+	ssrc := broadcastNegotiatedSSRC(session.SSRC, media.SSRC)
 	claimed, err := s.repo.ClaimBroadcastDialog(ctx, session.SessionID, invite.CallID, invite.CSeq)
 	if err != nil {
 		return PreparedBroadcastInvite{}, err
@@ -210,13 +214,13 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 	pt := codec.PayloadType()
 	localPort := 0
 	if media.SenderMode == sdp.BroadcastSenderTCPPassive {
-		result, startErr := client.StartSendRtpPassive(ctx, zlm.TalkSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, RecvStreamID: session.RecvStream, SSRC: session.SSRC, CloseDelayMS: defaultTalkCloseDelay, PayloadType: &pt})
+		result, startErr := client.StartSendRtpPassive(ctx, zlm.TalkSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, RecvStreamID: session.RecvStream, SSRC: ssrc, CloseDelayMS: defaultTalkCloseDelay, PayloadType: &pt})
 		if startErr != nil {
 			return PreparedBroadcastInvite{}, s.failActivation(ctx, session, client, "", false, startErr)
 		}
 		localPort = result.LocalPort
 	} else {
-		result, startErr := broadcastClient.StartBroadcastSendRtp(ctx, zlm.BroadcastSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, SSRC: session.SSRC, RemoteIP: media.RemoteIP, RemotePort: media.RemotePort, IsUDP: media.SenderMode == sdp.BroadcastSenderUDP, PayloadType: &pt})
+		result, startErr := broadcastClient.StartBroadcastSendRtp(ctx, zlm.BroadcastSendRtpRequest{VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream, SSRC: ssrc, RemoteIP: media.RemoteIP, RemotePort: media.RemotePort, IsUDP: media.SenderMode == sdp.BroadcastSenderUDP, PayloadType: &pt})
 		if startErr != nil {
 			return PreparedBroadcastInvite{}, s.failActivation(ctx, session, client, "", false, startErr)
 		}
@@ -230,21 +234,21 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 		// 落空**不等于失败**：状态已经前进到 inviting 正是我们要的结果，继续应答即可。
 		changed, transitionErr := s.repo.Transition(ctx, session.SessionID, models.TalkSessionPublishing, models.TalkSessionInviting, TransitionPatch{})
 		if transitionErr != nil {
-			_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+			_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 			return PreparedBroadcastInvite{}, transitionErr
 		}
 		if !changed {
 			latest, findErr := s.repo.FindBySession(ctx, session.SessionID)
 			if findErr != nil {
-				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 				return PreparedBroadcastInvite{}, findErr
 			}
 			if latest == nil {
-				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 				return PreparedBroadcastInvite{}, ErrTalkSessionNotFound
 			}
 			if latest.State.IsTerminal() || latest.State == models.TalkSessionStopping {
-				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+				_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 				return PreparedBroadcastInvite{}, &BroadcastSIPError{Status: 480, Reason: "Broadcast 会话已结束"}
 			}
 			session = latest
@@ -253,9 +257,9 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 	phase := models.TalkSignalPhaseWaitingAck
 	transport := strings.ToLower(media.Transport)
 	senderMode := string(media.SenderMode)
-	changed, err := s.repo.UpdateBroadcastFacts(ctx, session.SessionID, BroadcastFactsPatch{SignalPhase: &phase, RemoteMediaIP: &media.RemoteIP, RemotePort: &media.RemotePort, Transport: &transport, SenderMode: &senderMode, LocalPort: &localPort})
+	changed, err := s.repo.UpdateBroadcastFacts(ctx, session.SessionID, BroadcastFactsPatch{SignalPhase: &phase, RemoteMediaIP: &media.RemoteIP, RemotePort: &media.RemotePort, Transport: &transport, SenderMode: &senderMode, LocalPort: &localPort, SSRC: &ssrc})
 	if err != nil {
-		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 		return PreparedBroadcastInvite{}, err
 	}
 	if !changed {
@@ -263,15 +267,38 @@ func (s *Service) PrepareBroadcastInvite(ctx context.Context, invite BroadcastIn
 		// ⛔ 绝不能 `return PreparedBroadcastInvite{}, err`（此时 err 为 nil）：那会让 SIP 层
 		// 回一个**没有 SDP 正文的 200 OK**，设备解析不出平台收流地址，只能 ACK 后立刻 BYE
 		// （模拟器日志："语音广播编码不可接受(payloadTypes=null) → BYE"）。明确失败更好。
-		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 		return PreparedBroadcastInvite{}, &BroadcastSIPError{Status: 480, Reason: "Broadcast 会话状态已变化"}
 	}
-	answer, err := sdp.BuildBroadcastAnswer(sdp.BroadcastAnswerParams{ServerID: s.activation.deps.Platform.ServerID, LocalIP: mediaNode.EffectiveSDPIP(), LocalPort: localPort, SSRC: session.SSRC, SenderMode: media.SenderMode, Codec: codec})
+	answer, err := sdp.BuildBroadcastAnswer(sdp.BroadcastAnswerParams{ServerID: s.activation.deps.Platform.ServerID, LocalIP: mediaNode.EffectiveSDPIP(), LocalPort: localPort, SSRC: ssrc, SenderMode: media.SenderMode, Codec: codec})
 	if err != nil {
-		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, session.SSRC)
+		_ = client.StopSendRtp(ctx, defaultTalkVHost, session.App, session.SourceStream, ssrc)
 		return PreparedBroadcastInvite{}, err
 	}
 	return PreparedBroadcastInvite{SessionID: session.SessionID, AnswerSDP: answer}, nil
+}
+
+// broadcastNegotiatedSSRC 选取广播会话真正使用的 SSRC（10 位以内十进制、非零、
+// 落在 uint32 内）。设备 offer 的 y= 合法时必须原样回显，保证应答与 RTP 一致。
+func broadcastNegotiatedSSRC(sessionSSRC, offerSSRC string) string {
+	offerSSRC = strings.TrimSpace(offerSSRC)
+	if isValidBroadcastSSRC(offerSSRC) {
+		return offerSSRC
+	}
+	return strings.TrimSpace(sessionSSRC)
+}
+
+func isValidBroadcastSSRC(value string) bool {
+	if len(value) == 0 || len(value) > 10 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	parsed, err := strconv.ParseUint(value, 10, 32)
+	return err == nil && parsed > 0
 }
 
 func (s *Service) broadcastLocalIP(nodeID int64) string {

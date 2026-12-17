@@ -64,6 +64,9 @@ type BroadcastFactsPatch struct {
 	RemoteURI     *string
 	CSeq          *uint
 	LocalPort     *int
+	// SSRC 是协商后真正用于应答 SDP 与 ZLM 发流的 SSRC（广播回显设备 offer 的 y=）。
+	// 必须落库：清理时 StopSendRtp 按这个值找 ZLM 发送器，用旧随机值会停不掉。
+	SSRC *string
 }
 
 type GormRepo struct {
@@ -258,6 +261,10 @@ func (r *GormRepo) UpdateBroadcastFacts(ctx context.Context, sessionID string, p
 	}
 	if patch.LocalPort != nil {
 		updates["local_port"] = *patch.LocalPort
+	}
+	if patch.SSRC != nil {
+		updates["ssrc"] = *patch.SSRC
+		updates["ssrc_key"] = optionalKey(*patch.SSRC)
 	}
 	if len(updates) == 0 {
 		return false, nil

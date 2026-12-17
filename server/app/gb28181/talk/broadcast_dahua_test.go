@@ -44,12 +44,15 @@ func TestPrepareBroadcastInviteDahuaCapture(t *testing.T) {
 	require.Equal(t, session.SessionID, prepared.SessionID)
 	require.Contains(t, prepared.AnswerSDP, "m=audio 31000 RTP/AVP 8\r\n")
 	require.Contains(t, prepared.AnswerSDP, "a=sendonly")
+	// 应答与 RTP 的 SSRC 必须回显设备 offer 的 y=（大华用它对这路广播流做标识/过滤）。
+	require.Contains(t, prepared.AnswerSDP, "y=0013903603\r\n")
+	require.NotContains(t, prepared.AnswerSDP, session.SSRC)
 	require.NotContains(t, prepared.AnswerSDP, "PS/90000")
 	require.NotContains(t, prepared.AnswerSDP, "a=setup:")
 	wantPT := 8
 	require.Equal(t, zlm.BroadcastSendRtpRequest{
 		VHost: defaultTalkVHost, App: session.App, SourceStream: session.SourceStream,
-		SSRC: session.SSRC, RemoteIP: "192.168.10.204", RemotePort: 9732, IsUDP: true, PayloadType: &wantPT,
+		SSRC: "0013903603", RemoteIP: "192.168.10.204", RemotePort: 9732, IsUDP: true, PayloadType: &wantPT,
 	}, media.request)
 	repeated, err := service.PrepareBroadcastInvite(ctx, invite)
 	require.NoError(t, err)
@@ -59,7 +62,73 @@ func TestPrepareBroadcastInviteDahuaCapture(t *testing.T) {
 	stored, err := repo.FindBySession(ctx, session.SessionID)
 	require.NoError(t, err)
 	require.Equal(t, models.TalkSessionActive, stored.State)
+	require.Equal(t, "0013903603", stored.SSRC, "协商后的 SSRC 必须落库，清理时 StopSendRtp 才找得到发送器")
+	require.NotNil(t, stored.SSRCKey)
+	require.Equal(t, "0013903603", *stored.SSRCKey)
 	require.Equal(t, "udp", stored.SenderMode)
 	require.Equal(t, "192.168.10.204", stored.RemoteMediaIP)
 	require.Equal(t, 9732, stored.RemoteMediaPort)
+}
+
+// 现场抓包：大华 NVR DH-PN4216-M 广播 INVITE 用 TCP 主动（setup:active）+ y=0271963231。
+// 平台应答必须是 setup:passive/sendonly，并把设备 offer 的 y= 原样回显给应答和 ZLM 发流；
+// 清理时也必须用这个 SSRC 去停 ZLM 发送器。
+func TestPrepareBroadcastInviteDahuaTCPActiveEchoesOfferSSRC(t *testing.T) {
+	ctx := context.Background()
+	base := &fakeActivationMedia{info: pcmaTalkInfo(), localPort: 51038}
+	service, repo, session, _, _ := newBroadcastActivationService(t, base)
+	service.activation.deps.Platform.ServerID = "37010000002000000001"
+	require.NoError(t, repo.db.Model(&models.GbTalkSession{}).Where("session_id = ?", session.SessionID).
+		Updates(map[string]any{
+			"device_id": "35020000001110000001", "target_id": "34020000002000000002",
+		}).Error)
+	offer := "v=0\r\no=35020000001110000001 0 0 IN IP4 192.168.1.80\r\ns=Play\r\n" +
+		"i=VCam BroadCast Session\r\nc=IN IP4 192.168.1.80\r\nt=0 0\r\n" +
+		"m=audio 10036 TCP/RTP/AVP 8 96\r\na=recvonly\r\n" +
+		"a=rtpmap:8 PCMA/8000/1\r\na=rtpmap:96 PS/90000\r\na=y:0271963231\r\n" +
+		"a=f:v/0/0/0/0/0a/1/8/1\r\na=setup:active\r\na=connection:new\r\n" +
+		"y=0271963231\r\nf=v/0/0/0/0/0a/1/8/1\r\n"
+	invite := BroadcastInvite{
+		PeerID: "35020000001110000001", TargetID: "34020000002000000002",
+		CallID: "dahua-tcp-active", CSeq: 1, SDP: offer,
+	}
+	prepared, err := service.PrepareBroadcastInvite(ctx, invite)
+	require.NoError(t, err)
+	require.Contains(t, prepared.AnswerSDP, "s=Play\r\n")
+	require.Contains(t, prepared.AnswerSDP, "m=audio 51038 TCP/RTP/AVP 8\r\n")
+	require.Contains(t, prepared.AnswerSDP, "a=rtpmap:8 PCMA/8000/1\r\n")
+	require.Contains(t, prepared.AnswerSDP, "a=sendonly\r\n")
+	require.Contains(t, prepared.AnswerSDP, "a=connection:new\r\na=setup:passive\r\n")
+	require.Contains(t, prepared.AnswerSDP, "y=0271963231\r\n")
+	require.Contains(t, prepared.AnswerSDP, "f=v/////a/1/8/1\r\n")
+	require.Equal(t, 1, base.starts)
+	require.Equal(t, "0271963231", base.passiveRequest.SSRC)
+	require.Equal(t, "recv-1", base.passiveRequest.RecvStreamID)
+
+	require.NoError(t, service.OnBroadcastAck(ctx, invite.CallID))
+	stored, err := repo.FindBySession(ctx, session.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "0271963231", stored.SSRC)
+	require.Equal(t, "tcp_passive", stored.SenderMode)
+
+	require.NoError(t, service.Cleanup(ctx, session.SessionID, models.TalkSessionEnded, "device sent Broadcast BYE"))
+	require.Equal(t, "0271963231", base.stopSSRC, "StopSendRtp 必须用协商后的 SSRC")
+}
+
+// 设备 offer 没带 y= 或值不合法时，回退到会话创建时的 SSRC，不能把空/坏值发给 ZLM。
+func TestPrepareBroadcastInviteFallsBackToSessionSSRCWhenOfferMissingSSRC(t *testing.T) {
+	ctx := context.Background()
+	base := &fakeActivationMedia{info: pcmaTalkInfo(), localPort: 31000}
+	service, repo, session, _, _ := newBroadcastActivationService(t, base)
+	offer := "v=0\r\no=device 0 0 IN IP4 192.0.2.20\r\ns=Play\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n" +
+		"m=audio 30000 TCP/RTP/AVP 8\r\na=setup:active\r\na=recvonly\r\na=rtpmap:8 PCMA/8000\r\n"
+	prepared, err := service.PrepareBroadcastInvite(ctx, BroadcastInvite{
+		PeerID: "device-1", TargetID: "channel-1", CallID: "broadcast-no-ssrc", CSeq: 1, SDP: offer,
+	})
+	require.NoError(t, err)
+	require.Contains(t, prepared.AnswerSDP, "y="+session.SSRC+"\r\n")
+	require.Equal(t, session.SSRC, base.passiveRequest.SSRC)
+	stored, err := repo.FindBySession(ctx, session.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, session.SSRC, stored.SSRC)
 }
