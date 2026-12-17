@@ -141,37 +141,50 @@ func (d *logDirectory) open(name string, flags int) (*os.File, error) {
 	if !leaf(name) {
 		return nil, errUnsafeLogFile
 	}
-	perm := os.O_RDONLY
+	// ⛔⛔ 必须自己调 CreateFile 并显式带上 FILE_SHARE_DELETE，不能退回 os.OpenFile：
+	//   Go 的 syscall.Open 在 Windows 上把 sharemode 写死成
+	//   `FILE_SHARE_READ | FILE_SHARE_WRITE`（无 DELETE，见 src/syscall/syscall_windows.go）。
+	//   结果：日志写到 maxsize 触发轮转时，`MoveFileEx` 重命名一个仍被本进程打开的
+	//   文件必然返回 ERROR_SHARING_VIOLATION(32)，rotate 失败后 writer 永久卡死；
+	//   cleanup 里对仍打开的历史备份 `os.Remove` 同理失败。
+	//   更致命的是 `-migrate-up`：迁移本身已成功，但收尾 Close 把 writer.failed 拼进
+	//   closeErr → 进程退出码 1，升级助手判成「迁移失败」并整体回滚（2026-12-17 客户
+	//   1.2.0→1.2.2 在 Windows 上命中，app 日志恰好写到 5MiB 阈值）。
+	//   ⇒ 统一带 SHARE_DELETE，让「打开着也能改名/删除」的 Unix 语义在 NTFS 上成立。
+	//   ⚠️ 访问权仍按 Go 的 O_RDWR|O_APPEND 公式：带 GENERIC_READ（LockFileEx 硬要求）
+	//      且只给 FILE_APPEND_DATA、不给 FILE_WRITE_DATA，追加语义不变。
+	const appendAccess = windows.FILE_APPEND_DATA | windows.FILE_WRITE_ATTRIBUTES |
+		windows.FILE_WRITE_EA | windows.STANDARD_RIGHTS_WRITE | windows.SYNCHRONIZE
+	access := uint32(windows.GENERIC_READ)
+	mode := uint32(windows.OPEN_EXISTING)
 	switch {
 	case flags&logAppend != 0:
-		// ⛔⛔ 必须是 **O_RDWR**，不能写 O_WRONLY。Go 在 Windows 上算 CreateFile 的
-		//   dwDesiredAccess 时，`O_APPEND` 会**无条件**把 GENERIC_WRITE 剥掉、换成
-		//   FILE_APPEND_DATA（见 src/syscall/syscall_windows.go 的 Open）：
-		//     O_WRONLY|O_APPEND → FILE_APPEND_DATA（既无 GENERIC_READ 也无 GENERIC_WRITE）
-		//     O_RDWR  |O_APPEND → GENERIC_READ | FILE_APPEND_DATA
-		//   而 `LockFileEx` **严格要求**句柄带 GENERIC_READ 或 GENERIC_WRITE ⇒ 用
-		//   O_WRONLY 时加锁必然 ERROR_ACCESS_DENIED，被 writer.go 统一报成
-		//   「log file is managed by another process」—— **看着像"锁被别的进程占了"，
-		//   实际是"句柄权限不够、根本加不了锁"**，而且每次启动必现：后端整个死在
-		//   phase=logging，stderr 只有一行 startup.failed JSON，毫无线索
-		//   （2026-10-10 实测踩到，见 writer_test.go 全红）。
-		//   ⚠️ 顺带说明「安全检查过了、加锁却失败」为何不矛盾：
-		//     `GetFileInformationByHandle`（safeHandle）文档上同样要求 FILE_READ_ATTRIBUTES，
-		//     但实践中对 FILE_APPEND_DATA 句柄并不报错，而 LockFileEx 是硬校验。
-		//   改成 O_RDWR 后**写入语义不变** —— 原子追加仍由 FILE_APPEND_DATA 保证。
-		perm = os.O_RDWR | os.O_APPEND
-		if flags&logCreate != 0 {
-			perm |= os.O_CREATE
-		}
-		if flags&logExclusive != 0 {
-			perm |= os.O_EXCL
+		access |= appendAccess
+		switch {
+		case flags&logCreate != 0 && flags&logExclusive != 0:
+			mode = windows.CREATE_NEW
+		case flags&logCreate != 0:
+			mode = windows.OPEN_ALWAYS
 		}
 	case flags&logRead != 0:
-		perm = os.O_RDONLY
+		// GENERIC_READ + OPEN_EXISTING
+	default:
+		return nil, errUnsafeLogFile
 	}
-	f, err := os.OpenFile(d.join(name), perm, 0o600)
+	attrs := uint32(windows.FILE_ATTRIBUTE_NORMAL)
+	if mode == windows.CREATE_NEW {
+		attrs |= windows.FILE_FLAG_OPEN_REPARSE_POINT
+	}
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
+	path := d.join(name)
+	h, err := windows.CreateFile(windows.StringToUTF16Ptr(path), access, share, nil, mode, attrs, 0)
 	if err != nil {
-		return nil, err
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(h), path)
+	if f == nil {
+		_ = windows.CloseHandle(h)
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EINVAL}
 	}
 	// ⛔ 打开后再按**句柄**复核一次：挡住「检查路径」与「打开」之间被换成
 	//   硬链接/reparse point 的窗口（对应 Unix 的 O_NOFOLLOW + Fstat）。
