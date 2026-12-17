@@ -17,7 +17,7 @@
     },
     "linux-arm64": {
       "files": {
-        "MediaServer": "0269e41177224415fff31b44faea9d4a3d0b3d7ad91dac8d44c6fb446aee320d",
+        "MediaServer": "870086782a99086e291463312288df5fd86f480c426c01be8abe0b46c5f590e3",
         "lib/libavcodec.so.60": "0b69c9335c2f04955e34cfc4b2787afd811e6a532253894dae24ae933af78620",
         "lib/libavfilter.so.9": "95403ed89505ff8e80793fa55258f8f2b8cc79b3fdd3d68f803804d2b197f122",
         "lib/libavformat.so.60": "4ea7681fa657f5f0c7b8d8ccb73c78cc4beca366b06f37de9d6733d4708c92c2",
