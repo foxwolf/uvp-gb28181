@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// 发布 UVP-GB28181 独立部署包：上传 GitHub 与 Gitee Release，并回写官网下载中心数据。
+// 发布 UVP-GB28181 独立部署包：上传 Gitee Release（GitHub 渠道暂停中），并回写官网下载中心数据。
 //
 // 用法：
 //   node scripts/publish-release.mjs --version 1.1.4
 //   node scripts/publish-release.mjs --version 1.1.4 --dry-run
 //   node scripts/publish-release.mjs --version 1.1.4 --only gitee --skip-site
+//   node scripts/publish-release.mjs --version 1.1.4 --with-github   # 恢复 GitHub 渠道后使用
+//
+// ⛔ GitHub 渠道自 2026-12-17 起默认暂停（Frank-Coding97 账号被 suspended，发布必失败）：
+//    默认只发 Gitee + 官网自托管；等账号恢复后用 --with-github 或 UVP_GITHUB_ENABLED=1 重新启用。
 //
 // 需要的环境变量（--dry-run 时不需要）：
-//   GITHUB_TOKEN   GitHub 个人访问令牌，需要 repo 写权限
+//   GITHUB_TOKEN   GitHub 个人访问令牌，需要 repo 写权限（仅 --with-github 时）
 //   GITEE_TOKEN    Gitee 私人令牌，需要仓库写权限
 // 也可以写进 ~/.workbuddy/uvp-release.env（`export GITHUB_TOKEN=...` 格式），
 // 脚本会自动加载；环境变量优先，命令行里不要出现令牌。
@@ -91,7 +95,7 @@ const GITEE_KEEP_DEFAULT = Number.parseInt(process.env.UVP_GITEE_KEEP || '3', 10
 const UPLOAD_CONCURRENCY_DEFAULT = Number.parseInt(process.env.UVP_UPLOAD_CONCURRENCY || '3', 10) || 3;
 
 export function parseArgs(argv) {
-  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false, giteeKeep: GITEE_KEEP_DEFAULT, concurrency: UPLOAD_CONCURRENCY_DEFAULT };
+  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false, withGithub: false, giteeKeep: GITEE_KEEP_DEFAULT, concurrency: UPLOAD_CONCURRENCY_DEFAULT };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -102,6 +106,7 @@ export function parseArgs(argv) {
       case '--dry-run': args.dryRun = true; break;
       case '--skip-site': args.skipSite = true; break;
       case '--skip-hosted': args.skipHosted = true; break;
+      case '--with-github': args.withGithub = true; break;
       case '--only': args.only = value; i += 1; break;
       case '--host': args.host = value; i += 1; break;
       case '--gitee-keep': args.giteeKeep = Number.parseInt(value, 10); i += 1; break;
@@ -127,6 +132,8 @@ function printHelp() {
   --site-repo <路径>   官网仓库路径，用于回写 data/releases.json
   --host <gitee|github> 官网下载按钮使用哪个站点的直链，默认 gitee
   --only <gitee|github> 只发布到指定站点
+  --with-github        启用 GitHub Release 渠道（默认暂停：账号 suspended，发布必失败；
+                       也可设环境变量 UVP_GITHUB_ENABLED=1）
   --skip-site          跳过回写官网数据
   --skip-hosted        跳过容器版部署包与离线升级包（默认必发，缺件会中止）
   --force              已存在同名附件也重新上传
@@ -684,8 +691,19 @@ async function main() {
 
   const githubRepo = resolveRemote('origin') || { owner: 'Frank-Coding97', repo: 'uvp-gb28181' };
   const giteeRepo = resolveRemote('gitee') || { owner: 'Frank-Coding', repo: 'uvp-gb28181' };
-  const wantGithub = args.only !== 'gitee';
+  // GitHub 渠道暂停（2026-12-17）：账号 suspended 时发布必失败，默认只发 Gitee。
+  const githubOptIn = args.withGithub || process.env.UVP_GITHUB_ENABLED === '1';
+  if (args.only === 'github' && !githubOptIn) {
+    throw new Error('GitHub 渠道当前暂停，不能用 --only github。账号恢复后加 --with-github（或设 UVP_GITHUB_ENABLED=1）再发。');
+  }
+  if (args.host === 'github' && !githubOptIn) {
+    throw new Error('GitHub 渠道当前暂停，官网直链不能选 --host github；请用默认 gitee，恢复后加 --with-github。');
+  }
+  const wantGithub = args.only !== 'gitee' && githubOptIn;
   const wantGitee = args.only !== 'github';
+  if (!wantGithub && args.only !== 'github') {
+    console.log('GitHub 渠道已暂停，本次跳过（恢复用 --with-github 或 UVP_GITHUB_ENABLED=1）');
+  }
 
   const githubToken = process.env.GITHUB_TOKEN || '';
   const giteeToken = process.env.GITEE_TOKEN || '';
@@ -745,10 +763,13 @@ async function main() {
       urls,
       hosted: hostedTargets,
       noteBullets: notes.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('- ')).map((line) => line.slice(2).trim()),
-      repointVersions: giteeResult.prunedVersions || [],
+      repointVersions: wantGithub ? (giteeResult.prunedVersions || []) : [],
       githubRepo,
       dryRun: args.dryRun,
     });
+    if (!wantGithub && (giteeResult.prunedVersions || []).length) {
+      console.log(`  ⚠ GitHub 渠道暂停：Gitee 已清理 ${giteeResult.prunedVersions.join(' / ')} 的旧附件，未把官网旧直链改指 GitHub`);
+    }
   }
 
   console.log(`\n${args.dryRun ? '演练完成，未做任何改动。' : '发布完成。'}`);
