@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -67,6 +68,9 @@ func finishApplication(err error) {
 		}
 		return
 	}
+	if mode := maintenanceMode(os.Args[1:]); mode != "" {
+		os.Exit(finishMaintenance(mode, err, os.Stderr))
+	}
 	if app.LogRuntime != nil {
 		app.LogRuntime.Repeats().Close()
 	}
@@ -82,6 +86,47 @@ func finishApplication(err error) {
 	if err != nil {
 		os.Exit(1)
 	}
+}
+
+// maintenanceMode 识别只跑一次数据库/维护动作、随后退出的命令行入口。
+// 这些入口的退出码只应该反映动作本身是否成功。
+func maintenanceMode(args []string) string {
+	switch {
+	case migrateUpRequested(args):
+		return "migrate-up"
+	case publishCatalogRequested(args):
+		return "publish-catalog"
+	case parseArgs(args) != "":
+		return "migrate-down"
+	default:
+		return ""
+	}
+}
+
+// finishMaintenance 把维护动作的结果直接写到 stderr 并返回退出码。
+// ⛔ 不能靠日志输出错误：日志写失败时升级助手只能看到 logging.sink_failure，
+// 真正的迁移失败原因会被吞掉（2026-12-17 客户 1.2.0→1.2.2 现场）。
+// ⛔ 日志 sink 关闭失败也不能把已经完成的迁移判成失败：1.2.2 在 Windows 上
+// 日志轮转失败时 Close 返回错误，导致迁移明明成功仍以 exit 1 退出并被回滚。
+func finishMaintenance(mode string, err error, out io.Writer) int {
+	root := app.Log(context.Background()).Named("lifecycle")
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "uvp-gb28181: %s failed: %v\n", mode, err)
+		root.Warn("Application shutdown incomplete", zap.String("event", "lifecycle.shutdown_incomplete"), logging.Error(err))
+		if app.LogRuntime != nil {
+			if closeErr := app.LogRuntime.Close(); closeErr != nil {
+				_, _ = fmt.Fprintf(out, "uvp-gb28181: %s log sink close failed: %v\n", mode, closeErr)
+			}
+		}
+		return 1
+	}
+	root.Info("Application work stopped", zap.String("event", "lifecycle.stopped"))
+	if app.LogRuntime != nil {
+		if closeErr := app.LogRuntime.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(out, "uvp-gb28181: %s completed, but log sink close failed (ignored): %v\n", mode, closeErr)
+		}
+	}
+	return 0
 }
 
 func stopApplication(ctx context.Context) error {
