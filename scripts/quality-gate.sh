@@ -178,6 +178,11 @@ fi
 # 动指针不能动清单。这三条都靠这个测试守住。
 run_check "在线升级发布脚本" "$ROOT" 'node --test scripts/publish-upgrade-channel.test.mjs'
 
+# ---------- ZLM 产物复用判定（arm64 构建跳过重编的依据） ----------
+# 判"这份产物就是产物锁那版"必须逐文件 sha + buildinfo 补丁号都对上；
+# 只看 MediaServer、只看存在性、或只看时间戳都会让旧二进制被当成可复用。
+run_check "ZLM 产物复用判定" "$ROOT" 'node --test scripts/zlm-reuse-check.test.mjs'
+
 # ---------- 发版上传并发与官网兜底部署 ----------
 # 上传链改并发后：同毫秒临时文件互踩、一条链失败打断另一条、只按状态码误判官网已上线，
 # 这三类回归在演练里都看不出来，必须由单测守住。
