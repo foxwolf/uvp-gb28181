@@ -327,6 +327,14 @@ func (a *WindowsStandaloneAdapter) Activate(ctx context.Context, record TaskReco
 		if !isWithin(a.Layout.Root, target) {
 			return fmt.Errorf("package entry %q escapes installation root", name)
 		}
+		if name == windowsVendorDir {
+			// vendor 整目录换新，但里面混着客户上传的 HTTPS 证书/ZLM PEM，
+			// 替换前后按路径保住（见 windows_vendor.go）。
+			if err := replaceWindowsVendor(source, target, a.Layout.Root); err != nil {
+				return fmt.Errorf("replace %s: %w", name, err)
+			}
+			continue
+		}
 		if err := replacePath(source, target); err != nil {
 			return fmt.Errorf("replace %s: %w", name, err)
 		}

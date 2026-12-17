@@ -1808,6 +1808,17 @@ function Invoke-Start {
     Invoke-PortsSync -Config $config
     Invoke-RtcExternIP
     Invoke-NginxConfRender
+    # 升级后 HTTPS 证书自愈：旧版升级助手替换整个 vendor 目录时，会把客户在页面里
+    #   上传过的真证书（vendor\nginx\conf\uvp.crt / uvp.key 及 ZLM 的 uvp-ssl.pem）
+    #   一起删掉，控制脚本随后只补回包内自签证书 ⇒ HTTPS 回落成自签。执行升级的是
+    #   客户机当时安装的旧助手，所以这里在补默认证书之前，先从该次升级的备份快照
+    #   找回客户证书；当前已是客户证书时不动。失败只告警、不阻断启动。
+    if (Test-Path -LiteralPath $SetupExe) {
+        & $SetupExe 'restore-tls' '--root' $Root '--state' $UpdaterState
+        if ($LASTEXITCODE -ne 0) {
+            Write-UvpWarn 'HTTPS 证书恢复失败（下次启动会重试，不影响本次启动）'
+        }
+    }
     Invoke-TlsMaterial
     # ⛔ 升级后前端资源自愈：执行升级的是客户机当时安装的助手，旧助手会把整个
     #   resource 当持久目录跳过 ⇒ 后端换了新版本、resource\public 里网页还是旧版

@@ -212,6 +212,13 @@ run_check "Windows 升级停托盘" "$ROOT" \
 run_check "Windows 升级前端资源同步" "$ROOT" \
   'node --test scripts/windows-upgrade-resource-guard.test.mjs'
 
+# ---------- Windows 单机版：升级不能丢客户上传的 HTTPS 证书 ----------
+# 2026-12-17 隐患：整目录替换 vendor 会把客户上传的真证书删掉、回落成包内自签；
+# 新助手替换 vendor 时保留 TLS 文件，新 ctl 启动调 uvp-setup restore-tls 从升级
+# 备份找回旧助手删掉的证书。两层契约静态守住。
+run_check "Windows 升级保留 HTTPS 证书" "$ROOT" \
+  'node --test scripts/windows-upgrade-tls-guard.test.mjs'
+
 # ---------- 完整档额外检查 ----------
 if [ "$MODE" = "full" ]; then
   if [ -x "$WEB_BIN/vue-tsc" ]; then

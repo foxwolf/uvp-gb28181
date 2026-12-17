@@ -53,6 +53,8 @@ func main() {
 		err = runZLMRecordPath(os.Args[2:])
 	case "sync-resource":
 		err = runSyncResource(os.Args[2:])
+	case "restore-tls":
+		err = runRestoreTLS(os.Args[2:])
 	case "secret-sync":
 		err = runSecretSync(os.Args[2:])
 	case "rtc-externip":
@@ -109,6 +111,8 @@ func usage() {
 		"  uvp-setup https-render --root <包根>   # 应用页面保存的 HTTPS 配置",
 		"  uvp-setup sync-resource --root <安装根> [--state <updater-state>]",
 		"      # 启动兜底：把与当前 version.json 一致的升级候选包里的前端等资源同步到安装根",
+		"  uvp-setup restore-tls --root <安装根> [--state <updater-state>]",
+		"      # 启动兜底：升级把客户上传的 HTTPS 证书重置成自签时，从升级备份里找回",
 		"  uvp-setup reset-admin [--root <包根>] [--db <uvp.db>] [--config <config.yml>] [--username admin]",
 		"      [--password <明文>] [--no-force-change] [--no-unlock]",
 		"      # 忘记登录口令时用：把账号口令还原成出厂初始口令，并重新要求首次登录改密",
