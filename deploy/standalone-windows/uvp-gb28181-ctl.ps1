@@ -97,6 +97,8 @@ $BaselineFile = Join-Path $ConfDir '.port-baseline'
 
 $ServerExe   = Join-Path $BinDir 'uvp-server.exe'
 $SetupExe    = Join-Path $BinDir 'uvp-setup.exe'
+# 托盘启动器（双击入口，常驻托盘）。升级替换时必须先让它退出，否则 Windows 锁住映像。
+$TrayExe     = Join-Path $Root 'UVP-GB28181.exe'
 $RedisDir    = Join-Path $VendorDir 'redis'
 $RedisExe    = Join-Path $RedisDir 'redis-server.exe'
 $RedisCli    = Join-Path $RedisDir 'redis-cli.exe'
@@ -131,6 +133,8 @@ $BackendPidFile = Join-Path $RunDir 'backend.pid'
 $RedisPidFile   = Join-Path $RunDir 'redis.pid'
 $ZlmPidFile     = Join-Path $RunDir 'zlm.pid'
 $NginxPidFile   = Join-Path $RunDir 'nginx.pid'
+# 升级/回滚停掉托盘后留下，收尾的 start 见到它就把托盘以 --quiet 拉回来。
+$TrayRespawnFlag = Join-Path $RunDir 'tray-respawn.flag'
 
 # ---------------------------------------------------------------- 升级助手 ----
 # 与 Linux 版布局一致：updater\ 固定在安装根，不随版本切换被替换。
@@ -1712,6 +1716,49 @@ function Stop-Updater {
     Remove-Item -LiteralPath $UpdaterSocket -Force -ErrorAction SilentlyContinue
 }
 
+# ---------------------------------------------------------------- 托盘启动器 ----
+# ⛔⛔ 2026-12-17 现场（客户机 1.2.0 升级新版本）：托盘 UVP-GB28181.exe 还在跑时，
+#   升级助手替换安装根里的同名 exe 会被 Windows 拒绝（正在运行的映像不能删）⇒
+#   `unlinkat ... Access is denied`，激活失败；自动回滚恢复程序快照又要先删同一个
+#   文件 ⇒ 再失败 ⇒ 门禁卡在 recovery，整套服务起不来。
+#   stop-for-upgrade 以前只停 后端/ZLM/Redis，从不碰托盘 —— 这里补齐：升级/回滚
+#   停服时先退出托盘并留标记，收尾的 start 再把托盘拉回来（见 Restore-TrayIfNeeded）。
+function Stop-TrayForUpgrade {
+    if (-not (Test-Path -LiteralPath $TrayExe)) { return }
+    $pids = @(Get-PidByExe -ExePath $TrayExe)
+    if ($pids.Count -eq 0) { return }
+    $failed = @()
+    foreach ($pidValue in $pids) {
+        if (-not (Stop-ProcessTree -ProcessId $pidValue -ExePath $TrayExe)) { $failed += $pidValue }
+    }
+    if ($failed.Count -gt 0) {
+        $script:StopFailures++
+        Write-UvpErr ("托盘启动器停止失败（PID " + ($failed -join ',') + "）—— 它仍占用 UVP-GB28181.exe，升级替换与回滚都会失败；" +
+            "请右键托盘图标「退出」（或任务管理器结束 UVP-GB28181.exe）后重试。")
+        return
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
+        Set-Content -LiteralPath $TrayRespawnFlag -Value '1' -Encoding ASCII -ErrorAction Stop
+    } catch { }
+    Write-UvpDet '托盘启动器已退出（升级完成后自动恢复）'
+}
+
+# 升级/回滚收尾的 start 把托盘拉回来。带 --quiet：只恢复托盘图标，不再自动弹浏览器
+# （服务刚起来时用户可能正开着别的页面）。标记文件由 Stop-TrayForUpgrade 或候选版
+# 后端 -migrate-up（旧版控制脚本不认识托盘的首次升级）落下。
+function Restore-TrayIfNeeded {
+    if (-not (Test-Path -LiteralPath $TrayRespawnFlag)) { return }
+    Remove-Item -LiteralPath $TrayRespawnFlag -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $TrayExe)) { return }
+    if (@(Get-PidByExe -ExePath $TrayExe).Count -gt 0) { return }
+    try {
+        Start-Process -FilePath $TrayExe -ArgumentList '--quiet' -WorkingDirectory $Root | Out-Null
+    } catch {
+        Write-UvpWarn "托盘启动器自动恢复失败（可手动双击 UVP-GB28181.exe）：$($_.Exception.Message)"
+    }
+}
+
 function Invoke-UpdaterStatus {
     if (Test-UpdaterRunning) {
         Write-UvpDet ('升级助手  ' + (Format-Status -Alive $true -Detail 'updater.sock'))
@@ -1775,6 +1822,7 @@ function Invoke-Start {
     # 最后才是「启动完成 + 访问地址」—— 让地址停在屏幕最后、不被一堆端口号冲掉。
     Write-PortPlan -Ports $config.Ports
     Write-StartSummary -Ports $config.Ports -LanIP (Get-LanIP)
+    Restore-TrayIfNeeded
     Write-Host ''
 }
 
@@ -1813,6 +1861,8 @@ function Invoke-Stop {
     Write-Banner
     if ($ForUpgrade) {
         Write-UvpLog '正在停止业务服务，管理页面与升级助手继续提供升级进度'
+        # 托盘持有 UVP-GB28181.exe 映像锁；不退掉它，后面的程序替换/快照恢复必失败。
+        Stop-TrayForUpgrade
     } else {
         Write-UvpLog '正在停止服务（顺序：管理页面 → 后端 → 流媒体 → 缓存）'
     }

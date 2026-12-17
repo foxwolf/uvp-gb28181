@@ -58,3 +58,24 @@ func TestFindPowerShellShape(t *testing.T) {
 		t.Fatalf("findPowerShell()=%q 不像 PowerShell 路径", got)
 	}
 }
+
+func TestWantQuiet(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "无参数", args: nil, want: false},
+		{name: "--quiet", args: []string{"--quiet"}, want: true},
+		{name: "带空白", args: []string{" --quiet "}, want: true},
+		{name: "/quiet", args: []string{"/quiet"}, want: true},
+		{name: "其它参数", args: []string{"--open"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := wantQuiet(tc.args); got != tc.want {
+				t.Fatalf("wantQuiet(%v)=%v want %v", tc.args, got, tc.want)
+			}
+		})
+	}
+}

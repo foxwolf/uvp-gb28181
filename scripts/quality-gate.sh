@@ -216,6 +216,12 @@ run_check "Windows 升级助手路径与授权锁" "$ROOT" \
 run_check "Windows ZLM 配置路径" "$ROOT" \
   'node --test scripts/standalone-windows-zlm-ini-path.test.mjs'
 
+# ---------- Windows 单机版：升级前必须先退托盘 ----------
+# 2026-12-17 现场：托盘 UVP-GB28181.exe 在跑时升级，替换 exe 被 Windows 拒绝，
+# 回滚恢复快照再撞同一文件 ⇒ 门禁卡 recovery、服务起不来。三层修复静态守住。
+run_check "Windows 升级停托盘" "$ROOT" \
+  'node --test scripts/windows-upgrade-tray-guard.test.mjs'
+
 # ---------- 完整档额外检查 ----------
 if [ "$MODE" = "full" ]; then
   if [ -x "$WEB_BIN/vue-tsc" ]; then

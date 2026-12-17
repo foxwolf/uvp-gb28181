@@ -68,7 +68,22 @@ var (
 	// 服务端口是否已探通。用来区分「用户看完按任意键正常关窗」和
 	// 「启动还没跑完就把窗口叉掉了」——后者要留一条日志、tooltip 也别再报运行中。
 	svcReady atomic.Bool
+
+	// quietMode 由 --quiet 打开：升级收尾被控制脚本自动拉起来时用。
+	// 只恢复托盘图标，不弹任何窗口、不自动开浏览器（用户可能正开着自己的页面）。
+	quietMode bool
 )
+
+// wantQuiet 判断命令行是否带 --quiet（也接受 /quiet 形式）。
+func wantQuiet(args []string) bool {
+	for _, arg := range args {
+		switch strings.TrimSpace(arg) {
+		case "--quiet", "/quiet":
+			return true
+		}
+	}
+	return false
+}
 
 // startWindowTitle 是启动窗口的标题，必须和 start.cmd 里那行 title 完全一致。
 // 托盘要靠它找到那个窗口（窗口是 cmd 的 start 开的，我们拿不到它的 PID）。
@@ -105,6 +120,7 @@ func actionTimeout(action string) time.Duration {
 }
 
 func main() {
+	quietMode = wantQuiet(os.Args[1:])
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -125,6 +141,12 @@ func main() {
 		return
 	}
 	if !acquireSingleInstance() {
+		// 升级收尾的自动恢复是 --quiet：此刻可能还没等旧托盘彻底退出（或用户又
+		// 双击了一份），已有实例在跑就安静收场，绝不能在这种时机弹确认框。
+		if quietMode {
+			logf("已有实例在运行，--quiet 直接退出")
+			return
+		}
 		// 已经有一套在跑。双击的意图基本都是「我要用它」，而不是「再开一份」；
 		// 但双击得太快（启动还没完）时页面还打不开，所以先分清这两种情况：
 		//   - 服务已就绪 → 问要不要打开管理页面（托盘图标在 Win11 可能被折叠，
@@ -263,8 +285,18 @@ func launchStartWindow() {
 	if ok && portOpen(hostPort(rawURL)) {
 		svcReady.Store(true)
 		systray.SetTooltip("UVP-GB28181 服务运行中 · 右键可管理")
+		if quietMode {
+			logf("服务已在运行（%s），--quiet 只恢复托盘图标，不打开页面", rawURL)
+			return
+		}
 		logf("服务已在运行（%s），跳过启动窗口并打开管理页面", rawURL)
 		openURL(rawURL)
+		return
+	}
+	// --quiet 是升级收尾的自动恢复，不是用户双击：服务没探到就安静放弃，
+	// 不要凭空弹启动窗口/错误框（升级校验阶段本来就会自己起服务）。
+	if quietMode {
+		logf("--quiet：服务尚未就绪（%s），不打开启动窗口", rawURL)
 		return
 	}
 
