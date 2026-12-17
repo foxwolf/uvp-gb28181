@@ -7,8 +7,10 @@ import test from 'node:test';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 
 import {
+  GITEE_ATTACHMENT_LIMIT_BYTES,
   checkArtifacts,
   checkNginxVersion,
+  checkReleaseBranchBaseline,
   checkSchemaBaseline,
   checkZlmFreshness,
   collectFiles,
@@ -317,4 +319,50 @@ test('规则⑤：包里没有对应文件或读不出时只 WARN，不当作通
   });
   assert.equal(checks.length, 1);
   assert.equal(checks[0].level, 'WARN');
+});
+
+// 规则⑥：Gitee 单附件 100MiB 硬限（2026-12-17 1.2.9 的 amd64 包只超 10.9KB 被拒）
+test('规则⑥：绿色包超过 Gitee 100MiB 上限必须 BLOCK，恰好等于上限不拦', () => {
+  const over = complete.map((name) =>
+    name === `uvp-gb28181-linux-amd64-${VERSION}.tar.gz`
+      ? { name, rel: name, path: `/tmp/${name}`, bytes: GITEE_ATTACHMENT_LIMIT_BYTES + 1 }
+      : { name, rel: name, path: `/tmp/${name}`, bytes: 1024 });
+  const blocked = checkArtifacts(over, VERSION).checks.filter((check) => check.level === 'BLOCK');
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].title, 'Gitee 附件 100MiB 上限');
+  assert.match(blocked[0].detail, /linux-amd64/);
+  assert.match(blocked[0].detail, /gzip -9 -n/);
+
+  const exact = over.map((file) =>
+    file.name === `uvp-gb28181-linux-amd64-${VERSION}.tar.gz`
+      ? { ...file, bytes: GITEE_ATTACHMENT_LIMIT_BYTES }
+      : file);
+  assert.deepEqual(checkArtifacts(exact, VERSION).checks.filter((check) => check.level === 'BLOCK'), []);
+});
+
+// 规则⑦：release/* 分支必须包含 develop 基线（2026-12-17 1.2.9 基于旧分支切出后整包重编）
+test('规则⑦：release 分支没合 develop 必须 BLOCK；已包含就 OK', () => {
+  const notMerged = checkReleaseBranchBaseline({
+    currentBranch: () => 'release/1.2.9\n',
+    hasRef: () => true,
+    isAncestor: () => false
+  });
+  assert.equal(notMerged[0].level, 'BLOCK');
+  assert.match(notMerged[0].detail, /git merge develop/);
+
+  const merged = checkReleaseBranchBaseline({
+    currentBranch: () => 'release/1.2.9',
+    hasRef: () => true,
+    isAncestor: () => true
+  });
+  assert.equal(merged[0].level, 'OK');
+});
+
+test('规则⑦：非 release 分支跳过、detached HEAD / 缺 develop 只 WARN', () => {
+  assert.equal(checkReleaseBranchBaseline({ currentBranch: () => 'develop' })[0].level, 'OK');
+  assert.equal(checkReleaseBranchBaseline({ currentBranch: () => '' })[0].level, 'WARN');
+  assert.equal(checkReleaseBranchBaseline({
+    currentBranch: () => 'release/1.2.9',
+    hasRef: () => false
+  })[0].level, 'WARN');
 });

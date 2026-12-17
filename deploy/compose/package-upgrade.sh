@@ -143,9 +143,20 @@ log "打包 $ARCHIVE"
 #   （没有 x 位）⇒ 连 `cd` 进去都 Permission denied，Go 里 os.ReadFile
 #   也会在路径中间目录上失败。大写 X 只给「目录」和「本来就有执行位的文件」
 #   补 x，文件仍然是 0644、目录是 0755。
-tar --format=ustar --owner=0 --group=0 --numeric-owner \
+#
+# ⛔ macOS 自带 bsdtar 没有 --mode（2026-12-17 在 hub-66 上就卡在这里，只能把 arm64 镜像
+#   归档传回 220 重打）：bsdtar 路径改为先在暂存目录把权限归一（目录 0755 / 文件 0644），
+#   再用 bsdtar 兼容的固定属主 + 关扩展属性参数归档。产物内容与 GNU tar 路径语义等价。
+if tar --version 2>/dev/null | grep -qi bsdtar; then
+  find "$PKG" -type d -exec chmod 0755 {} +
+  find "$PKG" -type f -exec chmod 0644 {} +
+  tar --format=ustar --uid 0 --gid 0 --no-xattrs --no-mac-metadata \
+    -cf "$ARCHIVE" -C "$STAGE" "$STEM"
+else
+  tar --format=ustar --owner=0 --group=0 --numeric-owner \
     --mode='u=rwX,go=rX' \
     -cf "$ARCHIVE" -C "$STAGE" "$STEM"
+fi
 ( cd "$OUT_DIR" && sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256" )
 
 log "完成："
