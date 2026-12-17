@@ -225,7 +225,7 @@ async function main() {
   const gitSha = currentGitSha();
   const checks = [];
 
-  if (!args.localOnly && !args.skipLocal) {
+  if (!args.skipLocal) {
     for (const check of checkReleaseBranchBaseline()) {
       checks.push({ ...check, title: `本地 · ${check.title}` });
     }
