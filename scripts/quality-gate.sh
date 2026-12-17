@@ -183,6 +183,10 @@ run_check "在线升级发布脚本" "$ROOT" 'node --test scripts/publish-upgrad
 # 只看 MediaServer、只看存在性、或只看时间戳都会让旧二进制被当成可复用。
 run_check "ZLM 产物复用判定" "$ROOT" 'node --test scripts/zlm-reuse-check.test.mjs'
 
+# ---------- 原生二进制构建：离线源码目录必须真挂进容器 ----------
+# UVP_SRCDIR 只传 `-e` 不挂 `-v` ⇒ 容器里目录不存在、秒失败；离线/66 构建都靠它。
+run_check "UVP_SRCDIR 源码挂载" "$ROOT" 'node --test scripts/standalone-srcdir-mount.test.mjs'
+
 # ---------- 发版上传并发与官网兜底部署 ----------
 # 上传链改并发后：同毫秒临时文件互踩、一条链失败打断另一条、只按状态码误判官网已上线，
 # 这三类回归在演练里都看不出来，必须由单测守住。

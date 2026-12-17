@@ -157,6 +157,7 @@ if [ "${UVP_INSIDE_BUILDER:-0}" != "1" ]; then
       --platform "$BUILD_PLATFORM" \
       -u "$run_user" \
       -v "$REPO_ROOT":/src -w /src \
+      ${SRC_PROVIDED:+-v "$SRC_PROVIDED":/src/.uvp-src:ro} \
       -e UVP_INSIDE_BUILDER=1 \
       -e UVP_NGINX_VERSION="$NGINX_VERSION" \
       -e UVP_OPENSSL_VERSION="$OPENSSL_VERSION" \
