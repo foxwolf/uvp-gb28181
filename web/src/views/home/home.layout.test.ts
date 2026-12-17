@@ -180,6 +180,18 @@ describe("editable realtime dashboard layout", () => {
     expect(source).toMatch(/\.platform-info\s*\{[^}]*display:\s*grid;[^}]*flex:\s*1;/s);
   });
 
+  it("keeps platform environment cells wrapping inside their own grid column", () => {
+    // 部署方式（Docker Compose 部署）比另外两格长，必须允许折行且优先级高于 .platform-info strong 的 nowrap，
+    // 否则文字会溢出本列压到隔壁列（首页平台信息卡片曾出现重叠）。
+    expect(source).toMatch(
+      /\.platform-info\s+\.platform-env-cell\s+strong\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s
+    );
+    // 第一行三列宽度为 0.8fr / 0.9fr / 1.3fr，最长的部署方式必须放在最宽的第三列。
+    const envCells = [...source.matchAll(/<small>(操作系统|数据库|部署方式)<\/small>/g)].map(m => m[1]);
+    expect(envCells).toEqual(["操作系统", "数据库", "部署方式"]);
+    expect(source).toMatch(/\.platform-info\s+\.platform-env-cell\s+strong\s*\{[^}]*max-width:\s*100%;/s);
+  });
+
   it("keeps cumulative traffic and realtime rate as different metrics", () => {
     expect(source).toContain("selectedTrafficValue");
     expect(source).toContain("trafficDirection");

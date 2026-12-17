@@ -181,13 +181,13 @@
                 ></span
               >
               <span class="platform-env-cell"
-                ><small>部署方式</small><strong>{{ environmentDeployment }}</strong></span
-              >
-              <span class="platform-env-cell"
                 ><small>操作系统</small><strong>{{ environmentOS }}</strong></span
               >
               <span class="platform-env-cell"
                 ><small>数据库</small><strong>{{ environmentDatabase }}</strong></span
+              >
+              <span class="platform-env-cell"
+                ><small>部署方式</small><strong>{{ environmentDeployment }}</strong></span
               >
             </div>
           </template>
@@ -1005,9 +1005,14 @@ onBeforeUnmount(() => {
   align-items: center;
   margin-top: 7px;
 }
-.platform-env-cell strong {
-  font-size: 14px;
+
+/* 运行环境三格（操作系统 / 数据库 / 部署方式）：第三格是宽列，供较长的部署方式文案折行，
+   不能继承 .platform-info strong 的 nowrap（同优先级后声明会赢，导致文案溢出压到隔壁列）。 */
+.platform-info .platform-env-cell strong {
+  max-width: 100%;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.3;
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -1321,6 +1326,9 @@ onBeforeUnmount(() => {
     gap: 12px;
   }
   .platform-info > .platform-clock {
+    grid-column: 1/-1;
+  }
+  .platform-info > .platform-env-cell:last-child {
     grid-column: 1/-1;
   }
   .platform-info > span > strong {
