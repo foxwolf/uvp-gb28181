@@ -178,6 +178,12 @@ fi
 # 动指针不能动清单。这三条都靠这个测试守住。
 run_check "在线升级发布脚本" "$ROOT" 'node --test scripts/publish-upgrade-channel.test.mjs'
 
+# ---------- 发版上传并发与官网兜底部署 ----------
+# 上传链改并发后：同毫秒临时文件互踩、一条链失败打断另一条、只按状态码误判官网已上线，
+# 这三类回归在演练里都看不出来，必须由单测守住。
+run_check "发版上传并发与官网兜底" "$ROOT" \
+  'node --test scripts/lib/concurrency.test.mjs scripts/publish-release.test.mjs scripts/site-rollout.test.mjs'
+
 # ---------- 增量升级包生成器 ----------
 # 增量包会直接覆盖现场机的程序文件，误把 config/ 或 data/ 打进去就等于换了台机器；
 # 助手镜像若就地覆盖正在运行的进程，看着"换了却没生效"。这两条都靠这个测试守住。
