@@ -359,6 +359,11 @@ if ($SkipBuild) {
     } else {
     Log "阶段 1/4 · 构建前端产物（SIP 默认端口 $SipPort 构建期注入）"
     $viteJs = Join-Path $WebDir 'node_modules\vite\bin\vite.js'
+    if (-not (Test-Path -LiteralPath $viteJs) -and (Test-Path -LiteralPath $DistIndex)) {
+        # 2026-12-17：52 上没装 web\node_modules，带 dist 重跑时忘加 -SkipFrontend 会白失败一次；
+        # 既然 dist 已在，直接自动复用（后面的 SIP 端口/构建号断言仍会校验 dist 有效性）。
+        Warn '未安装 web\node_modules\vite，但 web\dist 已存在 —— 自动跳过前端构建，复用现有 dist（SIP 端口/构建号断言仍会校验）'
+    } else {
     if (-not (Test-Path -LiteralPath $viteJs)) {
         Fail "找不到 $viteJs —— 先在 web\ 下执行 pnpm install"
     }
@@ -385,6 +390,7 @@ if ($SkipBuild) {
     }
     if (-not (Test-Path -LiteralPath $DistIndex)) { Fail "前端构建后仍没有 $DistIndex" }
     Ok "前端产物已生成"
+    }
     }
 }
 

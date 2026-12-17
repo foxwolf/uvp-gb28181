@@ -38,6 +38,12 @@ test("parseArgs：--concurrency 接受正整数，0 或非数字直接报错", (
   assert.throws(() => parseArgs(["--version", "9.9.9", "--concurrency", "abc"]), /--concurrency/);
 });
 
+test("parseArgs：GitHub 渠道默认关闭，只有显式 --with-github 才打开", () => {
+  assert.equal(parseArgs(["--version", "9.9.9"]).withGithub, false);
+  assert.equal(parseArgs(["--version", "9.9.9", "--only", "gitee"]).withGithub, false);
+  assert.equal(parseArgs(["--version", "9.9.9", "--with-github"]).withGithub, true);
+});
+
 test("curlRequest：成功解析响应 JSON，HTTP 非 2xx 报出状态码与响应体", async () => {
   const server = await startServer();
   const dir = mkdtempSync(path.join(os.tmpdir(), "uvp-curl-test-"));

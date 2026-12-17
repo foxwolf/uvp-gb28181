@@ -42,8 +42,10 @@ test('standalone package excludes Git directories and submodule pointers while p
 
 test('build-standalone.sh 的两条打包命令都显式改写归档属主', () => {
   const source = readFileSync(new URL('../deploy/standalone/build-standalone.sh', import.meta.url), 'utf8');
-  const commands = source.split(String.fromCharCode(10)).filter((line) => line.includes('-czf "${ARCHIVE}"'));
-  assert.equal(commands.length, 2, '应当只有 GNU tar / bsdtar 两条打包命令');
+  const commands = source
+    .split(String.fromCharCode(10))
+    .filter((line) => line.includes('-cf - -C "${STAGE}" "${PKG_ROOT}"') && line.includes('gzip -9 -n'));
+  assert.equal(commands.length, 2, '应当只有 GNU tar / bsdtar 两条打包命令，且都用 gzip -9 -n');
   for (const line of commands) {
     assert.match(line, /\$\{TAR_OWNER_FLAGS\}/, `打包命令没带属主改写：${line.trim()}`);
   }

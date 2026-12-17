@@ -13,6 +13,11 @@
  *   ⑤ 三平台包内嵌的 nginx 版本必须都等于 `deploy/standalone/build-nginx.sh`
  *      的默认版本（2026-12-17 加：Linux 两份 11 月已升 1.30.6，Windows 那份
  *      vendor 还停在 1.26.2 —— vendor 在 52 机器上不在仓库里，没人发现）。
+ *   ⑥ 绿色包体积不得超过 Gitee 单附件上限 100MiB（104,857,600 字节）
+ *      （2026-12-17 加：1.2.9 的 linux-amd64 包用默认 gzip -6 打成 104,868,527，
+ *      只超 10.9KB 被 Gitee 400 拒，被迫重压 + 重签离线升级包）。
+ *   ⑦ release/* 分支必须包含 develop 基线（2026-12-17 加：1.2.9 基于旧分支切出，
+ *      合入 develop 后才暴露 nginx 1.30.6、UVP_SRCDIR 挂载、arm64 buildinfo 缺失，整包重编多轮）。
  *
  * 第三条是这套检查里唯一"看外部世界"的一项：比对 `deploy/zlm-artifacts.lock.json`
  * 记录的被验收补丁提交，与 ZLMediaKit-UVP 远端 HEAD。落后 ⇒ 直接 BLOCK，别不吭声出包。
@@ -47,6 +52,9 @@ export const GREEN_PACKAGES = [
   'uvp-gb28181-windows-amd64-{v}.zip'
 ];
 
+/** Gitee Release 单附件硬上限：100MiB（2026-12-17 1.2.9 实测 104,868,527 被 400 拒）。 */
+export const GITEE_ATTACHMENT_LIMIT_BYTES = 104_857_600;
+
 /** docker 离线包：amd64 与 arm64 都必须有（规则①）。 */
 export const DOCKER_PACKAGES = [
   'uvp-gb28181-docker-linux-amd64-{v}.tar.gz',
@@ -77,7 +85,8 @@ export function collectFiles(dir) {
     path,
     // 统一成 / 分隔的相对路径，便于在 Windows 出包机上也能匹配
     rel: path.slice(dir.length + 1).split(sep).join('/'),
-    name: path.split(/[\\/]/).pop()
+    name: path.split(/[\\/]/).pop(),
+    bytes: statSync(path).size
   }));
 }
 
@@ -98,8 +107,19 @@ export function checkArtifacts(files, version) {
 
   for (const template of GREEN_PACKAGES) {
     const name = template.replace('{v}', version);
-    if (names.has(name)) {
+    const file = files.find((item) => item.name === name);
+    if (file) {
       checks.push({ level: 'OK', title: '绿色包', detail: name });
+      if (typeof file.bytes === 'number' && file.bytes > GITEE_ATTACHMENT_LIMIT_BYTES) {
+        checks.push({
+          level: 'BLOCK',
+          title: 'Gitee 附件 100MiB 上限',
+          detail: `${name} 实测 ${file.bytes} 字节（${(file.bytes / 1048576).toFixed(2)} MiB）> `
+            + `${GITEE_ATTACHMENT_LIMIT_BYTES}（100 MiB），Gitee 上传会被 400 拒绝 —— `
+            + '用 `build-standalone.sh`（已改 gzip -9 -n）重打；已打好的包可重压：'
+            + '`gzip -dc 包 > /tmp/u.tar && gzip -9 -n -c /tmp/u.tar > 新包`，再重算 .sha256 并重签对应离线升级包'
+        });
+      }
       if (!names.has(`${name}.sha256`)) {
         checks.push({ level: 'WARN', title: '绿色包校验值', detail: `缺 ${name}.sha256（发布时会重算，但现场核对就没得比了）` });
       }
@@ -245,6 +265,76 @@ export function checkNginxVersion({
 
 function run(cmd, args) {
   return execFileSync(cmd, args, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function gitCurrentBranch() {
+  return run('git', ['branch', '--show-current']).trim();
+}
+
+function gitHasRef(ref) {
+  try {
+    run('git', ['rev-parse', '--verify', '--quiet', ref]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function gitIsAncestor(ancestor, descendant) {
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd: REPO_ROOT, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 规则⑦：release/* 分支必须包含 develop 基线。
+ * 1.2.9 从旧 release 分支切出，合进 develop 才发现 nginx/UVP_SRCDIR/buildinfo/ZLM 锁全是旧的 ⇒ 整包重编。
+ */
+export function checkReleaseBranchBaseline({
+  currentBranch = gitCurrentBranch,
+  hasRef = gitHasRef,
+  isAncestor = gitIsAncestor,
+  baseRef = 'develop'
+} = {}) {
+  let branch = '';
+  try {
+    branch = String(currentBranch() || '').trim();
+  } catch (error) {
+    return [{ level: 'WARN', title: '分支基线', detail: `读不到当前分支（${error.message}），无法确认是否包含 ${baseRef} 基线` }];
+  }
+  if (!branch) {
+    return [{ level: 'WARN', title: '分支基线', detail: `当前是 detached HEAD，无法确认 release 分支是否包含 ${baseRef} 基线` }];
+  }
+  if (!branch.startsWith('release/')) {
+    return [{ level: 'OK', title: '分支基线', detail: `当前分支 ${branch} 不是 release/*，跳过 ${baseRef} 基线检查` }];
+  }
+  let baseExists = false;
+  try {
+    baseExists = Boolean(hasRef(baseRef));
+  } catch {
+    baseExists = false;
+  }
+  if (!baseExists) {
+    return [{ level: 'WARN', title: '分支基线', detail: `找不到 ${baseRef} 分支，无法确认 ${branch} 的基线` }];
+  }
+  let ancestor = false;
+  try {
+    ancestor = Boolean(isAncestor(baseRef, 'HEAD'));
+  } catch (error) {
+    return [{ level: 'WARN', title: '分支基线', detail: `无法比较 ${branch} 与 ${baseRef}（${error.message}）` }];
+  }
+  if (ancestor) {
+    return [{ level: 'OK', title: '分支基线', detail: `${branch} 已包含 ${baseRef} 基线` }];
+  }
+  return [{
+    level: 'BLOCK',
+    title: '分支基线',
+    detail: `${branch} 未包含 ${baseRef}（会缺最新构建修复/nginx 版本；1.2.9 因此重编多轮）—— `
+      + `先在 release 分支执行 git merge ${baseRef} 再出包`
+  }];
 }
 
 /** 通过 GitHub API 判断"远端是否领先"；注入点，单测里换成假实现。 */
@@ -428,6 +518,7 @@ function main() {
   const checks = [
     ...checkZlmFreshness({ offline: options.offline, head: options.head }),
     ...checkSchemaBaseline(),
+    ...checkReleaseBranchBaseline(),
     ...checkArtifacts(files, version).checks,
     ...checkNginxVersion({ files, version })
   ];
@@ -446,7 +537,7 @@ function main() {
     console.log('结论：还不具备发版条件，上面 ⛔ 的补齐后再跑一次。');
     return 1;
   }
-  console.log('结论：三平台包 / 双架构 docker 包 / 升级包 / ZLM 新鲜度 / schema 基线 / nginx 版本 全部就位。');
+  console.log('结论：三平台包 / 双架构 docker 包 / 升级包 / ZLM 新鲜度 / schema 基线 / 分支基线 / nginx 版本 / 附件体积 全部就位。');
   return 0;
 }
 

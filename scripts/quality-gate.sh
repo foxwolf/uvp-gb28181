@@ -194,6 +194,16 @@ run_check "UVP_SRCDIR 源码挂载" "$ROOT" 'node --test scripts/standalone-srcd
 run_check "发版上传并发与官网兜底" "$ROOT" \
   'node --test scripts/lib/concurrency.test.mjs scripts/publish-release.test.mjs scripts/site-rollout.test.mjs'
 
+# ---------- 发版预检 / 构建环境自检 / 并行出包 / 离线升级包 ----------
+# 1.2.9 首次走新流程踩出来的四个坑，每条都由单测守住：
+#   · 绿色包超 Gitee 100MiB 硬限、release 分支没合 develop（release-preflight）
+#   · 三台构建机探针解析与规则判定（release-env-check）
+#   · 并行触发 + 依赖顺序（release-build-green）
+#   · 离线升级包 payload / 说明裁剪 / sequence（build-offline-upgrades）
+run_check "发版预检规则" "$ROOT" 'node --test scripts/release-preflight.test.mjs'
+run_check "构建环境自检与并行出包" "$ROOT" \
+  'node --test scripts/release-env-check.test.mjs scripts/release-build-green.test.mjs scripts/build-offline-upgrades.test.mjs'
+
 # ---------- 增量升级包生成器 ----------
 # 增量包会直接覆盖现场机的程序文件，误把 config/ 或 data/ 打进去就等于换了台机器；
 # 助手镜像若就地覆盖正在运行的进程，看着"换了却没生效"。这两条都靠这个测试守住。

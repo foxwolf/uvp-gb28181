@@ -1041,12 +1041,15 @@ if [ "$TAR_BIN" = "tar" ]; then
     TAR_XATTR_FLAG="--no-xattrs"
   fi
   log "  打包器: bsdtar（${TAR_XATTR_FLAG:-无扩展属性开关}，${TAR_OWNER_FLAGS:-无属主改写}）"
-  "$TAR_BIN" --format=ustar ${TAR_XATTR_FLAG} ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_ROOT}"
+  "$TAR_BIN" --format=ustar ${TAR_XATTR_FLAG} ${TAR_OWNER_FLAGS} -cf - -C "${STAGE}" "${PKG_ROOT}" | gzip -9 -n > "${ARCHIVE}"
 else
   log "  打包器: ${TAR_BIN}（GNU tar，--format=gnu，${TAR_OWNER_FLAGS:-无属主改写}）"
-  "$TAR_BIN" --format=gnu ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_ROOT}"
+  "$TAR_BIN" --format=gnu ${TAR_OWNER_FLAGS} -cf - -C "${STAGE}" "${PKG_ROOT}" | gzip -9 -n > "${ARCHIVE}"
 fi
 test -s "$ARCHIVE" || fail "产物为空"
+# ⛔ 必须用 gzip -9 -n（最高压缩 + 不写时间戳）：Gitee 单附件上限 100MiB（104857600 字节），
+#   1.2.9 的 linux-amd64 包用 tar -czf（默认 -6）打出来 104,868,527 字节，只超 10.9KB 被 400 拒，
+#   又得在出包机上重压 + 重算 sha256 + 重签离线升级包。预检也有同样一条硬拦（防旧产物漏网）。
 
 # 抽一行给现场看：属主列必须是 0/0（GNU tar）或 0 0（bsdtar）。这一行能一眼
 # 看出"包是不是又被出包机的普通用户身份染上了"。

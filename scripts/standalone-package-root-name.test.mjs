@@ -37,7 +37,9 @@ test('Linux 包内顶层目录固定为 uvp-gb28181，压缩包名仍带版本',
   assert.match(vars.get('PKG_STEM') ?? '', /uvp-gb28181-\$\{PKG_OS\}-\$\{PKG_ARCH\}-\$\{VERSION\}/, '压缩包名必须继续带系统/架构/版本');
   assert.equal(vars.get('PKG'), '"$STAGE/${PKG_ROOT}"', '打包用的目录必须取 PKG_ROOT');
   // tar 必须把 PKG_ROOT 作为归档根目录，否则解压后又是一层带版本的目录。
-  const tarLines = linuxBuild.split('\n').filter((line) => line.includes('-czf "${ARCHIVE}"'));
+  const tarLines = linuxBuild
+    .split('\n')
+    .filter((line) => line.includes('-cf - -C "${STAGE}" "${PKG_ROOT}"') && line.includes('gzip -9 -n'));
   assert.ok(tarLines.length >= 2, '应能找到 GNU/bsdtar 两条归档命令');
   for (const line of tarLines) {
     assert.match(line, /-C "\$\{STAGE\}" "\$\{PKG_ROOT\}"/, `归档根目录写错了：${line.trim()}`);
