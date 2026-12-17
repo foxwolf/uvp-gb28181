@@ -206,6 +206,12 @@ run_check "Windows ZLM 配置路径" "$ROOT" \
 run_check "Windows 升级停托盘" "$ROOT" \
   'node --test scripts/windows-upgrade-tray-guard.test.mjs'
 
+# ---------- Windows 单机版：升级必须更新 resource/public 前端 ----------
+# 2026-12-17 现场：旧助手把 resource 当持久目录跳过 ⇒ 后端新版、网页旧版；
+# 新 ctl 启动调 uvp-setup sync-resource 从候选包兜底。两层契约静态守住。
+run_check "Windows 升级前端资源同步" "$ROOT" \
+  'node --test scripts/windows-upgrade-resource-guard.test.mjs'
+
 # ---------- 完整档额外检查 ----------
 if [ "$MODE" = "full" ]; then
   if [ -x "$WEB_BIN/vue-tsc" ]; then

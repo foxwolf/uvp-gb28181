@@ -1809,6 +1809,17 @@ function Invoke-Start {
     Invoke-RtcExternIP
     Invoke-NginxConfRender
     Invoke-TlsMaterial
+    # ⛔ 升级后前端资源自愈：执行升级的是客户机当时安装的助手，旧助手会把整个
+    #   resource 当持久目录跳过 ⇒ 后端换了新版本、resource\public 里网页还是旧版
+    #   （页面一直提示「前端与服务端不一致」且刷新无效）。新助手要下次启动才换上，
+    #   所以这里按候选包的 version.json 匹配当前版本，把网页等程序资源补同步到安装根，
+    #   保留 uploads 用户数据；同一 build_id 只同步一次。失败不阻断启动。
+    if (Test-Path -LiteralPath $SetupExe) {
+        & $SetupExe 'sync-resource' '--root' $Root '--state' $UpdaterState
+        if ($LASTEXITCODE -ne 0) {
+            Write-UvpWarn '升级包前端资源同步失败（下次启动会重试，不影响本次启动）'
+        }
+    }
 
     Write-UvpLog '阶段 3/3 · 启动服务'
     Start-Zlm -Ports $config.Ports
