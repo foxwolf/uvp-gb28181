@@ -1,7 +1,7 @@
 {
   "name": "uvp-gb28181-ui",
   "private": true,
-  "version": "1.2.3",
+  "version": "1.2.4",
   "type": "module",
   "description": "UVP GB28181 management UI",
   "author": {
