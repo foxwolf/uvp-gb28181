@@ -9,6 +9,10 @@
 //    代码有没有更新由 `release-preflight.mjs` 的规则③把关（远端领先就 BLOCK）；
 //    这里只回答"现有产物是不是锁对应的那份"，离线可判、结论确定。
 //
+// ⚠️ MediaServer 二进制里嵌了编译时间，**同一份源码重编一次哈希就会变**（2026-12-17 实测）：
+//    所以每次真的重编了 ZLM，都要把产物锁里对应平台的 MediaServer sha 同步成新值；
+//    不复用 = 重编 ⇒ 锁对不上 ⇒ 下次还会重编，别让这里变成"永远重编"。
+//
 // 用法：node scripts/zlm-reuse-check.mjs <target> <vendor-dir>
 //   target      linux-arm64 / linux-amd64 / windows-amd64
 //   vendor-dir  含 MediaServer、zlm-buildinfo.txt 与 lib/ 的目录
