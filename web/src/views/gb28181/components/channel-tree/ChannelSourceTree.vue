@@ -879,9 +879,11 @@ function nodeIcon(node: SourceTreeNode) {
   return node.key.startsWith("administrative:") || node.key.startsWith("national:") ? MapPin : Folder;
 }
 
+function nodeStatusTitle(node: SourceTreeNode) {
+  if (node.kind === "device" || node.kind === "channel") return `${node.name} · ${deviceStatusLabel(node.status === 1)}`;
+}
+
 function nodeStatus(node: SourceTreeNode) {
-  if (node.kind === "channel") return deviceStatusLabel(node.status === 1);
-  if (node.kind === "device") return deviceStatusLabel(node.status === 1);
   if (node.kind === "favorite-group")
     return node.favoriteGroup?.unavailableCount
       ? `${node.count} 个通道，${node.favoriteGroup.unavailableCount} 个不可用`
@@ -1190,6 +1192,7 @@ defineExpose({ openFavoriteDialogForChannels });
               used: node.kind === 'channel' && node.channel && isUsed(node.channel),
               selected:
                 node.kind === 'channel' && node.channel && selectedChannelId != null && node.channel.id === selectedChannelId,
+              online: (node.kind === 'device' || node.kind === 'channel') && node.status === 1,
               offline: (node.kind === 'device' || node.kind === 'channel') && node.status !== 1
             }"
             :style="{ paddingLeft: `${8 + level * 14}px` }"
@@ -1210,7 +1213,8 @@ defineExpose({ openFavoriteDialogForChannels });
             <button
               class="tree-node"
               type="button"
-              :title="node.sourceName ? `来源：${node.sourceName}` : undefined"
+              :title="node.sourceName ? `来源：${node.sourceName}` : nodeStatusTitle(node)"
+              :aria-label="nodeStatusTitle(node)"
               :disabled="!channelSelectable(node)"
               :draggable="Boolean(onChannelDrag && node.channel && channelSelectable(node))"
               @dragstart="node.channel && channelSelectable(node) && onChannelDrag?.(node.channel)"
@@ -1222,14 +1226,6 @@ defineExpose({ openFavoriteDialogForChannels });
               <span v-if="node.kind === 'directory' || node.kind === 'favorite-group'" class="node-status">{{
                 nodeStatus(node)
               }}</span>
-              <span
-                v-else
-                class="node-status-dot"
-                :class="node.status === 1 ? 'online' : 'offline'"
-                role="img"
-                :aria-label="nodeStatus(node)"
-                :title="nodeStatus(node)"
-              />
             </button>
             <button
               v-if="node.kind === 'channel' && node.channel && !isChannelFavorite(node.channel)"
@@ -1794,8 +1790,11 @@ defineExpose({ openFavoriteDialogForChannels });
   background: var(--uvp-sidebar-active-bg);
   border-color: var(--uvp-brand);
 }
+.tree-row.online .tree-node > svg {
+  color: var(--uvp-success);
+}
 .tree-row.offline .tree-node > svg {
-  color: var(--uvp-text-tertiary);
+  color: var(--uvp-danger);
 }
 .tree-row.offline .node-name {
   color: var(--uvp-text-secondary);
@@ -1813,29 +1812,6 @@ defineExpose({ openFavoriteDialogForChannels });
   flex: 0 0 auto;
   font-size: 10px;
   color: var(--uvp-text-tertiary);
-}
-.node-status-dot {
-  position: relative;
-  flex: 0 0 18px;
-  width: 18px;
-  height: 100%;
-  margin-left: 8px;
-}
-.node-status-dot::after {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 6px;
-  height: 6px;
-  content: "";
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.node-status-dot.online::after {
-  background: #10b981;
-}
-.node-status-dot.offline::after {
-  background: #ef4444;
 }
 .tree-error {
   display: flex;

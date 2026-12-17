@@ -189,8 +189,11 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.find("[data-test=device-status-online]").exists()).toBe(true);
     expect(wrapper.text()).toContain("一号设备");
     expect(wrapper.get('[data-node-key="root:device:1"] .tree-node svg').classes()).toContain("lucide-cctv");
-    expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').classes()).toContain("online");
-    expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').attributes("title")).toBe("在线");
+    const deviceRow = wrapper.get('[data-node-key="root:device:1"]');
+    expect(deviceRow.classes()).toContain("online");
+    expect(deviceRow.get(".tree-node").attributes("title")).toBe("一号设备 · 在线");
+    expect(deviceRow.get(".tree-node").attributes("aria-label")).toBe("一号设备 · 在线");
+    expect(deviceRow.find(".node-status-dot").exists()).toBe(false);
     expect(wrapper.find('[data-node-key="root:device:1"] .node-status').exists()).toBe(false);
     await wrapper.get('[data-node-key="root:device:1"] .twist-button').trigger("click");
     await flushPromises();
@@ -211,7 +214,12 @@ describe("ChannelSourceTree", () => {
     await flushPromises();
     await strict.get('[data-node-key="root:device:1"] .twist-button').trigger("click");
     await flushPromises();
-    await strict.get('[data-node-key="root:device:1:channel:11"] .tree-node').trigger("click");
+    const offlineRow = strict.get('[data-node-key="root:device:1:channel:11"]');
+    expect(offlineRow.classes()).toContain("offline");
+    expect(offlineRow.get(".tree-node").attributes("title")).toBe("东门 · 离线");
+    expect(offlineRow.get(".tree-node").attributes("aria-label")).toBe("东门 · 离线");
+    expect(offlineRow.find(".node-status-dot").exists()).toBe(false);
+    await offlineRow.get(".tree-node").trigger("click");
     expect(strict.emitted("select")).toBeUndefined();
     strict.unmount();
 
@@ -796,6 +804,13 @@ describe("ChannelSourceTree", () => {
     ]);
     expect(wrapper.findAll(".node-name").map(node => node.text())).toEqual(["东区", "园区（二号平台）", "东门", "东门二号"]);
     expect(wrapper.get(".tree-node").attributes("title")).toContain("一号平台");
+    expect(wrapper.get(".tree-row .node-status").text()).toBe("2/3");
+    expect(wrapper.find(".tree-row.online .lucide-map-pin, .tree-row.offline .lucide-map-pin").exists()).toBe(false);
+    const direct = wrapper.get(`[data-node-key="${catalog.key}:channel:12"]`);
+    expect(direct.classes()).toContain("online");
+    expect(direct.get(".tree-node").attributes("title")).toBe("东门二号 · 在线");
+    expect(direct.find(".favorite-toggle").exists()).toBe(true);
+    expect(wrapper.find(".node-status-dot").exists()).toBe(false);
     expect(wrapper.get(`[data-node-key="${catalog.key}:channel:11"] .tree-node`).attributes("disabled")).toBeDefined();
     await wrapper.get(`[data-node-key="${catalog.key}:channel:12"] .tree-node`).trigger("click");
     expect(wrapper.emitted("select")).toEqual([[second]]);
