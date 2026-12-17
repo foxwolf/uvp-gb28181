@@ -224,10 +224,13 @@ func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.
 		}
 	}
 	if query.Start != nil {
-		db = db.Where("start_time >= ?", *query.Start)
+		// 待完善录像没有 start_time，按对账登记的日期 record_date 兜底参与时间过滤，
+		// 否则「按通道」视图默认带时间范围会把这些录像全部过滤掉。
+		startDay := time.Date(query.Start.Year(), query.Start.Month(), query.Start.Day(), 0, 0, 0, 0, query.Start.Location())
+		db = db.Where("(start_time >= ? OR (start_time IS NULL AND record_date IS NOT NULL AND record_date >= ?))", *query.Start, startDay)
 	}
 	if query.End != nil {
-		db = db.Where("start_time < ?", *query.End)
+		db = db.Where("(start_time < ? OR (start_time IS NULL AND record_date IS NOT NULL AND record_date < ?))", *query.End, *query.End)
 	}
 	if query.ChannelID != nil {
 		// ⛔ channel_id 是 gb_channel 自增主键；通道行被目录对账删掉再建后主键会变，

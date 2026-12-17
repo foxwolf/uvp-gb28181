@@ -185,3 +185,77 @@ func (f *blockingCatalogRecordClient) GetMP4RecordFiles(context.Context, string,
 	})
 	return nil, nil
 }
+
+func TestCatalogReconcilerRecoversTimesFromRecordFileNames(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	repo.now = func() time.Time { return now }
+	channel := seedCatalogCandidate(t, db, repo, 1, "stream-meta")
+	dir := "/record/stream-meta/2026-08-10"
+	client := &fakeCatalogRecordClient{files: map[string][]zlm.MP4RecordFile{
+		"2026-08-10": {
+			{FilePath: dir + "/2026-08-10-19-00-00-0.mp4", FileName: "2026-08-10-19-00-00-0.mp4", Folder: dir},
+			{FilePath: dir + "/090000-091000.mp4", FileName: "090000-091000.mp4", Folder: dir},
+			{FilePath: dir + "/record.mp4", FileName: "record.mp4", Folder: dir},
+		},
+	}}
+	reconciler := NewCatalogReconciler(repo, fakeLocationLookup{"stream-meta": 1}, fakeCatalogNodes{items: map[int64]*node.Node{1: {ID: 1, State: node.StateActive}}}, func(*node.Node) CatalogRecordClient { return client })
+	reconciler.now = func() time.Time { return now }
+	date := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	_, err := reconciler.RunNode(context.Background(), 1, ReconcileTriggerManual, &date, &date)
+	require.NoError(t, err)
+
+	var dated models.GbRecordingFile
+	require.NoError(t, db.Where("file_key = ?", BuildFileKey(1, dir+"/2026-08-10-19-00-00-0.mp4")).First(&dated).Error)
+	require.Equal(t, channel.ID, dated.ChannelID)
+	require.NotNil(t, dated.StartTime)
+	require.True(t, dated.StartTime.Equal(time.Date(2026, 8, 10, 19, 0, 0, 0, time.UTC)), "开始时间应来自文件名：%v", dated.StartTime)
+	require.Nil(t, dated.TimeLen)
+	require.Equal(t, models.RecordingMetadataPartial, dated.MetadataState)
+
+	var legacy models.GbRecordingFile
+	require.NoError(t, db.Where("file_key = ?", BuildFileKey(1, dir+"/090000-091000.mp4")).First(&legacy).Error)
+	require.NotNil(t, legacy.StartTime)
+	require.True(t, legacy.StartTime.Equal(time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)), "开始时间应来自旧文件名：%v", legacy.StartTime)
+	require.NotNil(t, legacy.TimeLen)
+	require.InDelta(t, 600.0, *legacy.TimeLen, 0.001)
+	require.Equal(t, models.RecordingMetadataComplete, legacy.MetadataState)
+
+	var unknown models.GbRecordingFile
+	require.NoError(t, db.Where("file_key = ?", BuildFileKey(1, dir+"/record.mp4")).First(&unknown).Error)
+	require.Nil(t, unknown.StartTime)
+	require.Nil(t, unknown.TimeLen)
+	require.Equal(t, models.RecordingMetadataPartial, unknown.MetadataState)
+}
+
+func TestCatalogReconcilerBackfillsStartTimeOnExistingPartialRow(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	repo.now = func() time.Time { return now }
+	channel := seedCatalogCandidate(t, db, repo, 1, "stream-backfill")
+	date := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	filePath := "/record/stream-backfill/2026-08-10/2026-08-10-19-00-00-0.mp4"
+	existing := models.GbRecordingFile{
+		ChannelID: channel.ID, DeviceID: channel.DeviceID, NodeID: 1,
+		VHost: models.DefaultRecordingVHost, App: models.DefaultRecordingApp, Stream: "stream-backfill",
+		FileKey: BuildFileKey(1, filePath), FileName: "2026-08-10-19-00-00-0.mp4", FilePath: filePath,
+		Source: models.RecordingFileSourceReconcile, MetadataState: models.RecordingMetadataPartial,
+		RecordDate: &date, DiscoveredAt: now.Add(-time.Hour), LastSeenAt: &now, UpdatedAt: now,
+	}
+	require.NoError(t, db.Create(&existing).Error)
+	client := &fakeCatalogRecordClient{files: map[string][]zlm.MP4RecordFile{
+		"2026-08-10": {{FilePath: filePath, FileName: existing.FileName}},
+	}}
+	reconciler := NewCatalogReconciler(repo, fakeLocationLookup{"stream-backfill": 1}, fakeCatalogNodes{items: map[int64]*node.Node{1: {ID: 1, State: node.StateActive}}}, func(*node.Node) CatalogRecordClient { return client })
+	reconciler.now = func() time.Time { return now }
+	_, err := reconciler.RunNode(context.Background(), 1, ReconcileTriggerManual, &date, &date)
+	require.NoError(t, err)
+
+	var stored models.GbRecordingFile
+	require.NoError(t, db.First(&stored, existing.ID).Error)
+	require.NotNil(t, stored.StartTime)
+	require.True(t, stored.StartTime.Equal(time.Date(2026, 8, 10, 19, 0, 0, 0, time.UTC)), "存量待完善行应回填开始时间：%v", stored.StartTime)
+	require.Equal(t, models.RecordingMetadataPartial, stored.MetadataState)
+}

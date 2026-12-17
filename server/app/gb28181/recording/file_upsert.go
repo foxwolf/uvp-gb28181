@@ -172,6 +172,13 @@ func upsertCatalogFile(tx *gorm.DB, file *models.GbRecordingFile, now time.Time)
 		updates["source"] = models.RecordingFileSourceHook
 		updates["metadata_state"] = models.RecordingMetadataComplete
 		updates["record_date"] = file.RecordDate
+	} else if file.StartTime != nil {
+		// 对账从文件名恢复的开始时间/时长也要回写存量待完善行（时长未知时保留
+		// partial，但如果状态已经是 complete 由上面的分支处理）。
+		updates["start_time"] = file.StartTime
+		if file.TimeLen != nil {
+			updates["time_len"] = file.TimeLen
+		}
 	}
 	if err := tx.Model(&models.GbRecordingFile{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
 		return false, false, err

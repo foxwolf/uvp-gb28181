@@ -337,3 +337,35 @@ func TestCatalogRepoChannelFilterFallsBackToChannelCodeWhenChannelRowRecreated(t
 	require.NoError(t, err)
 	require.Equal(t, []FileDateCount{{Date: "2026-12-13", FileCount: 1}}, dates)
 }
+
+func TestCatalogRepoTimeRangeFallsBackToRecordDateForPartialFiles(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:catalog-partial-range?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.GbRecordingFile{}))
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	inDay := catalogFile(301, 1, 10, day.Add(10*time.Hour), "partial-in-day.mp4")
+	inDay.StartTime = nil
+	inDay.MetadataState = models.RecordingMetadataPartial
+	inDay.RecordDate = &day
+	previousDay := day.AddDate(0, 0, -1)
+	previous := catalogFile(302, 1, 10, previousDay.Add(10*time.Hour), "partial-previous.mp4")
+	previous.StartTime = nil
+	previous.MetadataState = models.RecordingMetadataPartial
+	previous.RecordDate = &previousDay
+	noDate := catalogFile(303, 1, 10, day.Add(11*time.Hour), "partial-no-date.mp4")
+	noDate.StartTime = nil
+	noDate.MetadataState = models.RecordingMetadataPartial
+	noDate.RecordDate = nil
+	for _, file := range []models.GbRecordingFile{inDay, previous, noDate} {
+		require.NoError(t, db.Create(&file).Error)
+	}
+
+	repo := NewGormRepo(db)
+	page, err := repo.ListCatalogFiles(context.Background(), FileQuery{
+		Page: 1, PageSize: 20, AllowedDeptIDs: []uint{1}, KnownNodeIDs: []int64{10}, AccessibleNodeIDs: []int64{10},
+		Start: ptrTime(day), End: ptrTime(day.Add(24 * time.Hour)),
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, page.Total)
+	require.Equal(t, uint64(301), page.Files[0].ID)
+}

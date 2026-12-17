@@ -153,6 +153,15 @@ func (r *GormRepo) ApplyReconcileUnit(ctx context.Context, candidate ReconcileCa
 				MetadataState: models.RecordingMetadataPartial, Source: models.RecordingFileSourceReconcile,
 				RecordDate: &date, DiscoveredAt: now, LastSeenAt: &now, UpdatedAt: now,
 			}
+			// 重启期间漏掉 on_record_mp4 回调的文件只能靠对账发现；先从文件名
+			// 恢复时间信息，避免开始时间为空导致按时间范围/按通道查询不到。
+			if startTime, timeLen := parseReconcileFileTimes(listed.FileName, date); startTime != nil {
+				file.StartTime = startTime
+				if timeLen != nil {
+					file.TimeLen = timeLen
+					file.MetadataState = models.RecordingMetadataComplete
+				}
+			}
 			if err := loadRecordingSnapshots(tx, file); err != nil {
 				return err
 			}
