@@ -17,7 +17,8 @@ from pathlib import Path
 BASELINE = Path(__file__).resolve().parent / "baseline.sql"
 
 EXPECT_TABLES = 117      # 与 manifest.tables / baseline_test.go 的黄金数字一致
-EXPECT_INDEXES = 339     # 同理；少于这个数 = 有索引因重名被静默跳过
+EXPECT_INDEXES = 336     # 同理（2026-12-17 对齐：通道类型合并删 10 增 7，339 → 336）；
+                         # 少于这个数 = 有索引因重名被静默跳过
 EXPECT_SEED_ROWS = None
 
 
@@ -176,7 +177,7 @@ def main() -> int:
         # CHECK 是否真的生效：超长字符串必须被拒
         try:
             db.execute(
-                "INSERT INTO gb_alarm_binding (device_id, channel_code, alarm_resource_id, source, "
+                "INSERT INTO gb_alarm_binding (device_id, channel_code, alarm_channel_id, source, "
                 "created_at, updated_at) VALUES (1, ?, 1, 'manual', '2026-01-01', '2026-01-01')",
                 ("X" * 999,),   # channel_code 上限 20
             )

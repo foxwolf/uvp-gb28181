@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import {
   checkArtifacts,
+  checkSchemaBaseline,
   checkZlmFreshness,
   collectFiles
 } from './release-preflight.mjs';
@@ -69,8 +70,13 @@ test('三平台绿色包缺一个也不放过', () => {
   assert.ok(checks.some((check) => check.level === 'BLOCK' && /linux-arm64/.test(check.detail)));
 });
 
-test('规则③：远端 HEAD 与已验收补丁一致才 OK', () => {
-  const checks = checkZlmFreshness({ head: '69795fdd0000000000000000000000000000000' });
+test('规则③：远端 HEAD 与已验收补丁一致才 OK', async () => {
+  // 不再写死 sha：ZLM 每次升版都会推进 lock 的 patch_commit，写死就会让这条用例
+  // 在每次升级 ZLM 后变红（2026-12-17 之前停在 11 月的 69795fdd）。
+  const { readFileSync } = await import('node:fs');
+  const lock = JSON.parse(readFileSync(new URL('../deploy/zlm-artifacts.lock.json', import.meta.url), 'utf8'));
+  const head = lock.patch_commit.padEnd(40, '0');
+  const checks = checkZlmFreshness({ head });
   assert.equal(checks[0].level, 'OK');
 });
 
@@ -118,6 +124,72 @@ test('collectFiles 递归收集并给出相对路径（docker 包放在子目录
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// 规则④：schema 基线一致性门（2026-12-17 加，1.2.1 漏重生成 SQLite 基线后补）
+test('规则④：三项 schema 检查都过就是 OK，不误报', () => {
+  const checks = checkSchemaBaseline({
+    runScript: () => ({ status: 0, output: 'ok\n' })
+  });
+  assert.equal(checks.length, 3);
+  assert.deepEqual(levels(checks), [
+    'OK:全方言全量脚本',
+    'OK:SQLite 基线',
+    'OK:SQLite 空库冒烟'
+  ]);
+});
+
+test('规则④：全量脚本与 schema.ir 不一致必须 BLOCK，并带出脚本输出', () => {
+  const checks = checkSchemaBaseline({
+    runScript: (script) =>
+      script.endsWith('baseline/generate_sql.py')
+        ? { status: 1, output: '⛔ 生成物与 IR 不一致:\n  server/resource/database/uvp-gb28181.sql 与 IR 不一致\n' }
+        : { status: 0, output: '' }
+  });
+  const blocked = checks.filter((check) => check.level === 'BLOCK');
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].title, '全方言全量脚本');
+  assert.match(blocked[0].detail, /generate_sql\.py/);
+  assert.match(blocked[0].detail, /uvp-gb28181\.sql 与 IR 不一致/);
+});
+
+test('规则④：SQLite 基线过期（1.2.1 那个坑）必须 BLOCK，不许带病出包', () => {
+  const checks = checkSchemaBaseline({
+    runScript: (script) =>
+      script.endsWith('sqlitebaseline/generate.py')
+        ? { status: 1, output: '❌ SQLite 基线已过期：baseline.sql、manifest.json 与 uvp-gb28181.sql 的重新生成结果不一致\n' }
+        : { status: 0, output: '' }
+  });
+  const blocked = checks.filter((check) => check.level === 'BLOCK');
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].title, 'SQLite 基线');
+  assert.match(blocked[0].detail, /baseline\.sql 过期/);
+  assert.match(blocked[0].detail, /SQLite 基线已过期/);
+});
+
+test('规则④：空 SQLite 库冒烟失败必须 BLOCK', () => {
+  const checks = checkSchemaBaseline({
+    runScript: (script) =>
+      script.endsWith('verify_baseline.py')
+        ? { status: 1, output: '❌ 第 12 条建库失败: OperationalError: no such column: retention_days\n' }
+        : { status: 0, output: '' }
+  });
+  const blocked = checks.filter((check) => check.level === 'BLOCK');
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].title, 'SQLite 空库冒烟');
+  assert.match(blocked[0].detail, /no such column: retention_days/);
+});
+
+test('规则④：找不到 python3 只 WARN，不冒充基线错误', () => {
+  const enoent = Object.assign(new Error('spawnSync python3 ENOENT'), { code: 'ENOENT' });
+  const checks = checkSchemaBaseline({
+    runScript: () => {
+      throw enoent;
+    }
+  });
+  assert.equal(checks.length, 3);
+  assert.ok(checks.every((check) => check.level === 'WARN'));
+  assert.match(checks[0].detail, /找不到 python3/);
 });
 
 test('levels 辅助函数可读（避免将来断言写错位置）', () => {
