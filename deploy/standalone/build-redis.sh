@@ -115,6 +115,7 @@ if [ "${UVP_INSIDE_BUILDER:-0}" != "1" ]; then
       --platform "$BUILD_PLATFORM" \
       -u "$run_user" \
       -v "$REPO_ROOT":/src -w /src \
+      ${SRC_PROVIDED:+-v "$SRC_PROVIDED":/src/.uvp-src:ro} \
       -e UVP_INSIDE_BUILDER=1 \
       -e UVP_REDIS_VERSION="$REDIS_VERSION" \
       -e UVP_REDIS_MALLOC="$REDIS_MALLOC" \

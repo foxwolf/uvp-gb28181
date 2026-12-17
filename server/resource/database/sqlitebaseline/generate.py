@@ -21,13 +21,20 @@ MySQL 基线有 112 张表 / 5409 行种子、455 处 COLLATE、93 处 AUTO_INCR
 3. ⛔ **能补的语义用CHECK 补**：MySQL 的 unsigned / varchar(n) / tinyint(1) / json
    在 SQLite 里没有对应类型，用 CHECK 回补。补不了的（如复合主键 + 自增）
    **在注释里写明**，不假装能做到。
+
+用法::
+
+    python3 generate.py           # 重新生成 baseline.sql + manifest.json
+    python3 generate.py --check   # 只校验是否最新（发版预检用），不写盘
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -560,7 +567,12 @@ def parse_alter_foreign_key(stmt: str) -> tuple[str, str] | None:
     return m.group("table"), f"FOREIGN KEY ({columns}) REFERENCES{target}"
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="把 uvp-gb28181.sql 转成 SQLite 基线")
+    parser.add_argument("--check", action="store_true",
+                        help="只校验 baseline.sql / manifest.json 是否与当前全量脚本一致，不写盘")
+    args = parser.parse_args(argv)
+
     if not SOURCE.exists():
         raise SystemExit(f"找不到源基线: {SOURCE}")
 
@@ -653,7 +665,6 @@ def main() -> None:
     output.append("")
 
     baseline = "\n".join(output)
-    (ROOT / "baseline.sql").write_text(baseline, encoding="utf-8")
     sha256 = hashlib.sha256(baseline.encode()).hexdigest()
 
     manifest = {
@@ -674,9 +685,28 @@ def main() -> None:
             "同名的 CREATE INDEX IF NOT EXISTS 会被静默跳过，索引实际只建在组内第一张表上。",
         ],
     }
-    (ROOT / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    baseline_path = ROOT / "baseline.sql"
+    manifest_path = ROOT / "manifest.json"
+
+    # ⛔ 发版预检会跑 --check：全量脚本改了（schema.ir 加了列/索引）而这里忘了重跑，
+    #    新装 SQLite 库就会缺列（2026-12-17 的 1.2.1 就是这么发出去又补 1.2.2 的）。
+    if args.check:
+        drift = []
+        if not baseline_path.exists() or baseline_path.read_text(encoding="utf-8") != baseline:
+            drift.append("baseline.sql")
+        if not manifest_path.exists() or manifest_path.read_text(encoding="utf-8") != manifest_text:
+            drift.append("manifest.json")
+        if drift:
+            print(f"❌ SQLite 基线已过期：{'、'.join(drift)} 与 uvp-gb28181.sql 的重新生成结果不一致")
+            print("   修法：先确认全量脚本已按 schema.ir 生成（generate_sql.py），再跑")
+            print("         python3 server/resource/database/sqlitebaseline/generate.py")
+            return 1
+        print(f"✅ SQLite 基线一致（{len(creates)} 表 / {len(seeds)} 条种子）")
+        return 0
+
+    baseline_path.write_text(baseline, encoding="utf-8")
+    manifest_path.write_text(manifest_text, encoding="utf-8")
     print(f"✅ {len(creates)} 表 / {len(seeds)} 条种子 → baseline.sql（{len(baseline)} 字节）")
     print(f"   自增表 {stats['autoincrement']} 张，外键保留 {stats['foreign_keys']} 处")
     if skipped:
@@ -687,7 +717,8 @@ def main() -> None:
         print(f"   索引重名已加表名前缀（{len(duplicated)} 组）:")
         for name, tables in sorted(duplicated.items()):
             print(f"     {name} → {'/'.join(sorted(tables))}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

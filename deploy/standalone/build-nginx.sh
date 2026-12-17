@@ -37,7 +37,7 @@
 #                            ⛔ 出 aarch64 包时设 linux/arm64，并把底座换成对应的
 #                               arm64 镜像（uvp/linux-builder:glibc217-arm64）——
 #                               镜像架构和 --platform 不一致会直接报 exec format error。
-#   UVP_NGINX_VERSION        默认 1.30.6（当前 **stable** 分支；1.31.x 是 mainline，别选）
+#   UVP_NGINX_VERSION        默认 1.30.9（当前 **stable** 分支；1.31.x 是 mainline，别选）
 #                            ⚠️ nginx 的版本号永远是 1.x —— 偶数主版本=稳定、奇数=主线，
 #                               没有 2.x / 3.x。「3.x」是 OpenSSL 的版本号，别混。
 #   UVP_OPENSSL_VERSION      默认 3.5.9（静态编入；3.5 是当前 LTS，支持到 2030）
@@ -66,7 +66,7 @@ DEST="${1:-$SCRIPT_DIR/bin/nginx}"
 
 BUILDER_IMAGE="${UVP_LINUX_BUILDER_IMAGE:-uvp/linux-builder:glibc217}"
 BUILD_PLATFORM="${UVP_BUILD_PLATFORM:-linux/amd64}"
-NGINX_VERSION="${UVP_NGINX_VERSION:-1.30.6}"
+NGINX_VERSION="${UVP_NGINX_VERSION:-1.30.9}"
 OPENSSL_VERSION="${UVP_OPENSSL_VERSION:-3.5.9}"
 PCRE2_VERSION="${UVP_PCRE2_VERSION:-10.49}"
 ZLIB_VERSION="${UVP_ZLIB_VERSION:-1.4}"
@@ -157,6 +157,7 @@ if [ "${UVP_INSIDE_BUILDER:-0}" != "1" ]; then
       --platform "$BUILD_PLATFORM" \
       -u "$run_user" \
       -v "$REPO_ROOT":/src -w /src \
+      ${SRC_PROVIDED:+-v "$SRC_PROVIDED":/src/.uvp-src:ro} \
       -e UVP_INSIDE_BUILDER=1 \
       -e UVP_NGINX_VERSION="$NGINX_VERSION" \
       -e UVP_OPENSSL_VERSION="$OPENSSL_VERSION" \

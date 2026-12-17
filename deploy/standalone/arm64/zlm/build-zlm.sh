@@ -49,13 +49,18 @@ printf '==> 复制源码到 %s\n' "$work/src"
 rsync -a --exclude='.git/' --exclude='build/' --exclude='release/' "$SRC/" "$work/src/"
 
 # 记下源码身份，便于产物溯源
+# ⛔ `ZLM_PATCH_COMMIT`（8 位短 sha）必须写：`scripts/verify-zlm-vendor.mjs` 与产物锁
+#    校验的就是它 —— 只写 ZLM_COMMIT 全串会让校验报「buildinfo does not record required
+#    patch」，看着像"没编对"，其实只是字段名没对上（2026-12-17 在 66 上踩到）。
 {
     printf 'ZLM_SOURCE=%s\n' "$SRC"
     if [[ -d "$SRC/.git" ]]; then
         printf 'ZLM_COMMIT=%s\n' "$(git -C "$SRC" rev-parse HEAD)"
+        printf 'ZLM_PATCH_COMMIT=%s\n' "$(git -C "$SRC" rev-parse --short=8 HEAD)"
         printf 'ZLM_COMMIT_SUBJECT=%s\n' "$(git -C "$SRC" log -1 --format=%s)"
     fi
     printf 'BUILDER_IMAGE=%s\n' "$IMAGE"
+    printf 'FEATURES=HLS,MP4,OPENSSL,RTPPROXY,SRT,WEBRTC,FFMPEG\n'
     printf 'BUILD_TIME=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S%z)"
 } > "$OUT/zlm-buildinfo.txt"
 
@@ -122,6 +127,12 @@ release_dir="$work/src/release/linux/Release"
 
 printf '==> 收集产物\n'
 install -m 0755 "$release_dir/MediaServer" "$OUT/MediaServer"
+# 产物哈希写进 buildinfo（与 220 手工补的字段对齐）：方便核对是不是产物锁那份二进制
+if command -v sha256sum >/dev/null 2>&1; then
+    printf 'BINARY_SHA256=%s\n' "$(sha256sum "$OUT/MediaServer" | cut -d' ' -f1)" >> "$OUT/zlm-buildinfo.txt"
+else
+    printf 'BINARY_SHA256=%s\n' "$(shasum -a 256 "$OUT/MediaServer" | cut -d' ' -f1)" >> "$OUT/zlm-buildinfo.txt"
+fi
 # www 是 ZLM 自带的管理页面（含 webrtc 播放器），平台不依赖但体积很小，随包带上
 rm -rf "$OUT/www"
 cp -a "$release_dir/www" "$OUT/www"

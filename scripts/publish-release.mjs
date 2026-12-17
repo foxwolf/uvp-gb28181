@@ -14,9 +14,15 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, statSync, existsSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { allSettledNamed, mapLimit } from './lib/concurrency.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUTPUT_DIR = path.join(REPO_ROOT, 'release-output');
@@ -80,8 +86,12 @@ const SITE_PUBLIC_BASE = process.env.UVP_SITE_PUBLIC_BASE || 'https://uvplatform
 // 官网「历史版本」里指向 Gitee 的旧链接会失效 ⇒ 回写官网数据时旧版本统一留 GitHub 直链。
 const GITEE_KEEP_DEFAULT = Number.parseInt(process.env.UVP_GITEE_KEEP || '3', 10) || 3;
 
-function parseArgs(argv) {
-  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false, giteeKeep: GITEE_KEEP_DEFAULT };
+// 上传并发：官网自托管 7 件、GitHub/Gitee 附件三条链互不依赖，可同时跑；单条链内按这个上限并发。
+// 以前全串行（一条链 6~15 分钟），并发后带宽利用率上来，整段能省 5~8 分钟。
+const UPLOAD_CONCURRENCY_DEFAULT = Number.parseInt(process.env.UVP_UPLOAD_CONCURRENCY || '3', 10) || 3;
+
+export function parseArgs(argv) {
+  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false, giteeKeep: GITEE_KEEP_DEFAULT, concurrency: UPLOAD_CONCURRENCY_DEFAULT };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -95,9 +105,13 @@ function parseArgs(argv) {
       case '--only': args.only = value; i += 1; break;
       case '--host': args.host = value; i += 1; break;
       case '--gitee-keep': args.giteeKeep = Number.parseInt(value, 10); i += 1; break;
+      case '--concurrency': args.concurrency = Number.parseInt(value, 10); i += 1; break;
       case '--help': printHelp(); process.exit(0); break;
       default: break;
     }
+  }
+  if (!Number.isInteger(args.concurrency) || args.concurrency < 1) {
+    throw new Error(`--concurrency 必须是不小于 1 的整数（收到 ${args.concurrency}）`);
   }
   return args;
 }
@@ -117,6 +131,7 @@ function printHelp() {
   --skip-hosted        跳过容器版部署包与离线升级包（默认必发，缺件会中止）
   --force              已存在同名附件也重新上传
   --gitee-keep <数量>  Gitee 上保留最近几个版本的附件，默认 ${GITEE_KEEP_DEFAULT}（配额只有 1 GB）
+  --concurrency <数量> 上传并发数，默认 ${UPLOAD_CONCURRENCY_DEFAULT}（官网自托管 / GitHub / Gitee 三条链同时跑）
   --dry-run            只演练，不上传也不写文件
 
 中断后可直接重跑：同名同体积的附件会自动跳过，不会重复传。
@@ -179,13 +194,15 @@ async function githubRequest(token, method, url, { json, binary, contentType } =
 }
 
 // 大附件（几十 MB）用 fetch 上传在本机会中途断连，改用 curl 走 multipart / binary 直传。
-function curlRequest({ args, label, retries = 3 }) {
+// 并发上传时同一毫秒内可能起多个 curl，临时文件名必须带随机段，避免互相覆盖。
+export async function curlRequest({ args, label, retries = 3 }) {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
-    const headerFile = path.join(os.tmpdir(), `uvp-upload-header-${process.pid}-${Date.now()}.txt`);
-    const bodyFile = path.join(os.tmpdir(), `uvp-upload-body-${process.pid}-${Date.now()}.json`);
+    const unique = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const headerFile = path.join(os.tmpdir(), `uvp-upload-header-${unique}.txt`);
+    const bodyFile = path.join(os.tmpdir(), `uvp-upload-body-${unique}.json`);
     try {
-      execFileSync('curl', ['-sS', '-D', headerFile, '-o', bodyFile, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      await execFileAsync('curl', ['-sS', '-D', headerFile, '-o', bodyFile, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       const head = readFileSync(headerFile, 'utf8');
       const codes = head.match(/HTTP\/[\d.]+ (\d{3})/g) || [];
       const status = Number((codes[codes.length - 1] || '').split(' ')[1] || 0);
@@ -199,7 +216,7 @@ function curlRequest({ args, label, retries = 3 }) {
     }
     if (attempt < retries) {
       console.log(`  第 ${attempt} 次上传失败，2 秒后重试：${lastError.message.slice(0, 120)}`);
-      execFileSync('sleep', ['2']);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
   throw lastError;
@@ -317,9 +334,9 @@ async function pruneGiteeAttachments({ token, base, keep, dryRun }) {
   return pruned;
 }
 
-async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun, force }) {
+async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun, force, concurrency }) {
   const base = `https://api.github.com/repos/${owner}/${repo}`;
-  console.log(`\n[GitHub] ${owner}/${repo} ${tag}`);
+  console.log(`\n[GitHub] ${owner}/${repo} ${tag}（附件并发 ${concurrency}）`);
   if (dryRun) {
     for (const asset of assets) console.log(`  演练：上传 ${asset.filename}（${asset.sizeMB}）`);
     return { url: `https://github.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls: {} };
@@ -339,12 +356,12 @@ async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun,
 
   const existing = new Map((release.assets || []).map((item) => [item.name, item]));
   const assetUrls = {};
-  for (const asset of assets) {
+  await mapLimit(assets, concurrency, async (asset) => {
     const already = existing.get(asset.filename);
     if (already && already.size === asset.bytes && !force) {
       console.log(`  已存在同名同体积资产，跳过 ${asset.filename}`);
       assetUrls[asset.filename] = `https://github.com/${owner}/${repo}/releases/download/${tag}/${asset.filename}`;
-      continue;
+      return;
     }
     if (already) {
       await githubRequest(token, 'DELETE', `${base}/releases/assets/${already.id}`);
@@ -353,13 +370,13 @@ async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun,
     await uploadToGithub({ token, owner, repo, releaseId: release.id, asset });
     assetUrls[asset.filename] = `https://github.com/${owner}/${repo}/releases/download/${tag}/${asset.filename}`;
     console.log(`  已上传 ${asset.filename}（${asset.sizeMB}）`);
-  }
+  });
   return { url: release.html_url, assetUrls };
 }
 
-async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, force, keep }) {
+async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, force, keep, concurrency }) {
   const base = `https://gitee.com/api/v5/repos/${owner}/${repo}`;
-  console.log(`\n[Gitee] ${owner}/${repo} ${tag}`);
+  console.log(`\n[Gitee] ${owner}/${repo} ${tag}（附件并发 ${concurrency}）`);
   if (dryRun) {
     for (const asset of assets) console.log(`  演练：上传 ${asset.filename}（${asset.sizeMB}）`);
     const sizeMB = assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1048576;
@@ -403,17 +420,17 @@ async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, 
   const listed = Array.isArray(files) ? files : (detail && Array.isArray(detail.assets) ? detail.assets : []);
   const existing = new Map(listed.map((item) => [item.name, item]));
   const assetUrls = {};
-  for (const asset of assets) {
+  await mapLimit(assets, concurrency, async (asset) => {
     const already = existing.get(asset.filename);
     if (already && Number(already.size) === asset.bytes && !force) {
       console.log(`  已存在同名同体积附件，跳过 ${asset.filename}`);
       assetUrls[asset.filename] = `https://gitee.com/${owner}/${repo}/releases/download/${tag}/${asset.filename}`;
-      continue;
+      return;
     }
     await uploadToGitee({ token, owner, repo, releaseId: release.id, asset });
     assetUrls[asset.filename] = `https://gitee.com/${owner}/${repo}/releases/download/${tag}/${asset.filename}`;
     console.log(`  已上传 ${asset.filename}（${asset.sizeMB}）`);
-  }
+  });
   return { url: release.html_url || `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls, prunedVersions };
 }
 
@@ -454,8 +471,8 @@ function resolveHostedTargets(version) {
   return found;
 }
 
-function sshExec(remoteCommand) {
-  return execFileSync('ssh', [
+async function sshExec(remoteCommand) {
+  const { stdout } = await execFileAsync('ssh', [
     '-o', 'StrictHostKeyChecking=no',
     '-o', 'ConnectTimeout=20',
     '-o', 'BatchMode=yes',
@@ -463,11 +480,12 @@ function sshExec(remoteCommand) {
     SITE_SERVER,
     remoteCommand,
   ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
 }
 
 // 传输走原生 scp（约 2MB/s）。ssh 技能的封装在同一条链路上会把大文件传一半就返回成功。
-function scpToSite(localPath, remotePath) {
-  execFileSync('scp', [
+async function scpToSite(localPath, remotePath) {
+  await execFileAsync('scp', [
     '-q',
     '-o', 'StrictHostKeyChecking=no',
     '-o', 'ConnectTimeout=20',
@@ -475,16 +493,16 @@ function scpToSite(localPath, remotePath) {
     '-i', SITE_SSH_KEY,
     localPath,
     `${SITE_SERVER}:${remotePath}`,
-  ], { stdio: 'inherit' });
+  ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 }
 
-function remoteSha256(remotePath) {
-  const out = sshExec(`sudo -n sha256sum '${remotePath}' 2>/dev/null | cut -d' ' -f1 || true`).trim();
+async function remoteSha256(remotePath) {
+  const out = (await sshExec(`sudo -n sha256sum '${remotePath}' 2>/dev/null | cut -d' ' -f1 || true`)).trim();
   return out.split('\n')[0] || '';
 }
 
-function verifyPublishedUrl(url, expectedBytes) {
-  const out = sshExec(`curl -sI --max-time 60 '${url}' | tr -d '\\r' | awk 'NR==1{print $2} tolower($1)=="content-length:"{print $2}'`);
+async function verifyPublishedUrl(url, expectedBytes) {
+  const out = await sshExec(`curl -sI --max-time 60 '${url}' | tr -d '\\r' | awk 'NR==1{print $2} tolower($1)=="content-length:"{print $2}'`);
   const lines = out.split('\n').map((line) => line.trim()).filter(Boolean);
   const status = lines[0] || '';
   const length = lines[lines.length - 1] || '';
@@ -494,33 +512,35 @@ function verifyPublishedUrl(url, expectedBytes) {
   }
 }
 
-function publishHostedExtras({ targets, dryRun }) {
-  console.log(`\n[官网自托管] ${SITE_SERVER}:${SITE_ROOT}/shared/`);
-  for (const target of targets) {
+async function publishHostedExtras({ targets, dryRun, concurrency }) {
+  console.log(`\n[官网自托管] ${SITE_SERVER}:${SITE_ROOT}/shared/（并发 ${concurrency}）`);
+  if (dryRun) {
+    for (const target of targets) {
+      console.log(`  演练：上传 ${target.filename}（${target.sizeMB}）→ ${SITE_ROOT}/shared/${target.subdir}`);
+      console.log(`  演练：写官网 ${target.channel} ${target.url}`);
+    }
+    return;
+  }
+  await mapLimit(targets, concurrency, async (target) => {
     const remoteDir = `${SITE_ROOT}/shared/${target.subdir}`;
     const remoteFinal = `${remoteDir}/${target.filename}`;
     const remoteTmp = `/tmp/uvp-release-hosted-${target.filename}`;
-    if (dryRun) {
-      console.log(`  演练：上传 ${target.filename}（${target.sizeMB}）→ ${remoteDir}`);
-      console.log(`  演练：写官网 ${target.channel} ${target.url}`);
-      continue;
-    }
-    if (remoteSha256(remoteFinal) === target.sha256) {
+    if ((await remoteSha256(remoteFinal)) === target.sha256) {
       console.log(`  服务器已有同摘要文件，跳过 ${target.filename}`);
-      verifyPublishedUrl(target.url, target.bytes);
-      continue;
+      await verifyPublishedUrl(target.url, target.bytes);
+      return;
     }
     console.log(`  上传 ${target.filename}（${target.sizeMB}）…`);
     const started = Date.now();
-    scpToSite(target.path, remoteTmp);
-    sshExec(`sudo -n install -m 0644 -o root -g root '${remoteTmp}' '${remoteFinal}' && rm -f '${remoteTmp}'`);
-    const uploaded = remoteSha256(remoteFinal);
+    await scpToSite(target.path, remoteTmp);
+    await sshExec(`sudo -n install -m 0644 -o root -g root '${remoteTmp}' '${remoteFinal}' && rm -f '${remoteTmp}'`);
+    const uploaded = await remoteSha256(remoteFinal);
     if (uploaded !== target.sha256) {
       throw new Error(`${target.filename} 上传后摘要不符（服务器 ${uploaded || '读不到'}，本地 ${target.sha256}）`);
     }
-    verifyPublishedUrl(target.url, target.bytes);
+    await verifyPublishedUrl(target.url, target.bytes);
     console.log(`  完成 ${target.filename}（${Math.round((Date.now() - started) / 1000)}s，直链 200）`);
-  }
+  });
 }
 
 function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun, repointVersions = [], githubRepo = null }) {
@@ -677,21 +697,36 @@ async function main() {
 
   const assetTargets = targets.map((item) => ({ ...item }));
 
-  // 先摆大件再发 Release：大件最慢也最容易失败，失败时不要留下「Release 有了、官网却没入口」的半成品
+  // 三条上传链互不依赖：官网自托管大件、GitHub Release、Gitee Release。
+  // 同时开跑，单条链内部按 --concurrency 并发；等全部链落定后再统一判断成败，
+  // 任何一条失败都不回写官网数据（保持「缺件不发」的语义）。
   const hostedTargets = args.skipHosted ? [] : resolveHostedTargets(plainVersion);
   if (hostedTargets.length) {
     for (const item of hostedTargets) console.log(`自托管产物就绪：${item.filename} ${item.sizeMB} ${item.sha256.slice(0, 12)}…`);
-    publishHostedExtras({ targets: hostedTargets, dryRun: args.dryRun });
   }
 
-  let githubResult = { assetUrls: {} };
-  let giteeResult = { assetUrls: {} };
+  const chains = [];
+  if (hostedTargets.length) {
+    chains.push({
+      name: '官网自托管',
+      run: () => publishHostedExtras({ targets: hostedTargets, dryRun: args.dryRun, concurrency: args.concurrency }),
+    });
+  }
   if (wantGithub) {
-    githubResult = await publishToGithub({ token: githubToken, owner: githubRepo.owner, repo: githubRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force });
+    chains.push({
+      name: 'GitHub Release',
+      run: () => publishToGithub({ token: githubToken, owner: githubRepo.owner, repo: githubRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force, concurrency: args.concurrency }),
+    });
   }
   if (wantGitee) {
-    giteeResult = await publishToGitee({ token: giteeToken, owner: giteeRepo.owner, repo: giteeRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force, keep: args.giteeKeep });
+    chains.push({
+      name: 'Gitee Release',
+      run: () => publishToGitee({ token: giteeToken, owner: giteeRepo.owner, repo: giteeRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force, keep: args.giteeKeep, concurrency: args.concurrency }),
+    });
   }
+  const chainResults = await allSettledNamed(chains);
+  const githubResult = chainResults['GitHub Release'] || { assetUrls: {} };
+  const giteeResult = chainResults['Gitee Release'] || { assetUrls: {} };
 
   if (!args.skipSite) {
     const source = args.host === 'github' ? githubResult.assetUrls : giteeResult.assetUrls;
@@ -723,7 +758,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`\n发布中止：${error.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`\n发布中止：${error.message}`);
+    process.exit(1);
+  });
+}

@@ -14,8 +14,9 @@
 #   deploy/standalone/arm64/build-native-arm64.sh <repo-root> <zlm-source-dir>
 #
 # 环境变量：
-#   UVP_ARM64_IMAGE   aarch64 底座镜像，默认 uvp/linux-builder:openeuler2003-arm64
-#   UVP_GLIBC_MAX     可移植性门禁的 glibc 上限，默认 2.28
+#   UVP_ARM64_IMAGE         aarch64 底座镜像，默认 uvp/linux-builder:openeuler2003-arm64
+#   UVP_GLIBC_MAX           可移植性门禁的 glibc 上限，默认 2.28
+#   UVP_FORCE_REBUILD_ZLM=1 强制重编 ZLM（默认：现有产物与产物锁一致就跳过重编、直接复用）
 #
 # ⛔ 必须在能跑 arm64 容器的机器上执行：aarch64 主机是原生速度；
 #   x86_64 构建机要先用 `docker run --privileged --rm tonistiigi/binfmt --install arm64`
@@ -66,10 +67,29 @@ bash "$REPO/deploy/standalone/build-redis.sh" "$REPO/deploy/standalone/bin"
 log "② nginx（静态链 OpenSSL/pcre2/zlib）"
 bash "$REPO/deploy/standalone/build-nginx.sh" "$REPO/deploy/standalone/bin/nginx"
 
-log "③ ZLM（二开版，含 libav* 运行时闭包）"
-out="$(mktemp -d)"
-UVP_BUILDER_IMAGE="$IMG" UVP_JOBS="${UVP_JOBS:-$(jobs_count)}" \
-  bash "$SCRIPT_DIR/zlm/build-zlm.sh" "$ZLM_SRC" "$out"
+# ③ ZLM（二开版，含 libav* 运行时闭包）
+#
+# ⭐ 复用：ZLM 代码没更新时**跳过重编**。判据只看产物锁（离线、确定）：
+#   `scripts/zlm-reuse-check.mjs linux-arm64 <vendor>` 验「锁里 linux-arm64 的逐文件
+#   sha256」+「zlm-buildinfo.txt 的 patch_commit」都对得上工作区现有产物
+#   ⇒ 这份二进制就是本版要交付的那份，不必再编。
+#   ⛔ 不拿"上游有没有新提交"来猜：远端源码领先由 `release-preflight.mjs` 规则③ 拦，
+#      而且那需要联网。强制重编用 UVP_FORCE_REBUILD_ZLM=1（例如换了底座镜像）。
+ZLM_DIR="$REPO/deploy/standalone/bin/zlm"
+zlm_reuse=0
+zlm_reuse_note=""
+if [ "${UVP_FORCE_REBUILD_ZLM:-0}" != "1" ]; then
+  zlm_reuse_note="$(node "$REPO/scripts/zlm-reuse-check.mjs" linux-arm64 "$ZLM_DIR" 2>&1)" && zlm_reuse=1 || true
+fi
+
+if [ "$zlm_reuse" = "1" ]; then
+  log "③ ZLM：${zlm_reuse_note} → 代码未更新，复用现有产物（跳过重编）"
+else
+  log "③ ZLM（二开版，含 libav* 运行时闭包）"
+  [ -n "$zlm_reuse_note" ] && log "  现有产物不可复用（${zlm_reuse_note}），重编"
+  out="$(mktemp -d)"
+  UVP_BUILDER_IMAGE="$IMG" UVP_JOBS="${UVP_JOBS:-$(jobs_count)}" \
+    bash "$SCRIPT_DIR/zlm/build-zlm.sh" "$ZLM_SRC" "$out"
 
 # ⛔⛔ 用"覆盖拷贝 + 只删陈旧条目"，**不要 `rm -rf "$ZLM_DIR"` 整目录重建**：
 #   ① bin/zlm 里那份 config.ini（ZLM 真实运行配置：端口/secret/hook 全在里面）
@@ -81,7 +101,6 @@ UVP_BUILDER_IMAGE="$IMG" UVP_JOBS="${UVP_JOBS:-$(jobs_count)}" \
 #      并让脚本当场中断，编译成果白白停在临时目录里。
 #   ③ 覆盖拷贝是幂等的：同路径文件直接盖掉，语义上等价于"先清空再拷入"，
 #      差别只是不会误删产物里没有的手工文件。
-ZLM_DIR="$REPO/deploy/standalone/bin/zlm"
 mkdir -p "$ZLM_DIR"
 cp -a "$out/." "$ZLM_DIR/"
 
@@ -105,6 +124,7 @@ fi
 # ⛔ 临时目录在 macOS 上落在 /var/folders/...（不一定在 TMPDIR 下），
 #   这里只是尽力清理，删不掉也不该让构建判失败。
 rm -rf "$out" 2>/dev/null || true
+fi   # ← 对应上面的 `if [ "$zlm_reuse" = "1" ]`
 
 log "产物架构核对："
 for f in "$REPO/deploy/standalone/bin/zlm/MediaServer" \
