@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 )
@@ -15,12 +14,14 @@ import (
 // persistentEntries are the installation-root children the upgrade must never
 // replace. They hold the customer's configuration, data, logs and the helper's
 // own task state; every other top-level entry belongs to the release payload.
+//
+// resource/ 不在这里：它混着程序自带的前端产物与客户上传的数据，
+// 由 windows_resource.go 按条目合并（uploads 下除 seed 外保留）。
 var persistentEntries = map[string]struct{}{
 	"config":           {},
 	"data":             {},
 	"logs":             {},
 	"run":              {},
-	"resource":         {},
 	"updater":          {},
 	"updater-gate":     {},
 	"updater-state":    {},
@@ -118,6 +119,11 @@ func programEntries(packageRoot string) ([]string, error) {
 		if _, persistent := persistentEntries[name]; persistent {
 			continue
 		}
+		if name == windowsResourceDir {
+			// resource 由 activateWindowsResource 按条目合并，不能整目录替换
+			// （否则会删掉 resource/public/uploads 里的客户上传数据）。
+			continue
+		}
 		entries = append(entries, name)
 	}
 	if len(entries) == 0 {
@@ -208,6 +214,9 @@ func (a *WindowsStandaloneAdapter) Backup(ctx context.Context, record TaskRecord
 			return fmt.Errorf("snapshot %s: %w", name, err)
 		}
 	}
+	if err := snapshotWindowsResource(a.Layout.Root, snapshot); err != nil {
+		return err
+	}
 	return writeBackupCompleteState(backupRoot, integrity)
 }
 
@@ -221,6 +230,10 @@ func (a *WindowsStandaloneAdapter) snapshotEntries() []string {
 	for _, item := range items {
 		name := item.Name()
 		if _, persistent := persistentEntries[name]; persistent {
+			continue
+		}
+		if name == windowsResourceDir {
+			// resource 由 snapshotWindowsResource 单独快照（只留程序条目）。
 			continue
 		}
 		names = append(names, name)
@@ -317,6 +330,9 @@ func (a *WindowsStandaloneAdapter) Activate(ctx context.Context, record TaskReco
 		if err := replacePath(source, target); err != nil {
 			return fmt.Errorf("replace %s: %w", name, err)
 		}
+	}
+	if err := activateWindowsResource(packageRoot, a.Layout.Root); err != nil {
+		return err
 	}
 	// 助手镜像不能就地替换（Windows 锁住正在运行的映像），落成旁挂文件，
 	// 由控制脚本在下次启动助手时换上（ctl.ps1 的 Install-UpdaterImage）。
@@ -431,66 +447,8 @@ func (a *WindowsStandaloneAdapter) restoreProgramSnapshot(record TaskRecord) err
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
 	}
+	if err := restoreWindowsResource(a.Layout.Root, snapshot); err != nil {
+		return err
+	}
 	return syncTree(a.Layout.Root)
-}
-
-// replacePath swaps target with source. Windows cannot rename over an existing
-// directory or a locked file, so the old entry is removed first; the caller has
-// already validated that the new entry extracted cleanly.
-func replacePath(source, target string) error {
-	if err := os.RemoveAll(target); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
-	if err := os.Rename(source, target); err != nil {
-		return err
-	}
-	return nil
-}
-
-// copyPath copies a file or a whole directory tree.
-func copyPath(source, destination string) error {
-	info, err := os.Stat(source)
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return copyTree(source, destination)
-	}
-	return copyFileFromPath(source, destination)
-}
-
-func copyFileFromPath(source, destination string) error {
-	in, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o700)
-	if err != nil {
-		return err
-	}
-	written, err := io.Copy(out, in)
-	if err != nil {
-		_ = out.Close()
-		return err
-	}
-	if written != info.Size() {
-		_ = out.Close()
-		return io.ErrShortWrite
-	}
-	if err := out.Sync(); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
 }
