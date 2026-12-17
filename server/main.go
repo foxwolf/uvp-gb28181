@@ -347,6 +347,13 @@ type databaseIdentity struct {
 
 // runMigrateUp 使用项目迁移器升级主数据库,并输出不含凭据的目标与版本证据。
 func runMigrateUp() error {
+	// Windows 绿色包升级：候选版在 -migrate-up 阶段先让旧托盘退出，释放安装根
+	// UVP-GB28181.exe 的映像锁；否则后续替换程序会 Access is denied，并把门禁
+	// 卡死在 recovery（旧版安装的控制脚本/升级助手不认识托盘，见
+	// internal/upgrade/standalone_launcher.go）。
+	if err := upgrade.ReleaseUpgradeLauncherLock(); err != nil {
+		return err
+	}
 	db, dialect, err := primaryDB()
 	if err != nil {
 		return err
