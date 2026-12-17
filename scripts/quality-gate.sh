@@ -182,6 +182,7 @@ run_check "在线升级发布脚本" "$ROOT" 'node --test scripts/publish-upgrad
 # 判"这份产物就是产物锁那版"必须逐文件 sha + buildinfo 补丁号都对上；
 # 只看 MediaServer、只看存在性、或只看时间戳都会让旧二进制被当成可复用。
 run_check "ZLM 产物复用判定" "$ROOT" 'node --test scripts/zlm-reuse-check.test.mjs'
+run_check "ZLM buildinfo 字段契约" "$ROOT" 'node --test scripts/zlm-buildinfo-contract.test.mjs'
 
 # ---------- 原生二进制构建：离线源码目录必须真挂进容器 ----------
 # UVP_SRCDIR 只传 `-e` 不挂 `-v` ⇒ 容器里目录不存在、秒失败；离线/66 构建都靠它。
