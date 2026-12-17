@@ -362,10 +362,15 @@ func randomToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buffer), nil
 }
 
+// randomSSRC 生成 10 位十进制 SSRC。上界必须留在 32 位有符号正整数内：
+// RFC 3550 的 SSRC 是 32 位无符号，部分设备按 int32 解析 y=（大华 NVR 会把
+// 越界值截成 2147483647 回显，甚至拒绝对讲/广播应答）。
 func randomSSRC() (string, error) {
-	value, err := rand.Int(rand.Reader, big.NewInt(9000000000))
+	const maxSSRC = 2147483647
+	const minSSRC = 1000000000
+	value, err := rand.Int(rand.Reader, big.NewInt(maxSSRC-minSSRC+1))
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%010d", value.Int64()+1000000000), nil
+	return fmt.Sprintf("%010d", value.Int64()+minSSRC), nil
 }

@@ -152,7 +152,9 @@ func BuildBroadcastAnswer(in BroadcastAnswerParams) (string, error) {
 	var b strings.Builder
 	b.WriteString("v=0\r\n")
 	fmt.Fprintf(&b, "o=%s 0 0 IN IP4 %s\r\n", in.ServerID, in.LocalIP)
-	b.WriteString("s=Talk\r\n")
+	// 标准 GB/T 28181 §9.12.1.3.2 广播 SDP 示例 / 2022 §9.12.1.2 m) 明确 s 字段为 Play。
+	// 写成 s=Talk 时部分设备（如大华 NVR DH-PN4216-M）ACK 后 2ms 直接 BYE。
+	b.WriteString("s=Play\r\n")
 	fmt.Fprintf(&b, "c=IN IP4 %s\r\n", in.LocalIP)
 	b.WriteString("t=0 0\r\n")
 	fmt.Fprintf(&b, "m=audio %d %s %d\r\n", in.LocalPort, transport, codec.PayloadType())

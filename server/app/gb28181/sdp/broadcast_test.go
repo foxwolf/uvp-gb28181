@@ -87,6 +87,8 @@ func TestParseBroadcastOfferRejectsWrongCodec(t *testing.T) {
 func TestBuildBroadcastAnswerUsesNegotiatedMode(t *testing.T) {
 	answer, err := BuildBroadcastAnswer(BroadcastAnswerParams{ServerID: "34020000002000000001", LocalIP: "192.0.2.10", LocalPort: 40000, SSRC: "0100000001", SenderMode: BroadcastSenderTCPPassive})
 	require.NoError(t, err)
+	require.Contains(t, answer, "s=Play\r\n")
+	require.NotContains(t, answer, "s=Talk")
 	require.Contains(t, answer, "m=audio 40000 TCP/RTP/AVP 8")
 	require.Contains(t, answer, "a=setup:passive")
 	require.Contains(t, answer, "a=sendonly")
