@@ -29,7 +29,7 @@
 
 ---
 
-**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.2.7**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
+**UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.2.8**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
 
 ## Live demo
 
@@ -207,7 +207,7 @@ The platform and simulators share the same GB/T 28181 protocol semantics and can
 
 ## Versions & releases
 
-- The single source of version truth is `VERSION` at the repo root; front-end and back-end versions must match it. Current **v1.2.7** (see [`VERSION`](VERSION)).
+- The single source of version truth is `VERSION` at the repo root; front-end and back-end versions must match it. Current **v1.2.8** (see [`VERSION`](VERSION)).
 - Release notes live in `docs/releases/v<version>.md`; the release scripts write them verbatim into Gitee / GitHub Releases and the website upgrade log.
 - 25 release notes exist; v1.1.1–v1.1.4 and v1.1.8–v1.1.11 are missing — the version history has gaps, and unrecoverable gaps are noted as such.
 - Releases are driven by `scripts/publish-release.mjs` and `scripts/publish-upgrade-release.mjs`; the repo keeps Gitee and GitHub in sync, and every release is tagged (`vX.Y.Z`) with a CHANGELOG.

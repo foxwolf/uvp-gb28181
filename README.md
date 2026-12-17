@@ -30,7 +30,7 @@
 
 ---
 
-**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本 **v1.2.7**，版本号唯一来源为根目录 [`VERSION`](VERSION)。
+**UVP-GB28181 是 MIT 开源的国标视频接入与管理平台**：Go 后端负责 SIP 信令与业务管理，ZLMediaKit 负责媒体处理，Vue 3 管理端负责操作与播放。支持 GB/T 28181-2016 与 -2022，提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联与链路排障。当前版本 **v1.2.8**，版本号唯一来源为根目录 [`VERSION`](VERSION)。
 
 ## 在线体验
 
@@ -208,7 +208,7 @@ flowchart TB
 
 ## 版本与发布
 
-- 版本号唯一来源为根目录 `VERSION`，前后端版本需与其一致；当前 **v1.2.7**（以 [`VERSION`](VERSION) 为准）。
+- 版本号唯一来源为根目录 `VERSION`，前后端版本需与其一致；当前 **v1.2.8**（以 [`VERSION`](VERSION) 为准）。
 - 每个版本的升版说明写在 `docs/releases/v<版本号>.md`，发布脚本会原样写入 Gitee / GitHub Release 与官网升级日志。
 - 升版说明共 25 份，缺 v1.1.1–v1.1.4、v1.1.8–v1.1.11，版本历史有断档，补不上的会注明原因。
 - 发布流程由 `scripts/publish-release.mjs` 与 `scripts/publish-upgrade-release.mjs` 驱动；仓库同时维护 Gitee 与 GitHub 两个远程，发版需两边同步；每次发版打 tag（`vX.Y.Z`）+ 写 CHANGELOG。
