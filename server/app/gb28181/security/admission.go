@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -78,6 +79,16 @@ type messageIdentity struct {
 	transactionID string
 }
 
+// Existing databases persist the datagram default even for stream transports.
+// A stream frame can span many reads. Retain non-default operator limits,
+// but never admit a frame larger than the UA can decode.
+func (p Policy) streamFrameBytes() int {
+	if p.MaxPacketBytes == defaultPacketBytes {
+		return gbtrace.DefaultMaxFrameBytes
+	}
+	return min(p.MaxPacketBytes, gbtrace.DefaultMaxFrameBytes)
+}
+
 func NewAdmission(policy Policy, clock Clock, trace sip.TransportReadFilter, onEvent func(Event)) *Admission {
 	if clock == nil {
 		clock = RealClock()
@@ -94,7 +105,7 @@ func NewAdmission(policy Policy, clock Clock, trace sip.TransportReadFilter, onE
 		registerScans: make(map[string]registerScanLimit),
 		conns:         make(map[string]map[string]struct{}),
 		connProps:     make(map[string]sip.TransportReadProps),
-		framer:        gbtrace.NewFrameAssembler(policy.MaxPacketBytes),
+		framer:        gbtrace.NewFrameAssembler(policy.streamFrameBytes()),
 		onEvent:       onEvent,
 	}
 }
@@ -126,7 +137,7 @@ func (a *Admission) SetPolicy(policy Policy) {
 		if previousMaxPacketBytes != policy.MaxPacketBytes {
 			// FrameAssembler keeps the configured per-frame limit internally.
 			a.framerMu.Lock()
-			a.framer = gbtrace.NewFrameAssembler(policy.MaxPacketBytes)
+			a.framer = gbtrace.NewFrameAssembler(policy.streamFrameBytes())
 			a.framerMu.Unlock()
 		}
 	}
@@ -294,31 +305,34 @@ func (a *Admission) Filter(info sip.TransportReadProps, data []byte) ([]byte, er
 			}
 			return a.reject(info, ReasonConnectionRate, source, identity, "")
 		}
-		if isTCPKeepalive(data) {
-			return a.forward(info, data)
-		}
-
-		frames := a.pushFrames(info, data, policy.MaxPacketBytes)
+		frames := a.pushFrames(info, data, policy.streamFrameBytes())
 		if len(frames) == 0 {
 			return nil, nil
 		}
 		allowed := make([]byte, 0, len(data))
 		for _, frame := range frames {
 			if frame.Malformed {
+				if frame.Error == gbtrace.FrameBufferFull {
+					// Resource pressure is not evidence against this source. Stop the reader.
+					a.dropped.Add(1)
+					return nil, errors.New(frame.Error)
+				}
 				identity := messageIdentity{method: "UNKNOWN"}
 				reason := ReasonUnknownMethod
 				if frameTooLarge(frame) {
 					reason = ReasonPacketTooLarge
 				}
-				if policy.Mode == ModeObserve {
-					a.sample(info, reason, source, identity, "")
-				} else {
-					_, _ = a.reject(info, reason, source, identity, "")
-				}
+				// An unparseable frame is never delivered, including in observe mode.
+				_, _ = a.reject(info, reason, source, identity, "")
 				continue
 			}
 
-			identity := parseMessageIdentity(frame.Data, len(frame.Data) <= policy.MaxPacketBytes)
+			// A read containing only CRLF may still belong to a message body.
+			if isTCPKeepalive(frame.Data) {
+				allowed = append(allowed, frame.Data...)
+				continue
+			}
+			identity := parseMessageIdentity(frame.Data, true)
 			pass, err := a.admitMessage(info, policy, now, source, frame.Data, identity)
 			if err != nil {
 				return nil, err
@@ -355,7 +369,7 @@ func (a *Admission) admitMessage(info sip.TransportReadProps, policy Policy, now
 	if a.IsBanned(source) && policy.Mode != ModeObserve && !allowlisted {
 		return a.dropMessage(info, ReasonActiveBan, source, identity, userAgent)
 	}
-	if len(data) > policy.MaxPacketBytes && !allowlisted {
+	if !isStreamTransport(info.Transport) && len(data) > policy.MaxPacketBytes && !allowlisted {
 		identity = identityWithoutMetadata(identity)
 		if policy.Mode != ModeObserve {
 			return a.dropMessage(info, ReasonPacketTooLarge, source, identity, userAgent)
@@ -617,7 +631,8 @@ func (a *Admission) dropMessage(info sip.TransportReadProps, reason Reason, sour
 
 func headerValue(data []byte, name string) string {
 	wanted := strings.ToLower(strings.TrimSpace(name))
-	for _, line := range strings.Split(string(data), "\n") {
+	headers, _, _ := bytes.Cut(data, []byte("\r\n\r\n"))
+	for line := range strings.SplitSeq(string(headers), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			break

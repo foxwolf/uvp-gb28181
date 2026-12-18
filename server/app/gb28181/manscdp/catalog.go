@@ -205,25 +205,46 @@ type CatalogResponse struct {
 // UnmarshalXML keeps omitted totals distinct from an explicit empty snapshot.
 func (r *CatalogResponse) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	type Plain CatalogResponse
-	*r = CatalogResponse{}
+	*r = CatalogResponse{XMLName: start.Name}
 	raw := struct {
 		*Plain
-		SumNum *int `xml:"SumNum"`
+		SumNum []string `xml:"SumNum"`
 	}{Plain: (*Plain)(r)}
 	if err := d.DecodeElement(&raw, &start); err != nil {
 		return err
 	}
-	r.SumNumPresent = raw.SumNum != nil
-	if raw.SumNum != nil {
-		r.SumNum = *raw.SumNum
+	// encoding/xml 把空整数解成 0，重复标量只保留末值；两者都不能授权清空目录。
+	if len(raw.SumNum) == 0 {
+		return nil
 	}
+	if len(raw.SumNum) != 1 {
+		return fmt.Errorf("Catalog SumNum 重复")
+	}
+	total, err := strconv.Atoi(strings.TrimSpace(raw.SumNum[0]))
+	if err != nil {
+		return fmt.Errorf("Catalog SumNum 为空或无效")
+	}
+	r.SumNum, r.SumNumPresent = total, true
 	return nil
 }
+
+// CatalogResponseError carries only the decoded identity, never a partial snapshot.
+type CatalogResponseError struct {
+	DeviceID string
+	SN       int
+	Err      error
+}
+
+func (e *CatalogResponseError) Error() string { return e.Err.Error() }
+func (e *CatalogResponseError) Unwrap() error { return e.Err }
 
 // ParseCatalogResponse 解析一条 Catalog 应答
 func ParseCatalogResponse(body []byte) (*CatalogResponse, error) {
 	var r CatalogResponse
 	if err := newDecoder(body).Decode(&r); err != nil {
+		if r.XMLName.Local == "Response" && r.CmdType == CmdCatalog && r.DeviceID != "" && r.SN > 0 {
+			err = &CatalogResponseError{DeviceID: r.DeviceID, SN: r.SN, Err: err}
+		}
 		return nil, fmt.Errorf("解析 Catalog 应答失败: %w", err)
 	}
 	// ⛔ 必须逐项 normalize:PTZType / BusinessGroupID 在标准里位于 <Info> 内,

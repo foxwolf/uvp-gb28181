@@ -121,28 +121,25 @@ func (t *Tracker) Fail(operationID string, err error) {
 		return
 	}
 	t.closeOperationQueryLocked(current)
-	now := time.Now()
-	current.snapshot.Status = StatusFailed
-	current.snapshot.ErrorMessage = errString(err)
-	current.snapshot.UpdatedAt = now
-	current.snapshot.CompletedAt = &now
-	if current.timer != nil {
-		current.timer.Stop()
-	}
-	delete(t.activeByDevice, current.snapshot.DeviceID)
-	t.scheduleRemovalLocked(operationID)
+	t.endOperationLocked(current, StatusFailed, err)
 }
 
 func (t *Tracker) Observe(deviceID string, sn, received, total int, complete bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if complete {
-		if query := t.queries[deviceID]; query != nil && query.pending && query.sn == sn {
-			// Reception is complete. Database work has its own bounded context.
-			query.expiresAt = time.Time{}
-		}
-	}
 	current := t.activeOperationLocked(deviceID)
+	if t.queries[deviceID] != nil {
+		query := t.pendingQueryLocked(deviceID)
+		if query == nil || query.sn != sn {
+			return
+		}
+		if complete {
+			// Database work has its own bounded context.
+			query.stopReception()
+		}
+		// An automatic query must not bind a manual operation awaiting its trigger.
+		current = t.operations[query.operationID]
+	}
 	if current == nil || (current.sn != 0 && current.sn != sn) {
 		return
 	}
@@ -168,25 +165,20 @@ func (t *Tracker) Observe(deviceID string, sn, received, total int, complete boo
 func (t *Tracker) Finish(deviceID string, sn int, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	current := t.activeOperationLocked(deviceID)
-	if current == nil || (current.sn != 0 && current.sn != sn) {
+	status := StatusCompleted
+	if err != nil {
+		status = StatusFailed
+	}
+	if t.queries[deviceID] != nil {
+		if query := t.pendingQueryLocked(deviceID); query != nil && query.sn == sn {
+			t.endQueryLocked(query, status, err)
+		}
 		return
 	}
-	t.closeOperationQueryLocked(current)
-	now := time.Now()
-	current.snapshot.UpdatedAt = now
-	current.snapshot.CompletedAt = &now
-	if err != nil {
-		current.snapshot.Status = StatusFailed
-		current.snapshot.ErrorMessage = err.Error()
-	} else {
-		current.snapshot.Status = StatusCompleted
+	current := t.activeOperationLocked(deviceID)
+	if current != nil && (current.sn == 0 || current.sn == sn) {
+		t.endOperationLocked(current, status, err)
 	}
-	if current.timer != nil {
-		current.timer.Stop()
-	}
-	delete(t.activeByDevice, deviceID)
-	t.scheduleRemovalLocked(current.snapshot.OperationID)
 }
 
 func (t *Tracker) Get(operationID string) (Snapshot, bool) {
@@ -210,17 +202,15 @@ func (t *Tracker) activeOperationLocked(deviceID string) *operation {
 func (t *Tracker) timeoutOperation(operationID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	current := t.operations[operationID]
+	t.timeoutOperationLocked(t.operations[operationID])
+}
+
+func (t *Tracker) timeoutOperationLocked(current *operation) {
 	if current == nil || current.snapshot.Status == StatusPersisting || isTerminal(current.snapshot.Status) {
 		return
 	}
 	t.closeOperationQueryLocked(current)
-	now := time.Now()
-	current.snapshot.Status = StatusTimeout
-	current.snapshot.UpdatedAt = now
-	current.snapshot.CompletedAt = &now
-	delete(t.activeByDevice, current.snapshot.DeviceID)
-	t.scheduleRemovalLocked(operationID)
+	t.endOperationLocked(current, StatusTimeout, nil)
 }
 
 func (t *Tracker) scheduleRemovalLocked(operationID string) {

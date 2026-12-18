@@ -1,6 +1,9 @@
 package manscdp
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestCatalogParentalPresence(t *testing.T) {
 	for _, declaration := range []string{"", "<Parental>0</Parental>", "<Parental>1</Parental>"} {
@@ -27,6 +30,27 @@ func TestCatalogResponseDistinguishesExplicitEmptyFromMissingTotal(t *testing.T)
 		}
 		if resp.SumNumPresent != (total != "") {
 			t.Fatalf("SumNum presence for %q = %v", total, resp.SumNumPresent)
+		}
+	}
+}
+
+func TestCatalogResponseRequiresUnambiguousTotalWhenPresent(t *testing.T) {
+	for _, total := range []string{
+		`<SumNum/>`, `<SumNum></SumNum>`, `<SumNum> </SumNum>`,
+		`<SumNum>7</SumNum><SumNum>0</SumNum>`, `<SumNum>0</SumNum><SumNum>0</SumNum>`,
+		`<SumNum>not-a-number</SumNum>`, `<SumNum>99999999999999999999999</SumNum>`,
+	} {
+		body := []byte(`<Response><CmdType>Catalog</CmdType><SN>17</SN><DeviceID>device</DeviceID>` + total + `<DeviceList Num="0"/></Response>`)
+		_, err := ParseCatalogResponse(body)
+		var invalid *CatalogResponseError
+		if !errors.As(err, &invalid) || invalid.SN != 17 || invalid.DeviceID != "device" {
+			t.Errorf("expected identified failure for %s, got %v", total, err)
+		}
+	}
+	for _, value := range []string{" 0012 ", "\n12\r\n", "<![CDATA[12]]>"} {
+		resp, err := ParseCatalogResponse([]byte(`<Response><SumNum>` + value + `</SumNum></Response>`))
+		if err != nil || !resp.SumNumPresent || resp.SumNum != 12 {
+			t.Errorf("valid total %q: response=%+v err=%v", value, resp, err)
 		}
 	}
 }

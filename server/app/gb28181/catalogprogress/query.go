@@ -13,6 +13,8 @@ type catalogQuery struct {
 	operationID   string
 	pending       bool
 	expiresAt     time.Time
+	timer         *time.Timer
+	release       func()
 	notifications map[string]bool
 	statuses      map[string]ChannelStatusNotification
 }
@@ -38,20 +40,84 @@ func (t *Tracker) LockDevice(deviceID string) func() {
 
 // BeginQuery must run while holding LockDevice, before sending the MESSAGE.
 func (t *Tracker) BeginQuery(deviceID string, sn int, operationID string) {
+	t.TryBeginQuery(deviceID, sn, operationID)
+}
+
+// TryBeginQuery has the same locking contract as BeginQuery. A false result
+// means the operation is no longer eligible and the request must not be sent.
+func (t *Tracker) TryBeginQuery(deviceID string, sn int, operationID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if previous := t.queries[deviceID]; previous != nil && previous.pending && previous.operationID != operationID {
-		t.endQueryLocked(previous, StatusFailed, errors.New("Catalog 查询已被新的查询替代"))
+	previous := t.pendingQueryLocked(deviceID)
+	operation := t.operations[operationID]
+	if operationID != "" {
+		// A delayed trigger must not supersede a retry after cancellation or timeout.
+		if operation == nil || operation.snapshot.DeviceID != deviceID || (operation.snapshot.Status != StatusWaiting && operation.snapshot.Status != StatusReceiving) {
+			return false
+		}
+		if t.timeout > 0 && !time.Now().Before(operation.snapshot.StartedAt.Add(t.timeout)) {
+			t.timeoutOperationLocked(operation)
+			return false
+		}
+	}
+	if previous != nil {
+		if previous.operationID == operationID {
+			previous.close()
+		} else {
+			t.endQueryLocked(previous, StatusFailed, errors.New("Catalog 查询已被新的查询替代"))
+		}
 	}
 	query := &catalogQuery{sn: sn, operationID: operationID, pending: true}
-	if t.timeout > 0 {
-		query.expiresAt = time.Now().Add(t.timeout)
-	}
 	t.queries[deviceID] = query
-	if operation := t.operations[operationID]; operation != nil && operation.snapshot.Status == StatusWaiting {
+	if operation != nil {
 		operation.sn = sn
+		operation.snapshot.Status = StatusWaiting
+		operation.snapshot.ReceivedCount = 0
+		operation.snapshot.TotalCount = nil
 		operation.snapshot.UpdatedAt = time.Now()
+		// Start already owns the timer; retrying must not extend its deadline.
+		if t.timeout > 0 {
+			query.expiresAt = operation.snapshot.StartedAt.Add(t.timeout)
+		}
+	} else if t.timeout > 0 {
+		query.expiresAt = time.Now().Add(t.timeout)
+		query.timer = time.AfterFunc(t.timeout, func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if t.queries[deviceID] == query {
+				t.pendingQueryLocked(deviceID)
+			}
+		})
 	}
+	return true
+}
+
+// Timer delivery may lag the deadline. Check it under the same lock as each
+// read or transition, especially when a final chunk stops the reception timer.
+func (t *Tracker) pendingQueryLocked(deviceID string) *catalogQuery {
+	query := t.queries[deviceID]
+	if query == nil || !query.pending {
+		return nil
+	}
+	if !query.expiresAt.IsZero() && !time.Now().Before(query.expiresAt) {
+		t.endQueryLocked(query, StatusTimeout, errors.New("Catalog 查询超时"))
+		return nil
+	}
+	return query
+}
+
+// AttachAggregation binds the first partial batch to the query while the caller
+// holds LockDevice. Release runs under t.mu and must never call back into Tracker.
+func (t *Tracker) AttachAggregation(deviceID string, sn int, release func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	query := t.pendingQueryLocked(deviceID)
+	if query == nil || query.sn != sn {
+		// Timeout or cancellation won the race with the first chunk.
+		release()
+		return
+	}
+	query.release = release
 }
 
 // AcceptQuery distinguishes legacy unsolicited responses from current queries.
@@ -59,25 +125,17 @@ func (t *Tracker) BeginQuery(deviceID string, sn int, operationID string) {
 func (t *Tracker) AcceptQuery(deviceID string, sn int) (tracked, accepted bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	query := t.queries[deviceID]
-	if query == nil {
+	if t.queries[deviceID] == nil {
 		return false, true
 	}
-	if operation := t.operations[query.operationID]; operation != nil && isTerminal(operation.snapshot.Status) {
-		query.pending = false
-		query.notifications = nil
-		query.statuses = nil
-	}
-	if query.pending && !query.expiresAt.IsZero() && !time.Now().Before(query.expiresAt) {
-		t.endQueryLocked(query, StatusTimeout, errors.New("Catalog 查询超时"))
-	}
-	return true, query.pending && query.sn == sn
+	query := t.pendingQueryLocked(deviceID)
+	return true, query != nil && query.sn == sn
 }
 
 func (t *Tracker) CompleteQuery(deviceID string, sn int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if query := t.queries[deviceID]; query != nil && query.sn == sn && query.pending {
+	if query := t.pendingQueryLocked(deviceID); query != nil && query.sn == sn {
 		t.endQueryLocked(query, StatusCompleted, nil)
 	}
 }
@@ -85,7 +143,7 @@ func (t *Tracker) CompleteQuery(deviceID string, sn int) {
 func (t *Tracker) FailQuery(deviceID string, sn int, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if query := t.queries[deviceID]; query != nil && query.sn == sn && query.pending {
+	if query := t.pendingQueryLocked(deviceID); query != nil && query.sn == sn {
 		t.endQueryLocked(query, StatusFailed, err)
 	}
 }
@@ -95,11 +153,7 @@ func (t *Tracker) FailQuery(deviceID string, sn int, err error) {
 func (t *Tracker) RecordNotification(deviceID, code string, present bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if query := t.queries[deviceID]; query != nil && query.pending && code != "" {
-		if !query.expiresAt.IsZero() && !time.Now().Before(query.expiresAt) {
-			t.endQueryLocked(query, StatusTimeout, errors.New("Catalog 查询超时"))
-			return
-		}
+	if query := t.pendingQueryLocked(deviceID); query != nil && code != "" {
 		if query.notifications == nil {
 			query.notifications = make(map[string]bool)
 		}
@@ -111,8 +165,8 @@ func (t *Tracker) RecordNotification(deviceID, code string, present bool) {
 func (t *Tracker) Notifications(deviceID string, sn int) map[string]bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	query := t.queries[deviceID]
-	if query == nil || !query.pending || query.sn != sn {
+	query := t.pendingQueryLocked(deviceID)
+	if query == nil || query.sn != sn {
 		return nil
 	}
 	copy := make(map[string]bool, len(query.notifications))
@@ -125,11 +179,7 @@ func (t *Tracker) Notifications(deviceID string, sn int) map[string]bool {
 func (t *Tracker) RecordStatusNotification(deviceID, code string, status ChannelStatusNotification) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if query := t.queries[deviceID]; query != nil && query.pending && code != "" {
-		if !query.expiresAt.IsZero() && !time.Now().Before(query.expiresAt) {
-			t.endQueryLocked(query, StatusTimeout, errors.New("Catalog 查询超时"))
-			return
-		}
+	if query := t.pendingQueryLocked(deviceID); query != nil && code != "" {
 		if query.statuses == nil {
 			query.statuses = make(map[string]ChannelStatusNotification)
 		}
@@ -140,8 +190,8 @@ func (t *Tracker) RecordStatusNotification(deviceID, code string, status Channel
 func (t *Tracker) StatusNotifications(deviceID string, sn int) map[string]ChannelStatusNotification {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	query := t.queries[deviceID]
-	if query == nil || !query.pending || query.sn != sn {
+	query := t.pendingQueryLocked(deviceID)
+	if query == nil || query.sn != sn {
 		return nil
 	}
 	result := make(map[string]ChannelStatusNotification, len(query.statuses))
@@ -151,11 +201,31 @@ func (t *Tracker) StatusNotifications(deviceID string, sn int) map[string]Channe
 	return result
 }
 
-func (t *Tracker) endQueryLocked(query *catalogQuery, status Status, err error) {
+func (query *catalogQuery) stopReception() {
+	query.expiresAt = time.Time{}
+	if query.timer != nil {
+		query.timer.Stop()
+		query.timer = nil
+	}
+	if query.release != nil {
+		query.release()
+		query.release = nil
+	}
+}
+
+func (query *catalogQuery) close() {
+	query.stopReception()
 	query.pending = false
 	query.notifications = nil
 	query.statuses = nil
-	operation := t.operations[query.operationID]
+}
+
+func (t *Tracker) endQueryLocked(query *catalogQuery, status Status, err error) {
+	query.close()
+	t.endOperationLocked(t.operations[query.operationID], status, err)
+}
+
+func (t *Tracker) endOperationLocked(operation *operation, status Status, err error) {
 	if operation == nil || isTerminal(operation.snapshot.Status) {
 		return
 	}
@@ -167,16 +237,14 @@ func (t *Tracker) endQueryLocked(query *catalogQuery, status Status, err error) 
 	if operation.timer != nil {
 		operation.timer.Stop()
 	}
-	if t.activeByDevice[operation.snapshot.DeviceID] == query.operationID {
+	if t.activeByDevice[operation.snapshot.DeviceID] == operation.snapshot.OperationID {
 		delete(t.activeByDevice, operation.snapshot.DeviceID)
 	}
-	t.scheduleRemovalLocked(query.operationID)
+	t.scheduleRemovalLocked(operation.snapshot.OperationID)
 }
 
 func (t *Tracker) closeOperationQueryLocked(operation *operation) {
 	if query := t.queries[operation.snapshot.DeviceID]; query != nil && query.operationID == operation.snapshot.OperationID {
-		query.pending = false
-		query.notifications = nil
-		query.statuses = nil
+		query.close()
 	}
 }

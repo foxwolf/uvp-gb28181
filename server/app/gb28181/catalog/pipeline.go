@@ -20,11 +20,12 @@ import (
 // Pipeline 入库管道(plan §3 / A3 核心)
 //
 // 责任:
-// - Ingest — 一批 CatalogItem 全量入库(manscdp 解析后调用)
+// - IngestSnapshot — 已确认完整的目录入库与对账，整份快照原子提交
+// - Ingest — 普通批量入库，单项失败不影响其他项
 // - IngestDelta — Subscribe NOTIFY 单条事件入库(Add / Update / Del / 状态变化)
 //
 // 实现策略:
-// - 短事务分组处理一批，单条失败回滚到 savepoint
+// - 仅普通入库按短事务分组，单条失败回滚到 savepoint
 // - 节点未找到时 find-or-create(物化路径回填)
 // - 多挂载通过 gb_channel_mount 表
 // - anomaly 编码 -> 兜底 virtual_org + 写审计
@@ -143,7 +144,10 @@ func (p *Pipeline) Ingest(ctx context.Context, sender Sender, items []CatalogIte
 				if it.DeviceID == "" {
 					continue
 				}
-				if err := p.ingestOne(ctx, tx, sender, it, parents[it.DeviceID], civilNodeCache); err != nil {
+				err := tx.Transaction(func(itemTx *gorm.DB) error {
+					return ingestOne(ctx, itemTx, sender, it, parents[it.DeviceID], civilNodeCache)
+				})
+				if err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}
@@ -161,66 +165,64 @@ func (p *Pipeline) Ingest(ctx context.Context, sender Sender, items []CatalogIte
 	return firstErr
 }
 
-func (p *Pipeline) ingestOne(ctx context.Context, db *gorm.DB, sender Sender, it CatalogItem, hasChildren bool, civilNodeCache map[string]*gbmodels.GbCatalogNode) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		// 稀疏 UPDATE 可能只有编码和名称，先恢复来源内的目录身份，避免按编码误判成通道。
-		if it.preserveIdentity && (it.CatalogType == "" || it.CatalogType == "0") {
-			area, err := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, it.DeviceID)
-			if err != nil {
-				return err
-			}
-			if area != nil {
-				it.CatalogType = "0"
-				if strings.TrimSpace(it.ParentID) == "" {
-					if name := strings.TrimSpace(it.Name); name != "" && name != area.Name {
-						return tx.Model(area).Update("name", name).Error
-					}
-					return nil
+func ingestOne(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, hasChildren bool, civilNodeCache map[string]*gbmodels.GbCatalogNode) error {
+	// 稀疏 UPDATE 可能只有编码和名称，先恢复来源内的目录身份，避免按编码误判成通道。
+	if it.preserveIdentity && (it.CatalogType == "" || it.CatalogType == "0") {
+		area, err := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, it.DeviceID)
+		if err != nil {
+			return err
+		}
+		if area != nil {
+			it.CatalogType = "0"
+			if strings.TrimSpace(it.ParentID) == "" {
+				if name := strings.TrimSpace(it.Name); name != "" && name != area.Name {
+					return tx.Model(area).Update("name", name).Error
 				}
+				return nil
 			}
 		}
-		if it.CatalogType == "0" {
-			return upsertReportedArea(tx, sender, it)
-		}
-		cls, err := classifyCatalogItem(tx, sender, it, hasChildren)
+	}
+	if it.CatalogType == "0" {
+		return upsertReportedArea(tx, sender, it)
+	}
+	cls, err := classifyCatalogItem(tx, sender, it, hasChildren)
+	if err != nil {
+		return err
+	}
+	// 全局过滤通道类型：命中就直接丢弃，连行政区链与目录节点都不建。
+	// 判据只认类型码（不是 node_type），这样 200/215/216 这类非通道类型也能过滤。
+	if gbconfig.ChannelTypeDropped(cls.TypeCode) {
+		return nil
+	}
+	// UPDATE 缺省关系字段时由 resolveBusinessParent 复用原挂载，不能补物理父节点。
+	if !it.preserveIdentity && it.CatalogType == "1" && cls.NodeType == gbmodels.NodeTypeChannel && it.ParentID == "" {
+		it.ParentID = sender.SourceDeviceID
+	}
+
+	// 1. 行政区链(优先 item.CivilCode,没有则回退 classify 结果)
+	var civilNode *gbmodels.GbCatalogNode
+	if it.CivilCode != "" {
+		n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, it.CivilCode, civilNodeCache)
 		if err != nil {
 			return err
 		}
-		// 全局过滤通道类型：命中就直接丢弃，连行政区链与目录节点都不建。
-		// 判据只认类型码（不是 node_type），这样 200/215/216 这类非通道类型也能过滤。
-		if gbconfig.ChannelTypeDropped(cls.TypeCode) {
-			return nil
-		}
-		// UPDATE 缺省关系字段时由 resolveBusinessParent 复用原挂载，不能补物理父节点。
-		if !it.preserveIdentity && it.CatalogType == "1" && cls.NodeType == gbmodels.NodeTypeChannel && it.ParentID == "" {
-			it.ParentID = sender.SourceDeviceID
-		}
-
-		// 1. 行政区链(优先 item.CivilCode,没有则回退 classify 结果)
-		var civilNode *gbmodels.GbCatalogNode
-		if it.CivilCode != "" {
-			n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, it.CivilCode, civilNodeCache)
-			if err != nil {
-				return err
-			}
-			civilNode = n
-		} else if cls.CivilCode != "" {
-			n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, cls.CivilCode, civilNodeCache)
-			if err != nil {
-				return err
-			}
-			civilNode = n
-		}
-
-		parentNode, err := resolveBusinessParent(tx, sender, it, cls, civilNode)
+		civilNode = n
+	} else if cls.CivilCode != "" {
+		n, err := findOrCreateCivilCodeChain(tx, sender.OwnerDeptID, cls.CivilCode, civilNodeCache)
 		if err != nil {
 			return err
 		}
-		if err := reconcileCatalogIdentity(tx, sender, it, cls, parentNode); err != nil {
-			return err
-		}
-		return ingestByType(ctx, tx, sender, it, cls, parentNode)
-	})
+		civilNode = n
+	}
+
+	parentNode, err := resolveBusinessParent(tx, sender, it, cls, civilNode)
+	if err != nil {
+		return err
+	}
+	if err := reconcileCatalogIdentity(tx, sender, it, cls, parentNode); err != nil {
+		return err
+	}
+	return ingestByType(ctx, tx, sender, it, cls, parentNode)
 }
 
 // resolveBusinessParent 选择业务父节点。2022 ParentID 可为 A/B;目录树只能

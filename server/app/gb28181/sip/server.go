@@ -380,7 +380,11 @@ func NewServer(cfg gbconfig.Config, options ...ServerOption) (*Server, error) {
 	}
 	logger := slog.New(logging.NewSlogHandler(root.Named("sipgo")))
 	var traceRuntime gbtrace.Runtime
-	uaOptions := []sipgo.UserAgentOption{sipgo.WithUserAgent("UVP-GB28181"), sipgo.WithUserAgentTransactionLayerOptions(siplib.WithTransactionLayerLogger(logger))}
+	uaOptions := []sipgo.UserAgentOption{
+		sipgo.WithUserAgent("UVP-GB28181"),
+		sipgo.WithUserAgentParser(gbtrace.NewSIPParser()),
+		sipgo.WithUserAgentTransactionLayerOptions(siplib.WithTransactionLayerLogger(logger)),
+	}
 	if cfg.Trace.Enabled && opts.traceFactory != nil {
 		traceRuntime = opts.traceFactory(cfg.Trace)
 		if traceRuntime != nil {

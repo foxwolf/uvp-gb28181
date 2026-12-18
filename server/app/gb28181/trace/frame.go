@@ -11,7 +11,21 @@ import (
 	"github.com/emiago/sipgo/sip"
 )
 
-const DefaultMaxFrameBytes = 1024 * 1024
+const (
+	DefaultMaxFrameBytes = 1024 * 1024
+	maxHeaderBytes       = 64 * 1024
+	// Bound all retained partial frames to the previous 4096 × 64 KiB budget.
+	maxBufferedBytes = 256 * 1024 * 1024
+	FrameBufferFull  = "SIP stream buffer capacity exhausted"
+)
+
+// NewSIPParser keeps the UA and trace decoders on the same complete-message
+// limit as stream framing, without changing sipgo's process-wide defaults.
+func NewSIPParser() *sip.Parser {
+	p := sip.NewParser()
+	p.MaxMessageLength = DefaultMaxFrameBytes
+	return p
+}
 
 type Frame struct {
 	Props     sip.TransportReadProps
@@ -23,21 +37,24 @@ type Frame struct {
 type frameStream struct {
 	buffer       []byte
 	resync       bool
+	discard      int // remaining bytes of a rejected frame with known Content-Length
 	lastActivity time.Time
 }
 
 type FrameAssembler struct {
-	mu      sync.Mutex
-	maxSize int
-	idleTTL time.Duration
-	streams map[string]*frameStream
+	mu          sync.Mutex
+	maxSize     int
+	maxBuffered int
+	buffered    int
+	idleTTL     time.Duration
+	streams     map[string]*frameStream
 }
 
 func NewFrameAssembler(maxSize int) *FrameAssembler {
 	if maxSize <= 0 {
 		maxSize = DefaultMaxFrameBytes
 	}
-	return &FrameAssembler{maxSize: maxSize, idleTTL: 2 * time.Minute, streams: make(map[string]*frameStream)}
+	return &FrameAssembler{maxSize: maxSize, maxBuffered: maxBufferedBytes, idleTTL: 2 * time.Minute, streams: make(map[string]*frameStream)}
 }
 
 func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame {
@@ -54,15 +71,22 @@ func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame
 		stream = &frameStream{lastActivity: time.Now()}
 		a.streams[key] = stream
 	}
+	a.buffered -= cap(stream.buffer)
 	stream.lastActivity = time.Now()
+	if stream.discard > 0 {
+		skip := min(stream.discard, len(data))
+		stream.discard -= skip
+		data = data[skip:]
+	}
 	stream.buffer = append(stream.buffer, data...)
+	headerLimit := min(maxHeaderBytes, a.maxSize)
 	frames := make([]Frame, 0, 2)
 
 	for len(stream.buffer) > 0 {
 		if stream.resync {
 			next := findSIPStart(stream.buffer, 0)
 			if next < 0 {
-				if len(stream.buffer) > a.maxSize {
+				if len(stream.buffer) > headerLimit {
 					stream.buffer = nil
 				}
 				break
@@ -86,7 +110,7 @@ func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame
 				stream.buffer = nil
 				continue
 			}
-			if bytes.Contains(stream.buffer, []byte("\r\n\r\n")) || len(stream.buffer) > a.maxSize {
+			if bytes.Contains(stream.buffer, []byte("\r\n\r\n")) || len(stream.buffer) > headerLimit {
 				frames = append(frames, malformedFrame(props, stream.buffer, "invalid SIP start line"))
 				stream.buffer = nil
 				stream.resync = true
@@ -95,8 +119,8 @@ func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame
 		}
 
 		headerEnd := bytes.Index(stream.buffer, []byte("\r\n\r\n"))
-		if headerEnd < 0 {
-			if len(stream.buffer) > a.maxSize {
+		if headerEnd < 0 || headerEnd+4 > headerLimit {
+			if len(stream.buffer) > headerLimit {
 				frames = append(frames, malformedFrame(props, stream.buffer, "SIP header exceeds frame limit"))
 				stream.buffer = nil
 				stream.resync = true
@@ -106,22 +130,30 @@ func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame
 		headerEnd += 4
 
 		contentLength, err := parseContentLength(stream.buffer[:headerEnd])
-		totalSize := headerEnd + contentLength
-		if err != nil || contentLength > a.maxSize-headerEnd {
+		if err != nil {
 			next := findSIPStart(stream.buffer, headerEnd)
 			malformedEnd := headerEnd
 			if next >= 0 {
 				malformedEnd = next
 			}
-			reason := "invalid Content-Length"
-			if err == nil {
-				reason = "SIP frame exceeds frame limit"
-			}
-			frames = append(frames, malformedFrame(props, stream.buffer[:malformedEnd], reason))
+			frames = append(frames, malformedFrame(props, stream.buffer[:malformedEnd], "invalid Content-Length"))
 			stream.buffer = stream.buffer[malformedEnd:]
 			stream.resync = next < 0
 			continue
 		}
+		if contentLength > a.maxSize-headerEnd {
+			// The body is opaque: searching it for SIP methods would split one
+			// rejected message into arbitrary frames. Skip it without buffering it.
+			frames = append(frames, malformedFrame(props, stream.buffer[:headerEnd], "SIP frame exceeds frame limit"))
+			bodyRead := min(contentLength, len(stream.buffer)-headerEnd)
+			stream.discard = contentLength - bodyRead
+			stream.buffer = stream.buffer[headerEnd+bodyRead:]
+			if stream.discard > 0 {
+				stream.buffer = nil
+			}
+			continue
+		}
+		totalSize := headerEnd + contentLength
 		if len(stream.buffer) < totalSize {
 			break
 		}
@@ -130,15 +162,30 @@ func (a *FrameAssembler) Push(props sip.TransportReadProps, data []byte) []Frame
 		stream.buffer = stream.buffer[totalSize:]
 	}
 
-	if len(stream.buffer) == 0 {
+	// A short tail after a complete frame otherwise pins the entire backing
+	// allocation, even though the remaining slice reports a small capacity.
+	if len(frames) > 0 && len(stream.buffer) > 0 {
+		stream.buffer = bytes.Clone(stream.buffer)
+	}
+	if len(stream.buffer) > 0 && cap(stream.buffer) > a.maxBuffered-a.buffered {
+		// The receiver closes this stream rather than guessing the next boundary.
+		frames = append(frames, malformedFrame(props, nil, FrameBufferFull))
 		delete(a.streams, key)
+	} else if len(stream.buffer) == 0 && stream.discard == 0 {
+		delete(a.streams, key)
+	} else {
+		a.buffered += cap(stream.buffer)
 	}
 	return frames
 }
 
 func (a *FrameAssembler) Forget(props sip.TransportReadProps) {
 	a.mu.Lock()
-	delete(a.streams, connectionKey(props))
+	key := connectionKey(props)
+	if stream := a.streams[key]; stream != nil {
+		a.buffered -= cap(stream.buffer)
+		delete(a.streams, key)
+	}
 	a.mu.Unlock()
 }
 
@@ -150,6 +197,7 @@ func (a *FrameAssembler) SweepIdle(now time.Time) int {
 	removed := 0
 	for key, stream := range a.streams {
 		if a.idleTTL > 0 && now.Sub(stream.lastActivity) >= a.idleTTL {
+			a.buffered -= cap(stream.buffer)
 			delete(a.streams, key)
 			removed++
 		}

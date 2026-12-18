@@ -57,8 +57,11 @@ func (t *uacCatalogTrigger) Trigger(ctx context.Context, deviceID, dest, transpo
 	tracker := catalogprogress.Default
 	unlock := tracker.LockDevice(deviceID)
 	sn := int(catalogQuerySN.Add(1)%999999 + 1)
-	tracker.BeginQuery(deviceID, sn, catalogprogress.OperationIDFromContext(scope))
+	registered := tracker.TryBeginQuery(deviceID, sn, catalogprogress.OperationIDFromContext(scope))
 	unlock()
+	if !registered {
+		return
+	}
 	fail := func(err error) {
 		release := tracker.LockDevice(deviceID)
 		defer release()

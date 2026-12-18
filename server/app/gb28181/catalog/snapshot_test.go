@@ -97,3 +97,75 @@ func TestReconcileChannelsRollsBackShareRevocationWhenWithdrawalFails(t *testing
 	_, err = f.shares.Resolve(t.Context(), f.links[0].PublicID, f.links[0].Signature)
 	require.NoError(t, err, "the channel and its share must withdraw in the same transaction")
 }
+
+func TestIngestSnapshotRollsBackMidWrite(t *testing.T) {
+	db := newPipelineTestDB(t)
+	p := catalog.New(db)
+	sender := catalog.Sender{OwnerDeptID: 10, SourceDeviceID: "37011200001170000001"}
+	old := catalog.CatalogItem{DeviceID: "37011200001320000001", Name: "原通道", StatusOn: true}
+	require.NoError(t, p.Ingest(t.Context(), sender, []catalog.CatalogItem{old}))
+	var originalMounts []gbmodels.GbChannelMount
+	require.NoError(t, db.Find(&originalMounts).Error)
+	require.NotEmpty(t, originalMounts)
+	require.NoError(t, db.Exec(`CREATE TRIGGER fail_channel BEFORE INSERT ON gb_channel
+		WHEN NEW.channel_id = '37011200001320000005'
+		BEGIN SELECT RAISE(ABORT, 'mid-write failure'); END`).Error)
+
+	var items []catalog.CatalogItem
+	var keep []string
+	for i := 1; i <= 6; i++ {
+		code := fmt.Sprintf("370112000013200000%02d", i)
+		items = append(items, catalog.CatalogItem{DeviceID: code, Name: "新通道", CivilCode: "510184"})
+		keep = append(keep, code)
+	}
+	n, err := p.IngestSnapshot(t.Context(), sender, items, keep)
+	require.ErrorContains(t, err, "mid-write failure")
+	require.Zero(t, n)
+	var channels []gbmodels.GbChannel
+	require.NoError(t, db.Unscoped().Find(&channels).Error)
+	require.Len(t, channels, 1)
+	require.Equal(t, old.Name, channels[0].Name)
+	require.Equal(t, gbmodels.ChannelStatusOnline, channels[0].Status)
+	var mounts []gbmodels.GbChannelMount
+	require.NoError(t, db.Find(&mounts).Error)
+	require.Equal(t, originalMounts, mounts)
+	var nodes int64
+	require.NoError(t, db.Unscoped().Model(&gbmodels.GbCatalogNode{}).Where("code = ?", "510184").Count(&nodes).Error)
+	require.Zero(t, nodes)
+}
+
+func TestIngestSnapshotRollsBackWhenAreaWithdrawalFails(t *testing.T) {
+	f := newCatalogShareFixture(t)
+	area := catalog.CatalogItem{DeviceID: "510184", CatalogType: "0", Name: "原目录"}
+	require.NoError(t, f.pipeline.Ingest(t.Context(), f.sender, []catalog.CatalogItem{area}))
+	require.NoError(t, f.db.Exec(`CREATE TRIGGER fail_area BEFORE UPDATE OF deleted_at ON gb_catalog_node
+		WHEN OLD.code = '510184' AND NEW.deleted_at IS NOT NULL
+		BEGIN SELECT RAISE(ABORT, 'area withdrawal failure'); END`).Error)
+
+	item := catalog.CatalogItem{DeviceID: f.channels[1].ChannelID, Name: "新名称"}
+	n, err := f.pipeline.IngestSnapshot(t.Context(), f.sender, []catalog.CatalogItem{item}, []string{item.DeviceID})
+	require.ErrorContains(t, err, "area withdrawal failure")
+	require.EqualValues(t, 2, countChannels(t, f.db, f.sender.SourceDeviceID))
+	require.Zero(t, n)
+	var kept gbmodels.GbChannel
+	require.NoError(t, f.db.Take(&kept, f.channels[1].ID).Error)
+	require.Equal(t, f.channels[1].Name, kept.Name)
+	_, err = f.shares.Resolve(t.Context(), f.links[0].PublicID, f.links[0].Signature)
+	require.NoError(t, err, "对账失败不能撤销原通道分享")
+}
+
+func TestIngestSnapshotKeepsNewerNotificationAndAcceptsExplicitEmpty(t *testing.T) {
+	f := newCatalogShareFixture(t)
+	sender := catalog.Sender{SourceDeviceID: f.sender.SourceDeviceID}
+	item := catalog.CatalogItem{DeviceID: "37011200001320000003", StatusOn: true}
+	keep := []string{item.DeviceID, f.channels[1].ChannelID}
+	n, err := f.pipeline.IngestSnapshot(t.Context(), sender, []catalog.CatalogItem{item}, keep)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.EqualValues(t, 2, countChannels(t, f.db, sender.SourceDeviceID))
+	f.assertUnaffected(t)
+	n, err = f.pipeline.IngestSnapshot(t.Context(), sender, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Zero(t, countChannels(t, f.db, sender.SourceDeviceID))
+}

@@ -2,6 +2,7 @@ package trace
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,9 @@ func TestFrameAssemblerBufferLimitDoesNotBlockLaterMessage(t *testing.T) {
 	oversized := []byte("MESSAGE sip:test SIP/2.0\r\nCall-ID: huge\r\nContent-Length: 9999\r\n\r\n")
 	valid := sipMessage("BYE", "after-huge", nil)
 
-	frames := assembler.Push(props, append(append([]byte(nil), oversized...), valid...))
+	// A stream cannot resynchronize until it has consumed the declared body.
+	body := strings.Repeat("x", 9999)
+	frames := assembler.Push(props, append(append(oversized, body...), valid...))
 	require.Len(t, frames, 2)
 	require.True(t, frames[0].Malformed)
 	require.Equal(t, valid, frames[1].Data)
@@ -122,4 +125,80 @@ func intString(n int) string {
 		n /= 10
 	}
 	return string(buf[i:])
+}
+
+func TestFrameAssemblerSkipsOnlyDeclaredOversizeBody(t *testing.T) {
+	a := NewFrameAssembler(256)
+	props := testReadProps("TCP", 5060, 15060)
+	body := append(sipMessage("MESSAGE", "body-text", nil), []byte(strings.Repeat("x", 600))...)
+	large := sipMessage("MESSAGE", "large", body)
+	next := sipMessage("MESSAGE", "next", nil)
+	head := large[:len(large)-len(body)]
+	got := a.Push(props, head)
+	require.Len(t, got, 1)
+	require.True(t, got[0].Malformed)
+	require.Empty(t, a.Push(props, body[:300]))
+	got = a.Push(props, append(body[300:], next...))
+	require.Len(t, got, 1)
+	require.Equal(t, next, got[0].Data)
+	require.Zero(t, a.StreamCount())
+}
+
+func TestLargeCatalogTraceMetadata(t *testing.T) {
+	body := "<Response><CmdType>Catalog</CmdType><SN>1</SN><DeviceID>34020000002000000001</DeviceID>" + strings.Repeat(" ", 77000) + "</Response>"
+	meta := extractSIPMetadata(sipMessage("MESSAGE", "large", []byte(body)), DirectionInbound)
+	require.Empty(t, meta.ParseError)
+	require.Equal(t, BusinessCatalog, meta.BusinessCode)
+	require.Equal(t, "large", meta.CallID)
+}
+
+func TestFrameAssemblerKeepsHeaderBounded(t *testing.T) {
+	a := NewFrameAssembler(DefaultMaxFrameBytes)
+	props := testReadProps("TCP", 5060, 15060)
+	head := "MESSAGE sip:device SIP/2.0\r\nX-Field: " + strings.Repeat("x", 65536)
+	got := a.Push(props, []byte(head))
+	require.Len(t, got, 1)
+	require.True(t, got[0].Malformed)
+}
+
+func TestFrameAssemblerSharesPartialBufferBudget(t *testing.T) {
+	a := NewFrameAssembler(DefaultMaxFrameBytes)
+	a.maxBuffered = 1024
+	first := testReadProps("TCP", 5060, 15060)
+	second := testReadProps("TCP", 5060, 15061)
+	raw := sipMessage("MESSAGE", "large", []byte(strings.Repeat("x", 1000)))
+	require.Empty(t, a.Push(first, raw[:800]))
+	got := a.Push(second, raw[:800])
+	require.Len(t, got, 1)
+	require.Equal(t, FrameBufferFull, got[0].Error)
+	require.Equal(t, raw, a.Push(first, raw[800:])[0].Data)
+	a.Forget(second)
+	require.Zero(t, a.buffered)
+	require.Empty(t, a.Push(second, raw[:800]))
+	a.SweepIdle(time.Now().Add(3 * time.Minute))
+	require.Zero(t, a.buffered)
+}
+
+func TestStreamCompleteMessageBoundary(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		length := DefaultMaxFrameBytes + extra
+		head := "MESSAGE sip:device SIP/2.0\r\nContent-Length: 0000000\r\n\r\n"
+		raw := []byte(strings.Replace(head, "0000000", intString(length-len(head)), 1) + strings.Repeat("x", length-len(head)))
+		require.Len(t, raw, length)
+		a := NewFrameAssembler(DefaultMaxFrameBytes)
+		frames := a.Push(testReadProps("TCP", 5060, 15060), raw)
+		require.Len(t, frames, 1)
+		require.Equal(t, extra == 1, frames[0].Malformed)
+		_, err := NewSIPParser().ParseSIP(raw)
+		require.Equal(t, extra == 1, err != nil)
+	}
+}
+
+func TestFrameAssemblerDoesNotRetainLargeFrameBehindShortTail(t *testing.T) {
+	a := NewFrameAssembler(DefaultMaxFrameBytes)
+	props := testReadProps("TCP", 5060, 15060)
+	raw := sipMessage("MESSAGE", "large", []byte(strings.Repeat("x", 77000)))
+	frames := a.Push(props, append(raw, "MES"...))
+	require.Len(t, frames, 1)
+	require.Less(t, a.buffered, 100)
 }

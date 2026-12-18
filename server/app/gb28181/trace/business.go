@@ -99,7 +99,7 @@ func classifySIPBusiness(raw []byte) businessClassification {
 	if business, ok := classifyTransportPayload(raw); ok {
 		return business
 	}
-	message, err := sip.NewParser().ParseSIP(raw)
+	message, err := NewSIPParser().ParseSIP(raw)
 	if err != nil {
 		return unknown
 	}

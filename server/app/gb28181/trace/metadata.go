@@ -29,7 +29,7 @@ func extractSIPMetadata(raw []byte, direction Direction) SIPMetadata {
 	if business, ok := classifyTransportPayload(raw); ok {
 		return SIPMetadata{BusinessCode: business.Code, BusinessType: business.Label, BusinessConfidence: business.Confidence}
 	}
-	message, err := sip.NewParser().ParseSIP(raw)
+	message, err := NewSIPParser().ParseSIP(raw)
 	if err != nil {
 		return SIPMetadata{ParseError: "parse SIP message failed"}
 	}

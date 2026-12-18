@@ -103,12 +103,14 @@ type Policy struct {
 // Policy remains as the compact implementation name for compatibility.
 type SecurityPolicy = Policy
 
+const defaultPacketBytes = 64 * 1024
+
 func DefaultPolicy() Policy {
 	return Policy{
 		Mode:              ModeProtect,
 		Window:            10 * time.Second,
 		BanScore:          100,
-		MaxPacketBytes:    64 * 1024,
+		MaxPacketBytes:    defaultPacketBytes,
 		MaxUDPPerWindow:   120,
 		MaxTCPConnections: 32,
 		MaxEventKeys:      4096,

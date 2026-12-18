@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type catalogBucket struct {
 	sumNum        int
 	explicitTotal int
 	authoritative bool
+	tracked       bool
 	items         map[string]manscdp.CatalogItem
 	order         []string
 	timer         *time.Timer
@@ -42,19 +44,28 @@ type catalogBucket struct {
 var catalogAgg = &catalogAggregator{cache: make(map[catalogAggregateKey]*catalogBucket)}
 
 func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.CatalogItem, received, total int, done, authoritative bool) {
+	return a.aggregate(resp, nil)
+}
+
+// A tracked batch belongs to the query, not to the unsolicited idle timer.
+func (a *catalogAggregator) aggregate(resp *manscdp.CatalogResponse, tracker *catalogprogress.Tracker) (items []manscdp.CatalogItem, received, total int, done, authoritative bool) {
 	if resp == nil {
 		return nil, 0, 0, false, false
 	}
 	key := catalogAggregateKey{deviceID: resp.DeviceID, sn: resp.SN}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	b := a.cache[key]
-	if b == nil {
+	tracked := tracker != nil
+	created := b == nil || b.tracked != tracked
+	if created {
+		if b != nil && b.timer != nil {
+			b.timer.Stop()
+		}
 		b = &catalogBucket{
 			sumNum:        resp.SumNum,
 			explicitTotal: resp.SumNum,
 			authoritative: true,
+			tracked:       tracked,
 			items:         make(map[string]manscdp.CatalogItem),
 		}
 		a.cache[key] = b
@@ -66,7 +77,7 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 		b.sumNum = resp.SumNum
 	}
 	for _, item := range resp.DeviceList.Items {
-		if item.DeviceID == "" {
+		if strings.TrimSpace(item.DeviceID) == "" {
 			b.authoritative = false
 			continue
 		}
@@ -82,6 +93,11 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 	}
 	received, total = len(b.items), b.sumNum
 	done = received >= total && total >= 0
+	if tracked && (!b.authoritative || received > b.explicitTotal) {
+		delete(a.cache, key)
+		a.mu.Unlock()
+		return nil, received, total, false, false
+	}
 	if done {
 		items = make([]manscdp.CatalogItem, 0, len(b.order))
 		for _, id := range b.order {
@@ -91,19 +107,37 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 			b.timer.Stop()
 		}
 		delete(a.cache, key)
+		a.mu.Unlock()
 		return items, received, total, true, b.authoritative && received == b.explicitTotal
+	}
+	if tracked {
+		// Never enter Tracker while holding a.mu: terminal cleanup takes a.mu.
+		a.mu.Unlock()
+		if created {
+			tracker.AttachAggregation(key.deviceID, key.sn, func() {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if a.cache[key] == b {
+					delete(a.cache, key)
+				}
+			})
+		}
+		return nil, received, total, false, true
 	}
 
 	if b.timer != nil {
 		b.timer.Stop()
 	}
-	b.timer = time.AfterFunc(catalogAggregationTimeout, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(catalogAggregationTimeout, func() {
 		a.mu.Lock()
-		if current := a.cache[key]; current == b {
+		if a.cache[key] == b && b.timer == timer {
 			delete(a.cache, key)
 		}
 		a.mu.Unlock()
 	})
+	b.timer = timer
+	a.mu.Unlock()
 	return nil, received, total, false, false
 }
 
@@ -221,8 +255,14 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 	logger := app.Log(ctx).Named("gb28181.catalog")
 	resp, err := manscdp.ParseCatalogResponse(body)
 	if err != nil {
-		// INFO：设备回的 Catalog 应答解析不了，丢弃并结束这次查询 —— 对方的错，
-		// 无可执行动作（`device_id` 仍取自报文信封，所以"是谁发的"照样定位得到）。
+		// 仅在信封和 SN 均可核对时结束查询，不能让无法归属的坏包打断重试。
+		var invalid *manscdp.CatalogResponseError
+		if errors.As(err, &invalid) && invalid.DeviceID == deviceID {
+			tracker := catalogprogress.Default
+			unlock := tracker.LockDevice(deviceID)
+			tracker.FailQuery(deviceID, invalid.SN, err)
+			unlock()
+		}
 		logger.Info("Catalog 应答解析失败",
 			zap.String("event", "gb28181.catalog.response_parse_failed"),
 			// resp 是 nil，用信封上已经解析出来的 device_id —— 报文解析失败并不代表
@@ -244,8 +284,21 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 		return
 	}
 
-	aggregated, received, sumNum, done, authoritative := catalogAgg.add(resp)
+	var owner *catalogprogress.Tracker
 	if tracked {
+		owner = tracker
+	}
+	aggregated, received, sumNum, done, authoritative := catalogAgg.aggregate(resp, owner)
+	if tracked {
+		if !authoritative {
+			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("Catalog 总数、分包数量或目录编码异常，未入库"))
+			logger.Warn("Catalog 目录分包不可信，已终止查询",
+				zap.String("event", "gb28181.catalog.invalid_chunk"),
+				zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
+				zap.Int("sn", resp.SN), zap.Int("received_count", received), zap.Int("sum_num", resp.SumNum),
+				zap.Bool("sum_num_present", resp.SumNumPresent), zap.Int("declared_count", resp.DeviceList.Num), zap.Int("item_count", len(resp.DeviceList.Items)))
+			return
+		}
 		tracker.Observe(resp.DeviceID, resp.SN, received, sumNum, done)
 		if _, valid := tracker.AcceptQuery(resp.DeviceID, resp.SN); !valid {
 			return
@@ -282,19 +335,23 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 					keep = append(keep, code)
 				}
 			}
-			persistErr := pipeline.Ingest(ctx, catalog.Sender{SourceDeviceID: resp.DeviceID}, items)
-			if persistErr == nil && tracked && authoritative {
-				// Only the current pending query authorizes snapshot reconciliation.
-				if _, valid := tracker.AcceptQuery(resp.DeviceID, resp.SN); valid {
-					var withdrawn int
-					withdrawn, persistErr = pipeline.ReconcileChannels(ctx, catalog.Sender{SourceDeviceID: resp.DeviceID}, keep)
-					if persistErr == nil && withdrawn > 0 {
-						logger.Info("Catalog 完整目录对账完成",
-							zap.String("event", "gb28181.catalog.reconciled"),
-							zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
-							zap.Int("withdrawn_count", withdrawn))
-					}
+			sender := catalog.Sender{SourceDeviceID: resp.DeviceID}
+			var persistErr error
+			if tracked && authoritative {
+				// The device lock protects both the notification merge and snapshot commit.
+				if _, valid := tracker.AcceptQuery(resp.DeviceID, resp.SN); !valid {
+					return
 				}
+				var withdrawn int
+				withdrawn, persistErr = pipeline.IngestSnapshot(ctx, sender, items, keep)
+				if persistErr == nil && withdrawn > 0 {
+					logger.Info("Catalog 完整目录对账完成",
+						zap.String("event", "gb28181.catalog.reconciled"),
+						zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
+						zap.Int("withdrawn_count", withdrawn))
+				}
+			} else {
+				persistErr = pipeline.Ingest(ctx, sender, items)
 			}
 			if persistErr != nil {
 				tracker.FailQuery(resp.DeviceID, resp.SN, persistErr)
