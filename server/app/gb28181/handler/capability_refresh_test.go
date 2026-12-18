@@ -2,14 +2,66 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/ptz"
 )
+
+func newCapabilityRefreshTest(t *testing.T, deviceCode, deviceType string) *deviceCapabilityRefresher {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { conn.Close() })
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbPTZOperation{}))
+	require.NoError(t, db.Create(&gbmodels.GbDevice{
+		DeviceID: deviceCode, DeviceType: deviceType, Status: gbmodels.DeviceStatusOnline,
+		IP: "192.0.2.10", Port: 5060, Transport: "UDP",
+	}).Error)
+	service, err := ptz.NewService(db, notifyPTZSender{}, time.Now)
+	require.NoError(t, err)
+	return &deviceCapabilityRefresher{db: db, ptz: service, workers: make(chan struct{}, 1)}
+}
+
+func TestCapabilityRefreshSkipsPlatformChannelQueries(t *testing.T) {
+	for _, tc := range []struct{ name, deviceCode, deviceType string }{
+		{"manual", "34020000001320000001", gbmodels.DeviceTypePlatform},
+		{"central-signaling", "34020000002000000001", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCapabilityRefreshTest(t, tc.deviceCode, tc.deviceType)
+			require.NoError(t, r.db.Create(&gbmodels.GbChannel{
+				DeviceID: tc.deviceCode, ChannelID: "34020000001310000001", ChannelType: gbmodels.ChannelTypeCamera,
+			}).Error)
+			channelReads := 0
+			require.NoError(t, r.db.Callback().Query().Before("gorm:query").Register("count-platform-channel-reads", func(tx *gorm.DB) {
+				if tx.Statement.Table == "gb_channel" {
+					channelReads++
+				}
+			}))
+
+			r.refreshDevice(context.Background(), tc.deviceCode, "first", 0)
+			r.refreshDevice(context.Background(), tc.deviceCode, "follow-up", 1)
+			var ops []gbmodels.GbPTZOperation
+			require.NoError(t, r.db.Find(&ops).Error)
+			require.Len(t, ops, 1)
+			require.Equal(t, gbmodels.ControlTargetScopeDevice, ops[0].TargetScope)
+			require.Equal(t, tc.deviceCode, ops[0].TargetCode)
+			require.Contains(t, ops[0].PayloadJSON, manscdp.ConfigTypeBasicParam)
+			require.Zero(t, channelReads, "平台首轮和补轮都不应扫描目录")
+		})
+	}
+}
 
 func TestCapabilityRefreshSkipsOfflineDevice(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -74,4 +126,70 @@ func TestCapabilityRefresherSingleFlightPerDevice(t *testing.T) {
 
 	r.finish("34020000002000000001")
 	require.True(t, r.begin("34020000002000000001"), "收尾后应能重新被触发")
+}
+
+func TestCapabilityRefreshOnlyCurrentVideoChannels(t *testing.T) {
+	const deviceCode = "34020000001180000001"
+	r := newCapabilityRefreshTest(t, deviceCode, gbmodels.DeviceTypeNVR)
+	types := []string{
+		gbmodels.ChannelTypeCamera, gbmodels.ChannelTypeIPCamera,
+		gbmodels.ChannelTypeAlarmInput, gbmodels.ChannelTypeAlarmOutput, gbmodels.ChannelTypeAlarmOutput2,
+		gbmodels.ChannelTypeVoiceInput, gbmodels.ChannelTypeVoiceOutput, "", "999",
+	}
+	for i, channelType := range types {
+		require.NoError(t, r.db.Create(&gbmodels.GbChannel{
+			DeviceID: deviceCode, ChannelID: fmt.Sprintf("3402000000132%07d", i+1), ChannelType: channelType,
+			Status: gbmodels.ChannelStatusOffline,
+		}).Error)
+	}
+	now := time.Now()
+	require.NoError(t, r.db.Create(&gbmodels.GbChannel{
+		DeviceID: deviceCode, ChannelID: "34020000001320000010", ChannelType: gbmodels.ChannelTypeCamera, DeletedAt: &now,
+	}).Error)
+	r.refreshDevice(context.Background(), deviceCode, "first", 0)
+	// 模拟下一批目录刚落库，补轮只应新增这一路。
+	require.NoError(t, r.db.Create(&gbmodels.GbChannel{
+		DeviceID: deviceCode, ChannelID: "34020000001320000011", ChannelType: gbmodels.ChannelTypeIPCamera,
+	}).Error)
+	r.refreshDevice(context.Background(), deviceCode, "follow-up", 1)
+
+	var ops []gbmodels.GbPTZOperation
+	require.NoError(t, r.db.Where("target_scope = ?", gbmodels.ControlTargetScopeChannel).Order("target_code").Find(&ops).Error)
+	want := []string{"34020000001320000001", "34020000001320000002", "34020000001320000011"}
+	require.Len(t, ops, len(want), "补轮不重复入队，目录 OFF 不影响能力读取")
+	for i, op := range ops {
+		require.Equal(t, want[i], op.TargetCode)
+		require.Contains(t, op.PayloadJSON, manscdp.ConfigTypeVideoParamOpt)
+	}
+}
+
+func TestCapabilityRefreshDoesNotInferPlatformFromMalformedCode(t *testing.T) {
+	const deviceCode = "vendor00002000000001" // 第 11–13 位是 200，但并非合法的 20 位数字编码。
+	r := newCapabilityRefreshTest(t, deviceCode, "")
+	require.NoError(t, r.db.Create(&gbmodels.GbChannel{
+		DeviceID: deviceCode, ChannelID: "34020000001310000001", ChannelType: gbmodels.ChannelTypeCamera,
+	}).Error)
+	r.refreshDevice(context.Background(), deviceCode, "follow-up", 1)
+	var op gbmodels.GbPTZOperation
+	require.NoError(t, r.db.First(&op).Error)
+	require.Equal(t, "34020000001310000001", op.TargetCode)
+}
+
+func TestCapabilityRefreshSkipsFreshLookupWithoutCurrentVideo(t *testing.T) {
+	const deviceCode = "34020000001320000001"
+	r := newCapabilityRefreshTest(t, deviceCode, gbmodels.DeviceTypeIPC)
+	require.NoError(t, r.db.Create(&[]gbmodels.GbChannel{
+		{DeviceID: deviceCode, ChannelID: "34020000001310000001", ChannelType: gbmodels.ChannelTypeCamera},
+		{DeviceID: deviceCode, ChannelID: "34020000001340000001", ChannelType: gbmodels.ChannelTypeAlarmInput},
+	}).Error)
+	require.NoError(t, r.db.Model(&gbmodels.GbChannel{}).Where("channel_type = ?", gbmodels.ChannelTypeCamera).Update("catalog_present", false).Error)
+	operationReads := 0
+	require.NoError(t, r.db.Callback().Query().Before("gorm:query").Register("count-operation-reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "gb_ptz_operation" {
+			operationReads++
+		}
+	}))
+
+	r.refreshDevice(context.Background(), deviceCode, "follow-up", 1)
+	require.Zero(t, operationReads, "只剩已撤销视频和报警资源时，不应查询去重集合或逐路入队")
 }

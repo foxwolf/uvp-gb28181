@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/protocol"
@@ -232,18 +233,32 @@ func (r *deviceCapabilityRefresher) refreshDevice(scope context.Context, deviceC
 	// 补轮（round>0）只为捞后几批新入目录的通道，设备级能力不再重复问。
 	if round == 0 {
 		if _, err := r.ptz.ReadDeviceConfigsBackground(scope, base, []string{manscdp.ConfigTypeBasicParam}, 0, 0, "capability:basic:"+key); err != nil {
-			app.Log(scope).Named("gb28181.capability").Warn("BasicParam 能力查询未排队", zap.String("device_id", deviceCode), zap.Error(err))
+			app.Log(scope).Named("gb28181.capability").Warn("BasicParam 能力查询未排队",
+				zap.String("event", "gb28181.capability.basic_param_enqueue_failed"),
+				zap.String("device_id", deviceCode), zap.Error(err))
 		}
 	}
 
+	// 人工平台标签和中心信令类型码 200 仅用于免自动逐路探测，不作身份认证，也不限制按需查询。
+	if device.DeviceType == gbmodels.DeviceTypePlatform || catalog.Classify(device.DeviceID).TypeCode == "200" {
+		return
+	}
+
+	// 保留 GbChannel 的 CatalogPresence 作用域，排除已撤销但仍留存的历史通道。
 	var channels []gbmodels.GbChannel
-	if result := r.db.WithContext(scope).Where("device_id = ? AND deleted_at IS NULL", deviceCode).Order("id").Find(&channels); result.Error != nil {
+	err := r.db.WithContext(scope).Select("id", "channel_id").
+		Where("device_id = ? AND deleted_at IS NULL", deviceCode).
+		Where("channel_type IN ?", []string{gbmodels.ChannelTypeCamera, gbmodels.ChannelTypeIPCamera}).
+		Order("id").Find(&channels).Error
+	if err != nil || len(channels) == 0 {
 		return
 	}
 	fresh, err := r.ptz.FreshVideoParamChannels(scope, deviceCode, time.Now().Add(-capabilityFreshFor))
 	if err != nil {
 		// 去重查询失败不影响"该读还是要读"，只是可能重复读一遍。
-		app.Log(scope).Named("gb28181.capability").Warn("读取能力去重集合失败", zap.String("device_id", deviceCode), zap.Error(err))
+		app.Log(scope).Named("gb28181.capability").Warn("读取能力去重集合失败",
+			zap.String("event", "gb28181.capability.fresh_lookup_failed"),
+			zap.String("device_id", deviceCode), zap.Error(err))
 		fresh = map[string]struct{}{}
 	}
 	pending := pendingCapabilityChannels(channels, fresh)
@@ -279,7 +294,9 @@ func (r *deviceCapabilityRefresher) refreshDevice(scope context.Context, deviceC
 				// 不应阻止读取该通道的 VideoParamOpt。
 				target.ChannelOnline = true
 				if _, err := r.ptz.ReadDeviceConfigsBackground(scope, target, []string{manscdp.ConfigTypeVideoParamOpt}, 0, 0, "capability:video-param-opt:"+key+":"+ch.ChannelID); err != nil {
-					app.Log(scope).Named("gb28181.capability").Warn("VideoParamOpt 能力查询未排队", zap.String("device_id", deviceCode), zap.String("channel_id", ch.ChannelID), zap.Error(err))
+					app.Log(scope).Named("gb28181.capability").Warn("VideoParamOpt 能力查询未排队",
+						zap.String("event", "gb28181.capability.video_param_enqueue_failed"),
+						zap.String("device_id", deviceCode), zap.String("channel_id", ch.ChannelID), zap.Error(err))
 				}
 			})
 			if !admitted {
