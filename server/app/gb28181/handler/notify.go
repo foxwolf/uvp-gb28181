@@ -23,6 +23,7 @@ type SubscriptionNotifier interface {
 }
 
 type NotifyHandler struct {
+	register *RegisterHandler
 	mu       sync.RWMutex
 	notifier SubscriptionNotifier
 }
@@ -78,9 +79,6 @@ func (h *NotifyHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 	h.mu.RLock()
 	notifier := h.notifier
 	h.mu.RUnlock()
-	if notifier == nil {
-		return
-	}
 	head, err := manscdp.ParseHead(req.Body())
 	if err != nil {
 		// INFO：与 `gb28181.message.parse_failed` 同一判据 —— 对方发来的报文格式不合法，
@@ -91,7 +89,47 @@ func (h *NotifyHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 			zap.String("call_id", callID), zap.String("cseq", cseq), logging.Error(err))
 		return
 	}
+	if notifier == nil {
+		if head.CmdType == manscdp.CmdCatalog {
+			status, reason = 503, "Notifier unavailable"
+		}
+		return
+	}
 	event := strings.ToLower(strings.TrimSpace(strings.Split(headerValue(req, "Event"), ";")[0]))
+	if head.CmdType == manscdp.CmdCatalog {
+		state, expires := parseSubscriptionState(headerValue(req, "Subscription-State"))
+		n := subscribe.Notification{
+			Kind: gbmodels.SubscriptionKindCatalog, DeviceCode: head.DeviceID, CallID: callID, CSeq: cseq,
+			Sender: ptzDeviceCode(req, ""), Source: req.MessageData.Source(), Transport: strings.ToUpper(req.MessageData.Transport()),
+			Body: req.Body(), SubscriptionState: state, Expires: expires,
+		}
+		switch {
+		case head.XMLName.Local != "Notify" || strings.TrimSpace(callID) == "" || len(req.GetHeaders("Event")) > 1:
+			err = subscribe.ErrCatalogPayload
+		case req.GetHeader("Event") == nil:
+			err = h.pushCatalogStatus(ctx, notifier, req, tx, n)
+		case event == "catalog" || event == "presence":
+			err = notifier.OnNotify(ctx, n)
+		default:
+			err = subscribe.ErrCatalogPayload
+		}
+		if err != nil {
+			code := "storage_unavailable"
+			status, reason = 503, "Catalog unavailable"
+			switch {
+			case errors.Is(err, subscribe.ErrCatalogSource):
+				status, reason, code = 403, "Forbidden", "registration_mismatch"
+			case errors.Is(err, subscribe.ErrCatalogPayload):
+				status, reason, code = 400, "Invalid Catalog NOTIFY", "invalid_catalog_notify"
+			case errors.Is(err, subscribe.ErrCatalogDialog):
+				status, reason, code = 481, "Dialog Does Not Exist", "subscription_mismatch"
+			}
+			logger.Warn("GB28181 目录通知未接收",
+				zap.String("event", "gb28181.notify.catalog_rejected"), zap.String("reason_code", code), zap.Int("sip_status", status),
+				zap.String("device_id", head.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq), zap.String("error_class", logging.ErrorClass(err)))
+		}
+		return
+	}
 	if head.CmdType == manscdp.CmdPTZPrecisePosition || head.CmdType == manscdp.CmdPTZPosition ||
 		strings.Contains(event, "ptzprecise") || strings.Contains(event, "ptzposition") {
 		_ = tx.Respond(sip.NewResponseFromRequest(req, 200, "OK", nil))

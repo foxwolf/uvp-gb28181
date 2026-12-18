@@ -106,3 +106,16 @@ func TestDeviceTimeSyncOriginNilWhenUnsupported(t *testing.T) {
 	require.True(t, ok)
 	require.Nil(t, provider.Origin(), "底层不支持 Origin 时返回 nil，与断言失败分支一致")
 }
+
+type streamTimeSyncTx struct {
+	timeSyncCaptureTx
+	conn *siplib.TCPConnection
+}
+
+func (t *streamTimeSyncTx) Connection() siplib.Connection { return t.conn }
+func TestDeviceTimeSyncPreservesRegisterStream(t *testing.T) {
+	tx := &streamTimeSyncTx{conn: &siplib.TCPConnection{}}
+	wrapped := newDeviceTimeSyncTx(tx, true).(deviceTimeSyncTx)
+	require.Same(t, tx.conn, wrapped.Connection())
+	require.Nil(t, newDeviceTimeSyncTx(&timeSyncCaptureTx{}, true).(deviceTimeSyncTx).Connection())
+}

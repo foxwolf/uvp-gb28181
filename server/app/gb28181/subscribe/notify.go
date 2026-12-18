@@ -16,6 +16,7 @@ type Notification struct {
 	CallID            string
 	CSeq              string
 	Source            string
+	Sender, Transport string
 	SubscriptionState string
 	Expires           int
 	Body              []byte
@@ -52,6 +53,9 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 		return notificationStorageError(notification.Kind, result.Error)
 	}
 	if result.RowsAffected == 0 {
+		if notification.Kind == gbmodels.SubscriptionKindCatalog {
+			return ErrCatalogDialog
+		}
 		return fmt.Errorf("未匹配到活动订阅")
 	}
 	var device gbmodels.GbDevice
@@ -62,15 +66,28 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 	if result.RowsAffected == 0 {
 		return fmt.Errorf("订阅设备不存在")
 	}
+	if notification.Kind == gbmodels.SubscriptionKindCatalog {
+		if !notification.matchesRegistration(&device, s.now(), false) {
+			return ErrCatalogSource
+		}
+		if sub.Status != gbmodels.SubscriptionStatusPending && (sub.Status != gbmodels.SubscriptionStatusActive || sub.ExpiresAt == nil || !sub.ExpiresAt.After(s.now())) {
+			return ErrCatalogDialog
+		}
+	}
 	if notification.DeviceCode != device.DeviceID {
 		var channel gbmodels.GbChannel
-		channelResult := s.db.WithContext(ctx).
-			Where("device_id = ? AND channel_id = ?", device.DeviceID, notification.DeviceCode).
-			Limit(1).Find(&channel)
+		target := s.db.WithContext(ctx).Where("device_id = ? AND channel_id = ?", device.DeviceID, notification.DeviceCode)
+		if notification.Kind == gbmodels.SubscriptionKindCatalog {
+			target = target.Where("owner_dept_id = ? AND deleted_at IS NULL", device.OwnerDeptID)
+		}
+		channelResult := target.Limit(1).Find(&channel)
 		if channelResult.Error != nil {
 			return notificationStorageError(notification.Kind, channelResult.Error)
 		}
 		if channelResult.RowsAffected == 0 {
+			if notification.Kind == gbmodels.SubscriptionKindCatalog {
+				return ErrCatalogSource
+			}
 			return fmt.Errorf("通知设备编码不属于订阅设备")
 		}
 	}

@@ -543,6 +543,7 @@ func (s *Server) registerHandlers() {
 		msgHandler.Handle(req, tx)
 	}))
 	s.notifyH = handler.NewNotifyHandler(nil)
+	s.notifyH.SetRegisterHandler(regHandler)
 	s.srv.OnNotify(s.decorateDeviceTimeSync(s.notifyH.Handle))
 	s.srv.OnSubscribe(s.decorateDeviceTimeSync(s.dispatchCascadeSubscription))
 	s.srv.OnInvite(s.decorateDeviceTimeSync(s.dispatchCascadeDialog(s.handleBroadcastInvite)))

@@ -21,7 +21,7 @@ func TestOnNotify_MatchesDialogAndDispatches(t *testing.T) {
 		called = got.ID == device.ID
 		return nil
 	}))
-	require.NoError(t, svc.OnNotify(context.Background(), Notification{Kind: gbmodels.SubscriptionKindCatalog, DeviceCode: device.DeviceID, CallID: "dialog-call"}))
+	require.NoError(t, svc.OnNotify(context.Background(), Notification{Kind: gbmodels.SubscriptionKindCatalog, DeviceCode: device.DeviceID, CallID: "dialog-call", Sender: device.DeviceID, Transport: device.Transport, Source: "192.168.1.10:5060"}))
 	require.True(t, called)
 	var sub gbmodels.GbDeviceSubscription
 	require.NoError(t, db.Where("device_id = ? AND kind = ?", device.ID, gbmodels.SubscriptionKindCatalog).First(&sub).Error)

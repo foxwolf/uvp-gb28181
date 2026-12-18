@@ -28,6 +28,7 @@ var registerDateLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 // RegisterHandler 处理 REGISTER:401 挑战 → digest 校验(统一密码)→ 自动建档/注销
 type RegisterHandler struct {
+	streams           catalogStreams
 	cfg               gbconfig.Config
 	keepaliveInterval int
 	platformVersion   string            // X-GB-Ver returned by the platform
@@ -390,6 +391,7 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 			h.failAndEmitRegister(req, deviceID, cred.Nonce, diagnosis.CodeInternalError, 500)
 			return
 		}
+		h.streams.bind(deviceID, nil, h.now(), 0)
 		logger.Info("GB28181 设备注销",
 			zap.String("event", "gb28181.register.unregistered"),
 			zap.String("device_id", deviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
@@ -426,6 +428,7 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 		h.failAndEmitRegister(req, deviceID, cred.Nonce, code, status)
 		return
 	}
+	h.streams.bind(deviceID, requestStream(capture.ServerTransaction), h.now(), expires)
 	if err := h.security.TrustEndpoint(deviceID, req.Transport(), ip, time.Duration(expires)*time.Second); err != nil {
 		logger.Warn("GB28181 注册安全端点更新失败",
 			zap.String("event", "gb28181.register.endpoint_trust_failed"),

@@ -37,6 +37,14 @@ func (t deviceTimeSyncTx) Respond(res *siplib.Response) error {
 	return t.ServerTransaction.Respond(res)
 }
 
+// Connection 透传注册和主动目录通知的原始传输连接。
+func (t deviceTimeSyncTx) Connection() siplib.Connection {
+	if p, ok := t.ServerTransaction.(interface{ Connection() siplib.Connection }); ok {
+		return p.Connection()
+	}
+	return nil
+}
+
 // Origin 透传底层事务的原始请求。级联 INVITE / 广播取消校验用
 // `tx.(interface{ Origin() *sip.Request })` 判定对端，这里必须保持等价语义：
 // 底层不支持就返回 nil，与「断言失败」的分支一致。

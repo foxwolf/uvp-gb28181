@@ -43,9 +43,10 @@ func newServiceTest(t *testing.T, sender *fakeSender) (*Service, *gorm.DB, *gbmo
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbDeviceSubscription{}))
-	device := &gbmodels.GbDevice{DeviceID: "34020000001320000001", IP: "192.168.1.10", Port: 5060, Transport: "UDP", Status: gbmodels.DeviceStatusOnline}
-	require.NoError(t, db.Create(device).Error)
 	now := time.Date(2026, 7, 19, 16, 0, 0, 0, time.Local)
+	exp := now.Add(time.Hour)
+	device := &gbmodels.GbDevice{RegisterTime: &now, RegisterExpireAt: &exp, DeviceID: "34020000001320000001", IP: "192.168.1.10", Port: 5060, Transport: "UDP", Status: gbmodels.DeviceStatusOnline}
+	require.NoError(t, db.Create(device).Error)
 	return NewService(db, sender, func() time.Time { return now }), db, device
 }
 
@@ -70,7 +71,7 @@ func TestService_InitialNotifyArrivesBeforeSubscribeResponse(t *testing.T) {
 	svc.sender = &immediateNotifySender{onSend: func(req uac.SubscriptionRequest) error {
 		require.NotEmpty(t, req.CallID)
 		return svc.OnNotify(context.Background(), Notification{
-			Kind: gbmodels.SubscriptionKindCatalog, DeviceCode: device.DeviceID, CallID: req.CallID,
+			Kind: gbmodels.SubscriptionKindCatalog, DeviceCode: device.DeviceID, CallID: req.CallID, Sender: device.DeviceID, Transport: device.Transport, Source: "192.168.1.10:5060",
 		})
 	}}
 

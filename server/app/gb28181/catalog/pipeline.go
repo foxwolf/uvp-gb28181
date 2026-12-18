@@ -473,17 +473,11 @@ func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string
 		if it.CatalogType == "0" {
 			return nil
 		}
-		status, event := gbmodels.ChannelStatusOffline, ""
-		if action == "ON" {
-			status = gbmodels.ChannelStatusOnline
-		}
-		if action == "VLOST" || action == "DEFECT" {
-			event = action
-		}
-		if err := p.updateChannelStatus(ctx, sender, it.DeviceID, status, event); err != nil {
+		change, err := WriteChannelStatus(ctx, p.db, sender, it.DeviceID, action)
+		if err != nil {
 			return err
 		}
-		catalogprogress.Default.RecordStatusNotification(sender.SourceDeviceID, it.DeviceID, catalogprogress.ChannelStatusNotification{Online: action == "ON", Event: event})
+		catalogprogress.Default.RecordStatusNotification(sender.SourceDeviceID, it.DeviceID, change)
 		return nil
 	default:
 		return errors.New("catalog: unknown delta action: " + action)
@@ -494,14 +488,28 @@ func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string
 	return err
 }
 
-func (p *Pipeline) updateChannelStatus(ctx context.Context, sender Sender, code string, status int8, event string) error {
-	if code == "" {
-		return nil
+// WriteChannelStatus 只写当前归属的通道。调用方持有设备目录锁，事务成功后再登记快照覆盖值。
+func WriteChannelStatus(ctx context.Context, db *gorm.DB, sender Sender, code, action string) (catalogprogress.ChannelStatusNotification, error) {
+	var change catalogprogress.ChannelStatusNotification
+	status := gbmodels.ChannelStatusOffline
+	switch action {
+	case "ON":
+		status = gbmodels.ChannelStatusOnline
+		change.Online = true
+	case "OFF":
+	case "VLOST", "DEFECT":
+		change.Event = action
+	default:
+		return change, errors.New("catalog: invalid channel status")
 	}
-	return p.db.WithContext(ctx).Model(&gbmodels.GbChannel{}).
+	if code == "" {
+		return change, nil
+	}
+	err := db.WithContext(ctx).Model(&gbmodels.GbChannel{}).
 		Where("owner_dept_id = ? AND device_id = ? AND channel_id = ?", sender.OwnerDeptID, sender.SourceDeviceID, code).
-		Where("catalog_present = ?", true).
-		Updates(map[string]any{"status": status, "status_event": event}).Error
+		Where("catalog_present = ? AND deleted_at IS NULL", true).
+		Updates(map[string]any{"status": status, "status_event": change.Event}).Error
+	return change, err
 }
 
 // softDelete 软删节点 + 关联(deleted_at)
