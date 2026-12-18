@@ -3,6 +3,7 @@ package gormhelper
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"go.uber.org/zap"
@@ -98,10 +99,20 @@ func (l *logger) Trace(ctx context.Context, begin time.Time, fc func() (string, 
 	if table, ok := ctx.Value(schemaTableKey{}).(string); ok {
 		fields = append(fields, zap.String("table", table))
 	}
+	if sample, ok := ctx.Value(poolSampleKey{}).(poolSample); ok && level >= zapcore.WarnLevel {
+		// 同一时间窗可能有多个请求在等，不能从 duration_ms 减这个值推算单条 SQL 的执行时间。
+		after := sample.pool.Stats()
+		fields = append(fields, zap.String("pool_role", sample.role), zap.Int("pool_in_use", after.InUse),
+			zap.Int64("pool_wait_count_delta", after.WaitCount-sample.count),
+			zap.Float64("pool_wait_ms_delta", float64(after.WaitDuration-sample.wait)/float64(time.Millisecond)))
+	}
 	if err != nil {
-		fields = append(fields, logging.Error(err))
+		// 数据库驱动错误里可能带 SQL 和绑定值；保留结构化类别、类型和驱动码，省略原文。
+		fields = append(fields, logging.ErrorMetadata(err))
 		if code := gormErrorCode(err); code != "" {
 			fields = append(fields, zap.String("error_class", "database"), zap.String("error_code", code))
+		} else {
+			fields = append(fields, zap.String("error_class", logging.ErrorClass(err)))
 		}
 	}
 	entry.Write(fields...)
@@ -224,9 +235,29 @@ func statementSummary(sql string) (string, string) {
 	return operation, hex.EncodeToString(sum[:8])
 }
 
+type poolSampleKey struct{}
+type poolSample struct {
+	pool  *sql.DB
+	role  string
+	count int64
+	wait  time.Duration
+}
+
 type schemaTableKey struct{}
 
 func attachSchemaTable(db *gorm.DB) {
+	if pools, ok := db.Plugins[discoveryPlugin].(*sqliteDiscovery); ok {
+		// 事务内的语句已经持有连接，不为其记录连接池排队。
+		pool, _ := db.Statement.ConnPool.(*sql.DB)
+		if pool != nil && (pool == pools.writer || pool == pools.reader) {
+			role := "writer"
+			if pool == pools.reader {
+				role = "discovery"
+			}
+			before := pool.Stats()
+			db.Statement.Context = context.WithValue(db.Statement.Context, poolSampleKey{}, poolSample{pool, role, before.WaitCount, before.WaitDuration})
+		}
+	}
 	if db.Statement.Schema != nil && db.Statement.Schema.Table != "" {
 		db.Statement.Context = context.WithValue(db.Statement.Context, schemaTableKey{}, db.Statement.Schema.Table)
 	}
@@ -234,6 +265,8 @@ func attachSchemaTable(db *gorm.DB) {
 func installLogContext(db *gorm.DB) error {
 	return errors.Join(
 		db.Callback().Query().Before("gorm:query").Register("logging:schema", attachSchemaTable),
+		db.Callback().Row().Before("gorm:row").Register("logging:schema", attachSchemaTable),
+		db.Callback().Raw().Before("gorm:raw").Register("logging:schema", attachSchemaTable),
 		db.Callback().Create().Before("gorm:create").Register("logging:schema", attachSchemaTable),
 		db.Callback().Update().Before("gorm:update").Register("logging:schema", attachSchemaTable),
 		db.Callback().Delete().Before("gorm:delete").Register("logging:schema", attachSchemaTable),

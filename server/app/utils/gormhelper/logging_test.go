@@ -56,6 +56,16 @@ func TestLoggingGORMModes(t *testing.T) {
 		if strings.Contains(b.String(), "fixture-secret") {
 			t.Fatal("SQL or error leaked")
 		}
+		if tc.err != nil && tc.want == 1 {
+			var row map[string]interface{}
+			if err := json.Unmarshal(b.Bytes(), &row); err != nil {
+				t.Fatal(err)
+			}
+			meta, ok := row["error"].(map[string]interface{})
+			if !ok || row["error_class"] != "unknown" || meta["detail"] != nil || meta["type"] == nil {
+				t.Fatalf("DB query errors must be classified without raw detail: %v", row)
+			}
+		}
 		if tc.want == 1 && !strings.Contains(b.String(), "request-db") {
 			t.Error("missing DB correlation")
 		}
@@ -252,5 +262,62 @@ func TestLoggingGORMConcurrentScopes(t *testing.T) {
 		if r["request_id"] != strconv.Itoa(int(r["rows"].(float64))) {
 			t.Error("SQL correlation crossed requests")
 		}
+	}
+}
+
+func TestSQLiteQueryFailureReportsPoolContention(t *testing.T) {
+	ctx, sink := gormLogFixture(t)
+	db := openDiscoveryWriter(t, t.TempDir()+"/pool.db")
+	db.Logger = &logger{Config: gormLog.Config{LogLevel: gormLog.Warn}, dialect: "sqlite"}
+	for _, role := range []string{"writer", "discovery"} {
+		t.Run(role, func(t *testing.T) {
+			sink.Reset()
+			q := db.WithContext(ctx)
+			if role == "discovery" {
+				q, _ = DiscoveryDB(ctx, db)
+			}
+			raw, err := q.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := raw.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer held.Close()
+			deadline, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			var result int
+			err = q.WithContext(deadline).Table("sqlite_master").Select("COUNT(*)").Scan(&result).Error
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected wait timeout: %v", err)
+			}
+			var row map[string]any
+			if err := json.Unmarshal(sink.Bytes(), &row); err != nil {
+				t.Fatal(err)
+			}
+			wait, _ := row["pool_wait_ms_delta"].(float64)
+			if row["pool_role"] != role || row["pool_wait_count_delta"] != float64(1) || wait <= 0 || row["error_class"] != "timeout" {
+				t.Fatalf("missing pool diagnostics: %v", row)
+			}
+		})
+	}
+}
+
+func TestLoggingGORMSQLiteDriverCodeWithoutDetail(t *testing.T) {
+	ctx, sink := gormLogFixture(t)
+	db := openDiscoveryWriter(t, t.TempDir()+"/driver.db")
+	db.Logger = &logger{Config: gormLog.Config{LogLevel: gormLog.Error}, dialect: "sqlite"}
+	sink.Reset()
+	if err := db.WithContext(ctx).Exec(`INSERT INTO "fixture-secret" VALUES (?)`, 42).Error; err == nil {
+		t.Fatal("expected missing table error")
+	}
+	var row map[string]any
+	if err := json.Unmarshal(sink.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := row["error"].(map[string]any)
+	if row["error_class"] != "database" || meta["code"] != float64(1) || meta["type"] != "*sqlite.Error" || meta["detail"] != nil || strings.Contains(sink.String(), "fixture-secret") {
+		t.Fatalf("wrong SQLite error metadata: %v", row)
 	}
 }

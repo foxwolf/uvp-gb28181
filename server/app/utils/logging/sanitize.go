@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	sqlite "github.com/glebarez/go-sqlite"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 	mssql "github.com/microsoft/go-mssqldb"
@@ -52,7 +53,15 @@ func Error(err error) zap.Field {
 	}
 	return zap.Object("error", summarizeError(err))
 }
-func ErrorClass(err error) string { return summarizeError(err).class }
+
+// ErrorMetadata never formats driver errors: even a redacted message may contain query parameters.
+func ErrorMetadata(err error) zap.Field {
+	if err == nil {
+		return zap.Skip()
+	}
+	return zap.Object("error", classifyError(err))
+}
+func ErrorClass(err error) string { return classifyError(err).class }
 func TypeName(v interface{}) string {
 	if v == nil {
 		return "nil"
@@ -62,11 +71,20 @@ func TypeName(v interface{}) string {
 	return s
 }
 func summarizeError(err error) (out safeError) {
+	out = classifyError(err)
+	out.detail = errorDetail(err)
+	return out
+}
+func classifyError(err error) (out safeError) {
 	out = safeError{class: "unknown", typ: TypeName(err)}
-	original := err
-	defer func() { out.detail = errorDetail(original) }()
 	for depth := 0; err != nil && depth < 8; depth++ {
 		switch e := err.(type) {
+		case *sqlite.Error:
+			if e != nil {
+				out.class = "database"
+				out.number = int64(e.Code())
+			}
+			return out
 		case *mysql.MySQLError:
 			if e != nil {
 				out.class = "database"
