@@ -1,6 +1,10 @@
 package playauth
 
-import "context"
+import (
+	"context"
+
+	"uvplatform.com/uvp-gb28181/app/utils/gormhelper"
+)
 
 // DeviceCleanupTarget is a discovery snapshot, not permission to act. Every
 // recovery page must revalidate the exact PK/code and target epoch in SQL.
@@ -31,7 +35,8 @@ func (s *DeviceCleanupStore) DiscoverPending(ctx context.Context, afterPK, throu
 		limit = 100
 	}
 	var rows []deviceCleanupRow
-	err := s.db.WithContext(ctx).Table("gb_device").
+	read, _ := gormhelper.DiscoveryDB(ctx, s.db)
+	err := read.Table("gb_device").
 		Select("id, device_id, access_epoch, cleanup_completed_epoch").
 		Where("id > ? AND id <= ? AND deleted_at IS NULL AND cleanup_completed_epoch < access_epoch", afterPK, throughPK).
 		Order("id ASC").Limit(limit).Find(&rows).Error
@@ -61,7 +66,8 @@ func (s *DeviceCleanupStore) PendingUpperBound(ctx context.Context) (int64, erro
 		return 0, ErrDeviceCleanupUnavailable
 	}
 	var row struct{ UpperPK *int64 }
-	err := s.db.WithContext(ctx).Table("gb_device").Select("MAX(id) AS upper_pk").
+	read, _ := gormhelper.DiscoveryDB(ctx, s.db)
+	err := read.Table("gb_device").Select("MAX(id) AS upper_pk").
 		Where("deleted_at IS NULL AND cleanup_completed_epoch < access_epoch").Scan(&row).Error
 	if err != nil {
 		return 0, ErrDeviceCleanupUnavailable

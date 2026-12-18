@@ -117,13 +117,17 @@ func resolveExistingSQLitePath(configured string) (string, error) {
 	return path, nil
 }
 
-func sqliteReadOnlyDSN(path string) string {
+func sqliteFileURI(path string) url.URL {
 	uriPath := filepath.ToSlash(path)
 	// A drive-letter path needs a leading slash so the drive is part of the URI path.
 	if !strings.HasPrefix(uriPath, "/") {
 		uriPath = "/" + uriPath
 	}
-	uri := url.URL{Scheme: "file", Path: uriPath}
+	return url.URL{Scheme: "file", Path: uriPath}
+}
+
+func sqliteReadOnlyDSN(path string) string {
+	uri := sqliteFileURI(path)
 	query := url.Values{}
 	query.Set("mode", "ro")
 	query.Add("_pragma", "busy_timeout(5000)")
@@ -137,9 +141,8 @@ func sqliteReadOnlyDSN(path string) string {
 // 与 GetSqlDriver 的差别全部由 SQLite 特性决定，不是风格选择：
 //  1. **PrepareStmt 关闭**：SQLite 不支持预编译语句复用。开着既慢，
 //     又会因语句缓存把写锁持有时间拉长，表现成随机的 "database is locked"。
-//  2. **不接读写分离**：dbresolver 的 Replica 需要第二个独立连接源，
-//     SQLite 是本地单文件、没有副本可言。
-//  3. **连接池上限 1**：SQLite 同一时刻只允许一个写者。给它开多连接池，
+//  2. **不自动分流**：只有显式调用 DiscoveryDB 的候选查询使用同文件 WAL 只读池。
+//  3. **写连接池上限 1**：SQLite 同一时刻只允许一个写者。给它开多连接池，
 //     表现是随机 SQLITE_BUSY，且极难定位。
 //  4. **不设 ConnMaxLifetime**：本地文件句柄应常驻，定期丢弃会让 WAL 反复 checkpoint。
 func GetOneSqliteClient() (*gorm.DB, error) {
@@ -166,24 +169,23 @@ func GetOneSqliteClient() (*gorm.DB, error) {
 		return nil, err
 	}
 
-	gormDb, err := gorm.Open(sqlite.Open(sqliteDSN(path)), &gorm.Config{
+	pools, err := newSQLiteDiscovery(path)
+	if err != nil {
+		return nil, err
+	}
+	gormDb, err := gorm.Open(sqlite.Dialector{DSN: pools.dsn, Conn: pools.writer}, &gorm.Config{
 		PrepareStmt:            false,
 		SkipDefaultTransaction: true,
 		Logger:                 redefineLog(sqliteDialect),
 	})
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = gormDb.Use(pools)
 	}
-
-	rawDb, err := gormDb.DB()
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = installLogContext(gormDb)
 	}
-	rawDb.SetMaxOpenConns(1)
-	rawDb.SetMaxIdleConns(1)
-
-	if err := installLogContext(gormDb); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, errors.Join(err, pools.writer.Close())
 	}
 
 	// 与其它库保持一致的 GORM 回调。⛔ 不要因为"本地库简单"就跳过：

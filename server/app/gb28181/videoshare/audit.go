@@ -17,6 +17,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	basemodels "uvplatform.com/uvp-gb28181/app/models"
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
+	"uvplatform.com/uvp-gb28181/app/utils/gormhelper"
 )
 
 type auditTraceKey struct{}
@@ -99,14 +100,39 @@ func (s *Service) ScanExpired(ctx context.Context, limit int) (int, error) {
 		ctx = WithAuditTraceID(ctx, "")
 	}
 	now := s.now().UTC()
+	const due = "enabled = ? AND revoked_at IS NULL AND revoke_reason <> 'expired' AND expires_at <= ?"
+	var candidates []uint
+	if read, isolated := gormhelper.DiscoveryDB(ctx, s.db); isolated {
+		if err := read.Model(&gbmodels.GbChannelVideoShare{}).Where(due, true, now).
+			Order("id ASC").Limit(limit).Pluck("id", &candidates).Error; err != nil {
+			return 0, err
+		}
+		if len(candidates) == 0 {
+			// Keep a missing gate observable even on an idle scan, without
+			// writing its revision. The production query hook masks ErrRecordNotFound.
+			var gate authoritytx.Gate
+			result := read.Select("id").Take(&gate, 1)
+			if result.Error != nil {
+				return 0, result.Error
+			}
+			if result.RowsAffected != 1 {
+				return 0, errors.New("authority gate singleton is missing")
+			}
+			return 0, nil
+		}
+	}
 	var expired []gbmodels.GbChannelVideoShare
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := authoritytx.Acquire(ctx, tx); err != nil {
 			return err
 		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("enabled = ? AND revoked_at IS NULL AND revoke_reason <> 'expired' AND expires_at <= ?", true, now).
-			Order("id ASC").Limit(limit).Find(&expired).Error; err != nil {
+		// Candidates confer no authority. Re-read current rows under the gate;
+		// a renewal or revocation between discovery and this transaction wins.
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(due, true, now)
+		if len(candidates) != 0 {
+			query = query.Where("id IN ?", candidates)
+		}
+		if err := query.Order("id ASC").Limit(limit).Find(&expired).Error; err != nil {
 			return err
 		}
 		for i := range expired {
@@ -132,9 +158,10 @@ func (s *Service) ScanExpired(ctx context.Context, limit int) (int, error) {
 		return 0, err
 	}
 	for i := range expired {
-		metadata := shareAuditMetadata(ctx, "video_share.expired", 0, &expired[i])
+		const event = "video_share.expired"
+		metadata := shareAuditMetadata(ctx, event, 0, &expired[i])
 		app.Log(ctx).Named("audit").Info("视频分享已到期",
-			zap.String("event", metadata.Event), zap.Uint("operator_id", metadata.OperatorID),
+			zap.String("event", event), zap.Uint("operator_id", metadata.OperatorID),
 			zap.Uint("channel_row_id", metadata.ChannelRowID), zap.String("generation", metadata.Generation),
 			zap.Timep("expires_at", metadata.ExpiresAt), zap.String("result", metadata.Result), zap.String("trace_id", metadata.TraceID))
 	}

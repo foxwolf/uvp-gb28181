@@ -156,6 +156,25 @@ func stopApplication(ctx context.Context) error {
 	)
 }
 
+// Only root can seal authority, after the last owner has joined. Keep the
+// lifetime lock through SQLite shutdown, including its discovery reader.
+// Maintenance has neither authority nor lock; both methods accept nil.
+func finishRootShutdown(drainErr error, authority *processauthority.Authority, authorityLock *processauthority.LocalLock) error {
+	if drainErr != nil {
+		return drainErr
+	}
+	authority.Seal()
+	var dbErr error
+	if db := app.GormDbSqlite; db != nil {
+		writer, err := db.DB()
+		if err == nil {
+			err = writer.Close()
+		}
+		dbErr = err
+	}
+	return errors.Join(dbErr, authorityLock.Close())
+}
+
 func runApplication() (err error) {
 	if upgradePreflightRequested(os.Args[1:]) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -177,7 +196,7 @@ func runApplication() (err error) {
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			err = errors.Join(err, stopApplication(ctx))
+			err = errors.Join(err, finishRootShutdown(stopApplication(ctx), nil, nil))
 		}()
 		if migrateUp {
 			return runMigrateUp()
@@ -275,13 +294,7 @@ func runApplication() (err error) {
 		var openAPIErr error
 		stopOnce.Do(func() { openAPIErr = stopOpenAPI(ctx) })
 		shutdownErr := errors.Join(openAPIErr, stopApplication(ctx))
-		if shutdownErr != nil {
-			return shutdownErr
-		}
-		// All HTTP, maintenance and GB owners have joined. Do not release this
-		// process authority in GB Stop/Reload, or before the last owner exits.
-		authority.Seal()
-		return authorityLock.Close()
+		return finishRootShutdown(shutdownErr, authority, authorityLock)
 	}
 	return ginhelper.StartServer(engine, shutdown)
 }
