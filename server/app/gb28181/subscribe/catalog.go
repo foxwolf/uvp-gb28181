@@ -72,7 +72,7 @@ func (p *CatalogProcessor) aggregate(notify *manscdp.CatalogNotify, callID strin
 		if item.DeviceID == "" {
 			continue
 		}
-		itemKey := item.DeviceID + "\x00" + strings.ToUpper(strings.TrimSpace(item.Event))
+		itemKey := item.DeviceID + "\x00" + strings.TrimSpace(item.CatalogType) + "\x00" + strings.ToUpper(strings.TrimSpace(item.Event))
 		if _, exists := b.items[itemKey]; !exists {
 			b.order = append(b.order, itemKey)
 		}
@@ -137,11 +137,11 @@ func (p *CatalogProcessor) Process(ctx context.Context, device *gbmodels.GbDevic
 	}
 	unlock := catalogprogress.Default.LockDevice(sender.SourceDeviceID)
 	defer unlock()
-	err = p.pipeline.Ingest(ctx, sender, full)
+	err = p.pipeline.IngestNotification(ctx, sender, full)
 	// Ingest commits short batches. Even on an error, earlier batches may have
 	// persisted newer resources which an outstanding query must not overwrite.
 	for _, item := range full {
-		catalogprogress.Default.RecordNotification(sender.SourceDeviceID, item.DeviceID, true)
+		catalogprogress.Default.RecordTypedNotification(sender.SourceDeviceID, item.DeviceID, item.CatalogType, true)
 	}
 	return err
 }

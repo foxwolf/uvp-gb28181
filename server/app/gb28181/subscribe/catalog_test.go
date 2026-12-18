@@ -315,3 +315,79 @@ func TestCatalogNotificationProtectsEarlierBatchesWhenLaterBatchFails(t *testing
 	require.True(t, changes["37011200001320000001"])
 	require.True(t, changes["37011200001320000004"])
 }
+
+func TestCatalogProcessorKeepsSameCodeDifferentCatalogTypesAcrossNotifyChunks(t *testing.T) {
+	db := newCatalogProcessorDB(t)
+	device := &gbmodels.GbDevice{DeviceID: "51018400002000210000", OwnerDeptID: 1}
+	require.NoError(t, db.Create(device).Error)
+	p := NewCatalogProcessor(catalog.New(db))
+	code := "51018400980010341201"
+	first := []byte(`<Notify><CmdType>Catalog</CmdType><SN>19</SN><DeviceID>` + device.DeviceID + `</DeviceID><SumNum>2</SumNum><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><CatalogType>0</CatalogType><Name>目录</Name><Parental>1</Parental></Item></DeviceList></Notify>`)
+	second := []byte(`<Notify><CmdType>Catalog</CmdType><SN>19</SN><DeviceID>` + device.DeviceID + `</DeviceID><SumNum>2</SumNum><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><CatalogType>1</CatalogType><Name>通道</Name><Parental>0</Parental><ParentID>` + device.DeviceID + `</ParentID></Item></DeviceList></Notify>`)
+	require.NoError(t, p.Process(t.Context(), device, Notification{Body: first}))
+	require.NoError(t, p.Process(t.Context(), device, Notification{Body: second}))
+	var areaCount, channelCount int64
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeReportedArea).Count(&areaCount).Error)
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeChannel).Count(&channelCount).Error)
+	require.EqualValues(t, 1, areaCount)
+	require.EqualValues(t, 1, channelCount)
+}
+
+func TestCatalogProcessorDeleteOnlyMatchingCatalogType(t *testing.T) {
+	db := newCatalogProcessorDB(t)
+	device := &gbmodels.GbDevice{DeviceID: "51018400002000210000", OwnerDeptID: 1}
+	require.NoError(t, db.Create(device).Error)
+	p := NewCatalogProcessor(catalog.New(db))
+	code := "51018400980010341201"
+	sender := catalog.Sender{SourceDeviceID: device.DeviceID, OwnerDeptID: device.OwnerDeptID}
+	_, err := p.pipeline.IngestSnapshot(t.Context(), sender, []catalog.CatalogItem{
+		{DeviceID: code, CatalogType: "0", Name: "目录"},
+		{DeviceID: code, CatalogType: "1", Name: "通道", ParentID: device.DeviceID},
+	}, []string{code})
+	require.NoError(t, err)
+	deleted := []byte(`<Notify><CmdType>Catalog</CmdType><SN>20</SN><DeviceID>` + device.DeviceID + `</DeviceID><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><CatalogType>0</CatalogType><Event>DEL</Event></Item></DeviceList></Notify>`)
+	require.NoError(t, p.Process(t.Context(), device, Notification{Body: deleted}))
+	var areaCount, channelCount int64
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeReportedArea).Count(&areaCount).Error)
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeChannel).Count(&channelCount).Error)
+	require.Zero(t, areaCount)
+	require.EqualValues(t, 1, channelCount)
+}
+
+func TestCatalogProcessorIncrementalTypedAddDoesNotReclassifyExistingIdentity(t *testing.T) {
+	db := newCatalogProcessorDB(t)
+	device := &gbmodels.GbDevice{DeviceID: "51018400002000210000", OwnerDeptID: 1}
+	require.NoError(t, db.Create(device).Error)
+	p := NewCatalogProcessor(catalog.New(db))
+	previous := catalogprogress.Default
+	catalogprogress.Default = catalogprogress.NewTracker(time.Minute, time.Minute)
+	t.Cleanup(func() { catalogprogress.Default = previous })
+	catalogprogress.Default.BeginQuery(device.DeviceID, 202, "")
+	code := "51018400980010341201"
+	area := []byte(`<Notify><CmdType>Catalog</CmdType><SN>21</SN><DeviceID>` + device.DeviceID + `</DeviceID><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><CatalogType>0</CatalogType><Name>目录</Name><Parental>1</Parental><Event>ADD</Event></Item></DeviceList></Notify>`)
+	channel := []byte(`<Notify><CmdType>Catalog</CmdType><SN>22</SN><DeviceID>` + device.DeviceID + `</DeviceID><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><CatalogType>1</CatalogType><Name>通道</Name><Parental>0</Parental><ParentID>` + device.DeviceID + `</ParentID><Event>ADD</Event></Item></DeviceList></Notify>`)
+	require.NoError(t, p.Process(t.Context(), device, Notification{Body: area}))
+	require.NoError(t, p.Process(t.Context(), device, Notification{Body: channel}))
+	var areaCount, channelCount int64
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeReportedArea).Count(&areaCount).Error)
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeChannel).Count(&channelCount).Error)
+	require.EqualValues(t, 1, areaCount)
+	require.EqualValues(t, 1, channelCount)
+	changes := catalogprogress.Default.TypedNotifications(device.DeviceID, 202)
+	require.Equal(t, map[catalogprogress.CatalogIdentity]bool{
+		{DeviceID: code, CatalogType: "0"}: true,
+		{DeviceID: code, CatalogType: "1"}: true,
+	}, changes)
+}
+
+func TestCatalogNotifyWithoutEventPreservesSameCodeArea(t *testing.T) {
+	db, p, device := newCatalogAttributeTest(t)
+	code := "51018400980010341201"
+	for _, typ := range []string{"0", "1"} {
+		body := b2NotifyXML("23", `<Item><DeviceID>`+code+`</DeviceID><CatalogType>`+typ+`</CatalogType><Name>资源</Name></Item>`)
+		require.NoError(t, p.Process(t.Context(), device, Notification{Body: body}))
+	}
+	var count int64
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("code = ?", code).Count(&count).Error)
+	require.EqualValues(t, 2, count)
+}

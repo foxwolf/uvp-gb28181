@@ -15,8 +15,14 @@ type catalogQuery struct {
 	expiresAt     time.Time
 	timer         *time.Timer
 	release       func()
-	notifications map[string]bool
+	notifications map[CatalogIdentity]bool
 	statuses      map[string]ChannelStatusNotification
+}
+
+// CatalogIdentity distinguishes legal same-code entries with different CatalogType values.
+type CatalogIdentity struct {
+	DeviceID    string
+	CatalogType string
 }
 
 // ChannelStatusNotification can precede discovery of the channel itself.
@@ -148,32 +154,45 @@ func (t *Tracker) FailQuery(deviceID string, sn int, err error) {
 	}
 }
 
-// RecordNotification remembers membership changes since the query began.
-// Callers hold LockDevice while persisting the notification and recording it.
+// RecordNotification is the legacy untyped membership API.
 func (t *Tracker) RecordNotification(deviceID, code string, present bool) {
+	t.RecordTypedNotification(deviceID, code, "", present)
+}
+
+// RecordTypedNotification remembers typed membership changes since the query began.
+func (t *Tracker) RecordTypedNotification(deviceID, code, catalogType string, present bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if query := t.pendingQueryLocked(deviceID); query != nil && code != "" {
 		if query.notifications == nil {
-			query.notifications = make(map[string]bool)
+			query.notifications = make(map[CatalogIdentity]bool)
 		}
-		query.notifications[code] = present
+		query.notifications[CatalogIdentity{DeviceID: code, CatalogType: catalogType}] = present
 	}
 }
 
-// Notifications returns a snapshot of newer membership/state notifications.
-func (t *Tracker) Notifications(deviceID string, sn int) map[string]bool {
+// TypedNotifications returns newer membership changes without collapsing same-code types.
+func (t *Tracker) TypedNotifications(deviceID string, sn int) map[CatalogIdentity]bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	query := t.pendingQueryLocked(deviceID)
 	if query == nil || query.sn != sn {
 		return nil
 	}
-	copy := make(map[string]bool, len(query.notifications))
-	for code, present := range query.notifications {
-		copy[code] = present
+	copy := make(map[CatalogIdentity]bool, len(query.notifications))
+	for identity, present := range query.notifications {
+		copy[identity] = present
 	}
 	return copy
+}
+
+// Notifications is the legacy projection of typed notifications, keyed by code.
+func (t *Tracker) Notifications(deviceID string, sn int) map[string]bool {
+	result := make(map[string]bool)
+	for identity, present := range t.TypedNotifications(deviceID, sn) {
+		result[identity.DeviceID] = result[identity.DeviceID] || present
+	}
+	return result
 }
 
 func (t *Tracker) RecordStatusNotification(deviceID, code string, status ChannelStatusNotification) {

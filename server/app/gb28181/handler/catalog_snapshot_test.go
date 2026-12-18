@@ -251,3 +251,33 @@ func TestCatalogSnapshotPreservesStatusNotificationForNewChannel(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogSnapshotMergesTypedNotifyAndVoice(t *testing.T) {
+	db, source, _ := newCatalogSnapshotFixture(t)
+	const code = "51018400980010341201"
+	const voice = "51018400001360000001"
+	tracker := catalogprogress.Default
+	id := tracker.Start(source).Snapshot.OperationID
+	tracker.BeginQuery(source, 32, id)
+	require.NoError(t, getCatalogPipeline().IngestDelta(t.Context(), catalog.Sender{SourceDeviceID: source}, "ADD", catalog.CatalogItem{DeviceID: code, CatalogType: "0", Name: "新目录"}))
+	body := []byte(`<Response><CmdType>Catalog</CmdType><SN>32</SN><DeviceID>` + source + `</DeviceID><SumNum>3</SumNum><DeviceList Num="3">
+<Item><DeviceID>` + code + `</DeviceID><CatalogType>0</CatalogType><Name>旧目录</Name></Item>
+<Item><DeviceID>` + code + `</DeviceID><CatalogType>1</CatalogType><Name>视频</Name><CivilCode>` + code + `</CivilCode></Item>
+<Item><DeviceID>` + voice + `</DeviceID><CatalogType>3</CatalogType><Name>语音输入</Name></Item>
+</DeviceList></Response>`)
+	HandleCatalogResponse(t.Context(), body, source, "test", "1")
+	progress, ok := tracker.Get(id)
+	require.True(t, ok)
+	require.Equal(t, catalogprogress.StatusCompleted, progress.Status, progress.ErrorMessage)
+	require.Equal(t, 3, progress.ReceivedCount)
+	var area gbmodels.GbCatalogNode
+	if e := db.Where("code = ? AND node_type = ?", code, gbmodels.NodeTypeReportedArea).Take(&area).Error; e != nil || area.Name != "新目录" {
+		t.Errorf("newer area missing or overwritten: %q, %v", area.Name, e)
+	}
+	var channels []gbmodels.GbChannel
+	require.NoError(t, db.Where("device_id = ? AND catalog_present = ?", source, true).Order("channel_id").Find(&channels).Error)
+	require.Len(t, channels, 2)
+	require.Equal(t, voice, channels[0].ChannelID)
+	require.Equal(t, "136", channels[0].ChannelType)
+	require.Equal(t, code, channels[1].ChannelID)
+}

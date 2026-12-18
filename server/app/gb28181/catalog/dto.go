@@ -53,7 +53,9 @@ type CatalogItem struct {
 	// 而这个列表是唯一出处。它本身仍不参与通道属性展示。
 	StreamNumberList string
 
-	preserveIdentity bool // UPDATE 未携带的目录关系沿用已有值
+	preserveIdentity bool                  // UPDATE 未携带的目录关系沿用已有值
+	notification     bool                  // 单次通知不代表另一类同码资源已消失
+	identities       map[string]membership // 同批次显式类型，含快照期间较新的通知
 
 	// ⚠️ 以下字段已在 manscdp 层解析,但本仓尚无对应列,故不进本 DTO(只解析不落库):
 	// 2022 独有 SSVCRatioSupportList —— SVAC 码率支持列表,属**点播取流能力**描述,

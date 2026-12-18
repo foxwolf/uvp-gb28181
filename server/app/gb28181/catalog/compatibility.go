@@ -11,11 +11,26 @@ import (
 )
 
 // Parents are ingested before their children even when a device reverses the list.
-func orderCatalogItems(items []CatalogItem) ([]CatalogItem, map[string]bool) {
+func orderCatalogItems(items []CatalogItem, keep map[string]membership) ([]CatalogItem, map[string]bool) {
 	byCode := make(map[string]int, len(items))
 	parents := make(map[string]bool)
+	identities := make(map[string]membership, len(items))
+	for code, m := range keep {
+		if m.both() {
+			identities[code] = m
+		}
+	}
 	for i, it := range items {
-		byCode[it.DeviceID] = i
+		code := strings.TrimSpace(it.DeviceID)
+		if it.CatalogType != "" {
+			m := identities[code]
+			m.area = m.area || it.CatalogType == "0"
+			m.channel = m.channel || it.CatalogType != "0"
+			identities[code] = m
+		}
+		if previous, exists := byCode[code]; !exists || items[previous].CatalogType != "0" {
+			byCode[code] = i
+		}
 		for _, parent := range SplitParentIDs(it.ParentID) {
 			if parent != it.DeviceID {
 				parents[parent] = true
@@ -31,6 +46,7 @@ func orderCatalogItems(items []CatalogItem) ([]CatalogItem, map[string]bool) {
 		}
 		visited[i] = true
 		it := items[i]
+		it.identities = identities
 		for _, parent := range append(SplitParentIDs(it.ParentID), SplitParentIDs(it.BusinessGroupID)...) {
 			if j, ok := byCode[parent]; ok {
 				visit(j)
@@ -131,6 +147,20 @@ func reconcileCatalogIdentity(tx *gorm.DB, sender Sender, it CatalogItem, cls Cl
 		return err
 	}
 	for _, node := range nodes {
+		// 本次或历史已确认两种身份并存时，由快照对账撤销缺席成员，保留历史和挂载。
+		if it.CatalogType != "" && ((cls.NodeType == gbmodels.NodeTypeReportedArea && node.ChannelID != nil) ||
+			(cls.NodeType != gbmodels.NodeTypeReportedArea && node.NodeType == gbmodels.NodeTypeReportedArea)) {
+			if it.notification || it.identities[it.DeviceID].both() {
+				continue
+			}
+			existing, err := findSourceNode(tx, sender, cls.NodeType, it.DeviceID)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				continue
+			}
+		}
 		if node.ChannelID != nil {
 			var ch gbmodels.GbChannel
 			result := tx.Where("id = ? AND owner_dept_id = ? AND device_id = ?", *node.ChannelID, sender.OwnerDeptID, sender.SourceDeviceID).Limit(1).Find(&ch)

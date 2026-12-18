@@ -36,8 +36,8 @@ type catalogBucket struct {
 	explicitTotal int
 	authoritative bool
 	tracked       bool
-	items         map[string]manscdp.CatalogItem
-	order         []string
+	items         map[catalogprogress.CatalogIdentity]manscdp.CatalogItem
+	order         []catalogprogress.CatalogIdentity
 	timer         *time.Timer
 }
 
@@ -66,7 +66,7 @@ func (a *catalogAggregator) aggregate(resp *manscdp.CatalogResponse, tracker *ca
 			explicitTotal: resp.SumNum,
 			authoritative: true,
 			tracked:       tracked,
-			items:         make(map[string]manscdp.CatalogItem),
+			items:         make(map[catalogprogress.CatalogIdentity]manscdp.CatalogItem),
 		}
 		a.cache[key] = b
 	}
@@ -77,15 +77,20 @@ func (a *catalogAggregator) aggregate(resp *manscdp.CatalogResponse, tracker *ca
 		b.sumNum = resp.SumNum
 	}
 	for _, item := range resp.DeviceList.Items {
-		if strings.TrimSpace(item.DeviceID) == "" {
+		deviceID := strings.TrimSpace(item.DeviceID)
+		if deviceID == "" {
 			b.authoritative = false
 			continue
 		}
-		if _, exists := b.items[item.DeviceID]; !exists {
-			b.order = append(b.order, item.DeviceID)
+		// 目录编码不是全局唯一身份：海大宇等平台可能同时上报同码目录(0)
+		// 与同码视频通道(1)。只有“类型 + DeviceID”相同才是重复包。
+		item.DeviceID, item.CatalogType = deviceID, strings.TrimSpace(item.CatalogType)
+		key := catalogprogress.CatalogIdentity{DeviceID: deviceID, CatalogType: item.CatalogType}
+		if _, exists := b.items[key]; !exists {
+			b.order = append(b.order, key)
 		}
-		// 相同目录编码的重复包不增加进度；较新的字段覆盖旧值。
-		b.items[item.DeviceID] = item
+		// 相同类型、相同编码的重复包不增加进度；较新的字段覆盖旧值。
+		b.items[key] = item
 	}
 	if b.sumNum <= 0 {
 		// 兼容少量老设备漏填 SumNum 的单包应答。
@@ -100,8 +105,8 @@ func (a *catalogAggregator) aggregate(resp *manscdp.CatalogResponse, tracker *ca
 	}
 	if done {
 		items = make([]manscdp.CatalogItem, 0, len(b.order))
-		for _, id := range b.order {
-			items = append(items, b.items[id])
+		for _, key := range b.order {
+			items = append(items, b.items[key])
 		}
 		if b.timer != nil {
 			b.timer.Stop()
@@ -314,25 +319,27 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 				zap.String("reason_code", "catalog_pipeline_nil"),
 				zap.Int("item_count", len(aggregated)))
 		} else {
-			notifications := tracker.Notifications(resp.DeviceID, resp.SN)
+			notifications := tracker.TypedNotifications(resp.DeviceID, resp.SN)
 			statuses := tracker.StatusNotifications(resp.DeviceID, resp.SN)
 			items := make([]catalog.CatalogItem, 0, len(aggregated))
-			keep := make([]string, 0, len(aggregated))
+			keep := make([]catalog.CatalogIdentity, 0, len(aggregated))
 			for _, it := range aggregated {
-				if _, changed := notifications[it.DeviceID]; changed {
-					// A newer NOTIFY already persisted this resource's state or removal.
+				identity := catalogprogress.CatalogIdentity{DeviceID: it.DeviceID, CatalogType: it.CatalogType}
+				_, changed := notifications[identity]
+				_, untyped := notifications[catalogprogress.CatalogIdentity{DeviceID: it.DeviceID}]
+				if changed || untyped {
 					continue
 				}
 				item := manscdpToCatalogItem(it)
-				if status, changed := statuses[it.DeviceID]; changed {
+				if status, ok := statuses[it.DeviceID]; ok && it.CatalogType != "0" {
 					item.StatusOn, item.StatusEvent = status.Online, status.Event
 				}
 				items = append(items, item)
-				keep = append(keep, it.DeviceID)
+				keep = append(keep, identity)
 			}
-			for code, present := range notifications {
+			for identity, present := range notifications {
 				if present {
-					keep = append(keep, code)
+					keep = append(keep, identity)
 				}
 			}
 			sender := catalog.Sender{SourceDeviceID: resp.DeviceID}
@@ -343,7 +350,7 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 					return
 				}
 				var withdrawn int
-				withdrawn, persistErr = pipeline.IngestSnapshot(ctx, sender, items, keep)
+				withdrawn, persistErr = pipeline.IngestSnapshotWithIdentities(ctx, sender, items, keep)
 				if persistErr == nil && withdrawn > 0 {
 					logger.Info("Catalog 完整目录对账完成",
 						zap.String("event", "gb28181.catalog.reconciled"),

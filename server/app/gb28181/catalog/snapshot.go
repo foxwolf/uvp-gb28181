@@ -7,9 +7,17 @@ import (
 
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
+
+type CatalogIdentity = catalogprogress.CatalogIdentity
+
+// 上报目录独立于 gb_channel。视频、语音、报警等仍按原有分类入库。
+type membership struct{ area, channel, untyped bool }
+
+func (m membership) both() bool { return m.area && m.channel }
 
 // ReconcileChannels withdraws channels missing from a verified full response.
 // An empty keep list is authoritative here. Callers must verify the query and
@@ -22,6 +30,14 @@ func (p *Pipeline) ReconcileChannels(ctx context.Context, sender Sender, keepCod
 // IngestSnapshot 原子保存已核实的完整目录，返回提交后撤销的通道数。
 // 调用方须持有设备锁并合并较新的 NOTIFY；keepCodes 包含通知保留项，空集表示全部撤销。
 func (p *Pipeline) IngestSnapshot(ctx context.Context, sender Sender, items []CatalogItem, keepCodes []string) (int, error) {
+	identities := make([]CatalogIdentity, 0, len(keepCodes))
+	for _, code := range keepCodes {
+		identities = append(identities, CatalogIdentity{DeviceID: code}) // empty type preserves legacy wildcard behavior
+	}
+	return p.IngestSnapshotWithIdentities(ctx, sender, items, identities)
+}
+
+func (p *Pipeline) IngestSnapshotWithIdentities(ctx context.Context, sender Sender, items []CatalogItem, keepIdentities []CatalogIdentity) (int, error) {
 	sender.SourceDeviceID = strings.TrimSpace(sender.SourceDeviceID)
 	if sender.SourceDeviceID == "" {
 		return 0, fmt.Errorf("%w: sourceDeviceId is empty", ErrOwnerDeptRequired)
@@ -37,12 +53,25 @@ func (p *Pipeline) IngestSnapshot(ctx context.Context, sender Sender, items []Ca
 	if sender.OwnerDeptID == 0 {
 		return 0, fmt.Errorf("%w: sourceDeviceId=%s", ErrOwnerDeptRequired, sender.SourceDeviceID)
 	}
-	ordered, parents := orderCatalogItems(items)
-	// 在事务外整理保留集合，避免大目录超过 SQL 参数上限。
-	keep := make(map[string]struct{}, len(keepCodes))
-	for _, code := range keepCodes {
-		keep[code] = struct{}{}
+	// 先合并较新通知，再判断哪些编码同时代表目录与通道。
+	keep := make(map[string]membership, len(keepIdentities))
+	for _, identity := range keepIdentities {
+		code, typ := strings.TrimSpace(identity.DeviceID), strings.TrimSpace(identity.CatalogType)
+		if code == "" {
+			continue
+		}
+		m := keep[code]
+		switch typ {
+		case "":
+			m.untyped = true
+		case "0":
+			m.area = true
+		default:
+			m.channel = true
+		}
+		keep[code] = m
 	}
+	ordered, parents := orderCatalogItems(items, keep)
 	var withdrawn int
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := authoritytx.Acquire(ctx, tx); err != nil {
@@ -64,7 +93,7 @@ func (p *Pipeline) IngestSnapshot(ctx context.Context, sender Sender, items []Ca
 	return withdrawn, nil
 }
 
-func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]struct{}) (int, error) {
+func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]membership) (int, error) {
 	var current []gbmodels.GbChannel
 	if err := tx.Select("id, channel_id").
 		Where("device_id = ? AND owner_dept_id = ?", sender.SourceDeviceID, sender.OwnerDeptID).
@@ -73,7 +102,7 @@ func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]struct{}) (in
 	}
 	stale := make([]uint, 0)
 	for _, ch := range current {
-		if _, present := keep[ch.ChannelID]; !present {
+		if m := keep[ch.ChannelID]; !m.channel && !m.untyped {
 			stale = append(stale, ch.ID)
 		}
 	}
@@ -99,7 +128,7 @@ func reconcileChannels(tx *gorm.DB, sender Sender, keep map[string]struct{}) (in
 	}
 	stale = stale[:0]
 	for _, area := range areas {
-		if _, present := keep[area.Code]; !present {
+		if m := keep[area.Code]; !m.area && !m.untyped {
 			stale = append(stale, area.ID)
 		}
 	}

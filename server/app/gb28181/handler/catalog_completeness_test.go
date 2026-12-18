@@ -45,3 +45,33 @@ func TestCatalogAggregationRequiresExplicitConsistentCompleteTotalsToReconcile(t
 		})
 	}
 }
+
+func TestCatalogAggregationKeepsSameDeviceIDWhenCatalogTypeDiffers(t *testing.T) {
+	const device = "catalog-typed-identity-device"
+	const sharedCode = "51018400980010341201"
+	bodies := [][]byte{
+		[]byte(`<Response><CmdType>Catalog</CmdType><SN>2</SN><DeviceID>` + device + `</DeviceID><SumNum>2</SumNum><DeviceList Num="1"><Item><DeviceID>` + sharedCode + `</DeviceID><Name>目录</Name><CatalogType>0</CatalogType></Item></DeviceList></Response>`),
+		[]byte(`<Response><CmdType>Catalog</CmdType><SN>2</SN><DeviceID>` + device + `</DeviceID><SumNum>2</SumNum><DeviceList Num="1"><Item><DeviceID>` + sharedCode + `</DeviceID><Name>通道</Name><CatalogType>1</CatalogType></Item></DeviceList></Response>`),
+	}
+	aggregator := &catalogAggregator{cache: make(map[catalogAggregateKey]*catalogBucket)}
+	defer aggregator.reset()
+
+	first, err := manscdp.ParseCatalogResponse(bodies[0])
+	require.NoError(t, err)
+	_, received, total, done, authoritative := aggregator.add(first)
+	require.False(t, done)
+	require.False(t, authoritative, "未收齐的非跟踪应答不能作全量对账")
+	require.Equal(t, 1, received)
+	require.Equal(t, 2, total)
+
+	second, err := manscdp.ParseCatalogResponse(bodies[1])
+	require.NoError(t, err)
+	items, received, total, done, authoritative := aggregator.add(second)
+	require.True(t, done)
+	require.True(t, authoritative)
+	require.Equal(t, 2, received)
+	require.Equal(t, 2, total)
+	require.Len(t, items, 2)
+	require.Equal(t, "0", items[0].CatalogType)
+	require.Equal(t, "1", items[1].CatalogType)
+}

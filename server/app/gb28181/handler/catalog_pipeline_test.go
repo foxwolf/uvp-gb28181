@@ -225,3 +225,36 @@ func TestHandleCatalogResponse_CompatibleCodesAndRootIdentity(t *testing.T) {
 	require.NoError(t, db.Where("code = ?", device).First(&root).Error)
 	require.Equal(t, gbmodels.NodeTypeDevice, root.NodeType)
 }
+
+func TestHandleCatalogResponsePersistsSameCodeDirectoryAndChannel(t *testing.T) {
+	catalogAgg.reset()
+	t.Cleanup(func() { catalogAgg.reset() })
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
+	require.NoError(t, db.AutoMigrate(
+		&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{},
+		&gbmodels.GbChannel{}, &gbmodels.GbDevice{},
+	))
+	const sourceID = "51018400002000210000"
+	const sharedCode = "51018400980010341201"
+	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: sourceID, OwnerDeptID: 10}).Error)
+	SetCatalogPipeline(catalog.New(db))
+	t.Cleanup(func() { SetCatalogPipeline(nil) })
+
+	body := []byte(`<Response><CmdType>Catalog</CmdType><SN>306197</SN><DeviceID>` + sourceID + `</DeviceID><SumNum>2</SumNum><DeviceList Num="2">
+<Item><DeviceID>` + sharedCode + `</DeviceID><Name>目录节点</Name><ParentID>5101840098001000</ParentID><CatalogType>0</CatalogType></Item>
+<Item><DeviceID>` + sharedCode + `</DeviceID><Name>视频通道</Name><CatalogType>1</CatalogType><CivilCode>510184</CivilCode><ParentID>` + sourceID + `</ParentID></Item>
+</DeviceList></Response>`)
+
+	HandleCatalogResponse(context.Background(), body, sourceID, "same-code-call", "45189")
+
+	var areas, channels int64
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("source_device_id = ? AND code = ? AND node_type = ?", sourceID, sharedCode, gbmodels.NodeTypeReportedArea).Count(&areas).Error)
+	require.NoError(t, db.Model(&gbmodels.GbCatalogNode{}).Where("source_device_id = ? AND code = ? AND node_type = ?", sourceID, sharedCode, gbmodels.NodeTypeChannel).Count(&channels).Error)
+	require.EqualValues(t, 1, areas)
+	require.EqualValues(t, 1, channels)
+	var persistedChannels int64
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("device_id = ? AND channel_id = ?", sourceID, sharedCode).Count(&persistedChannels).Error)
+	require.EqualValues(t, 1, persistedChannels)
+}

@@ -130,7 +130,7 @@ func (p *Pipeline) Ingest(ctx context.Context, sender Sender, items []CatalogIte
 
 	var firstErr error
 	civilNodeCache := make(map[string]*gbmodels.GbCatalogNode)
-	ordered, parents := orderCatalogItems(items)
+	ordered, parents := orderCatalogItems(items, nil)
 	for start := 0; start < len(ordered); start += ingestTransactionBatchSize {
 		end := start + ingestTransactionBatchSize
 		if end > len(ordered) {
@@ -163,6 +163,15 @@ func (p *Pipeline) Ingest(ctx context.Context, sender Sender, items []CatalogIte
 		}
 	}
 	return firstErr
+}
+
+// IngestNotification 接收未带 Event 的通知。通知可能只包含同码资源中的一种。
+func (p *Pipeline) IngestNotification(ctx context.Context, sender Sender, items []CatalogItem) error {
+	batch := append([]CatalogItem(nil), items...)
+	for i := range batch {
+		batch[i].notification = true
+	}
+	return p.Ingest(ctx, sender, batch)
 }
 
 func ingestOne(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogItem, hasChildren bool, civilNodeCache map[string]*gbmodels.GbCatalogNode) error {
@@ -283,6 +292,18 @@ parentSearch:
 		}
 		var existingParent *gbmodels.GbCatalogNode
 		pCls := Classify(parentCode)
+		// 仅在本次快照确认存在同码异类型时额外查询上报目录，
+		// 避免为常规目录的每个 ParentID 增加 SQLite 查询。
+		if it.identities[parentCode].both() {
+			areaParent, areaErr := findSourceNode(tx, sender, gbmodels.NodeTypeReportedArea, parentCode)
+			if areaErr != nil {
+				return nil, areaErr
+			}
+			if areaParent != nil {
+				parentNode = areaParent
+				break
+			}
+		}
 		if pCls.NodeType == gbmodels.NodeTypeCivilCode {
 			var civilParent gbmodels.GbCatalogNode
 			found := tx.Where("owner_dept_id = ? AND node_type = ? AND code = ?", sender.OwnerDeptID, gbmodels.NodeTypeCivilCode, parentCode).
@@ -413,7 +434,7 @@ func (p *Pipeline) PruneChannels(ctx context.Context, sender Sender, keepCodes [
 		if strings.TrimSpace(code) == "" {
 			continue
 		}
-		if err := p.softDelete(ctx, sender, code); err != nil {
+		if err := p.softDelete(ctx, sender, code, "1"); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -439,37 +460,36 @@ func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string
 	}
 
 	action = strings.ToUpper(strings.TrimSpace(action))
+	it.CatalogType = strings.TrimSpace(it.CatalogType)
 	var err error
 	switch action {
 	case "ADD", "UPDATE":
 		it.preserveIdentity = action == "UPDATE"
+		it.notification = true
 		err = p.Ingest(ctx, sender, []CatalogItem{it})
 	case "DEL", "DELETE":
-		err = p.softDelete(ctx, sender, it.DeviceID)
-	case "ON":
-		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOnline, "")
-	case "OFF":
-		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, "")
-	case "VLOST":
-		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventVideoLost)
-	case "DEFECT":
-		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventDefect)
+		err = p.softDelete(ctx, sender, it.DeviceID, it.CatalogType)
+	case "ON", "OFF", "VLOST", "DEFECT":
+		if it.CatalogType == "0" {
+			return nil
+		}
+		status, event := gbmodels.ChannelStatusOffline, ""
+		if action == "ON" {
+			status = gbmodels.ChannelStatusOnline
+		}
+		if action == "VLOST" || action == "DEFECT" {
+			event = action
+		}
+		if err := p.updateChannelStatus(ctx, sender, it.DeviceID, status, event); err != nil {
+			return err
+		}
+		catalogprogress.Default.RecordStatusNotification(sender.SourceDeviceID, it.DeviceID, catalogprogress.ChannelStatusNotification{Online: action == "ON", Event: event})
+		return nil
 	default:
 		return errors.New("catalog: unknown delta action: " + action)
 	}
 	if err == nil {
-		// Notifications received after the query began take precedence for their
-		// own codes; unrelated items can still converge through the full snapshot.
-		switch action {
-		case "ON", "OFF", "VLOST", "DEFECT":
-			event := ""
-			if action == "VLOST" || action == "DEFECT" {
-				event = action
-			}
-			catalogprogress.Default.RecordStatusNotification(sender.SourceDeviceID, it.DeviceID, catalogprogress.ChannelStatusNotification{Online: action == "ON", Event: event})
-		default:
-			catalogprogress.Default.RecordNotification(sender.SourceDeviceID, it.DeviceID, action != "DEL" && action != "DELETE")
-		}
+		catalogprogress.Default.RecordTypedNotification(sender.SourceDeviceID, it.DeviceID, it.CatalogType, action != "DEL" && action != "DELETE")
 	}
 	return err
 }
@@ -485,7 +505,7 @@ func (p *Pipeline) updateChannelStatus(ctx context.Context, sender Sender, code 
 }
 
 // softDelete 软删节点 + 关联(deleted_at)
-func (p *Pipeline) softDelete(ctx context.Context, sender Sender, code string) error {
+func (p *Pipeline) softDelete(ctx context.Context, sender Sender, code, catalogType string) error {
 	if code == "" {
 		return nil
 	}
@@ -500,8 +520,24 @@ func (p *Pipeline) softDelete(ctx context.Context, sender Sender, code string) e
 		q := tx.Where("code = ? AND owner_dept_id = ?", code, sender.OwnerDeptID).
 			Where("(source = ? OR source = ?)", gbmodels.NodeSourceCatalog, "").
 			Where("source_device_id = ?", strings.TrimSpace(sender.SourceDeviceID))
+		switch strings.TrimSpace(catalogType) {
+		case "0":
+			q = q.Where("node_type = ?", gbmodels.NodeTypeReportedArea)
+		case "1":
+			q = q.Where("node_type = ?", gbmodels.NodeTypeChannel)
+		case "":
+		default:
+			q = q.Where("node_type <> ?", gbmodels.NodeTypeReportedArea)
+		}
 		if err := q.Find(&nodes).Error; err != nil {
 			return err
+		}
+		if catalogType == "" && len(nodes) > 1 {
+			for _, n := range nodes[1:] {
+				if n.NodeType != nodes[0].NodeType {
+					return fmt.Errorf("catalog: ambiguous DEL for %s without CatalogType", code)
+				}
+			}
 		}
 		for _, node := range nodes {
 			if node.ChannelID != nil {
