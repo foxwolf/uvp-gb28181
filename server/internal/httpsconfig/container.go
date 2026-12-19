@@ -140,7 +140,7 @@ func (m *Manager) startContainer(req Request) (Result, error) {
 		return Result{}, fmt.Errorf("容器版 HTTPS 端口由安装编排固定为 %d（端口段基址），页面上不支持修改", m.httpsPort)
 	}
 	if req.SyncZLM {
-		return Result{}, errors.New("容器版的 ZLMediaKit 独立部署，不支持在此同步证书；如需同步请替换 ZLM 证书后重启该容器")
+		return Result{}, errors.New("容器版的 ZLMediaKit 与前端共用同一个证书目录（config/tls），无需单独同步；上传新证书后 ZLM 容器会自动重建 PEM 并重启")
 	}
 	info, err := ValidateCertificate(req.Certificate, req.PrivateKey)
 	if err != nil {

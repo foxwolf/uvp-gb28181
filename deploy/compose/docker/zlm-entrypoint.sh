@@ -156,4 +156,87 @@ if [ -n "${UVP_ZLM_MEDIA_SERVER_ID:-}" ]; then
   mv "$RUN_DIR/config.ini.tmp" "$RUN_DIR/config.ini"
 fi
 
-exec /opt/zlm/MediaServer -c "$RUN_DIR/config.ini"
+# ---- TLS 证书：与平台前端（nginx）共用同一套 ----
+# ⛔⛔ 不传 -s 时 ZLM 会去找可执行文件同目录的 default.pem —— 镜像里那份是
+#   ZLMediaKit 自带的**示例证书**（CN=default.zlmediakit.com，2024-09 已过期）。
+#   后果（2026-12-19 客户群晖实测）：51000 网页（nginx 的 uvp.crt）能正常打开，
+#   但 51007 HTTPS-FLV / 51006 WSS(WebRTC) 握手时浏览器直接拒绝 ⇒ 前端一直转圈、
+#   出不了画面，而容器状态全是 healthy，日志里也没有任何报错。
+# ⇒ 每次启动把共享卷里的 uvp.key + uvp.crt 合成 ZLM 要的「私钥在前、证书在后」
+#   单文件 PEM，并显式用 -s 传入（与绿色包 ctl.sh 的做法一致）。
+#   顺序不能反：反过来 ZLM 会说找不到私钥，端口能 listen、握手必挂。
+TLS_DIR="${UVP_TLS_DIR:-/opt/uvp/tls}"
+TLS_CERT="${UVP_TLS_CERT:-$TLS_DIR/uvp.crt}"
+TLS_KEY="${UVP_TLS_KEY:-$TLS_DIR/uvp.key}"
+ZLM_SSL_PEM="$RUN_DIR/zlm-ssl.pem"
+
+tls_fingerprint() {
+  if [ -s "$TLS_CERT" ] && [ -s "$TLS_KEY" ]; then
+    cat "$TLS_KEY" "$TLS_CERT" | sha256sum | cut -d' ' -f1
+  else
+    echo ""
+  fi
+}
+
+build_zlm_pem() {
+  [ -s "$TLS_CERT" ] && [ -s "$TLS_KEY" ] || return 1
+  ( umask 077; cat "$TLS_KEY" "$TLS_CERT" > "$ZLM_SSL_PEM.tmp" ) || return 1
+  mv -f "$ZLM_SSL_PEM.tmp" "$ZLM_SSL_PEM"
+}
+
+CERT_FP=""
+PENDING_FP=""
+if build_zlm_pem; then
+  CERT_FP="$(tls_fingerprint)"
+  echo "[uvp-zlm] 已合成与前端共用的 TLS 证书 → ${ZLM_SSL_PEM}" >&2
+else
+  echo "[uvp-zlm][WARN] 缺少平台证书 ${TLS_CERT} / ${TLS_KEY}，ZLM 将退回内置的过期 default.pem，HTTPS/WSS 会被浏览器拒绝" >&2
+fi
+
+# ---- 启动与监督：证书变了要重启 MediaServer ----
+# ⛔ ZLM 只在启动时读一次证书，不像 nginx 能 reload。管理页「更换证书」会改写共享卷里的
+#   uvp.crt / uvp.key（前端容器由监工循环 reload nginx），这里每 2 秒比一次指纹：
+#   连续两次读到同一个新指纹才重建 PEM 并重启，避开后端「先写私钥、后写证书」的中间态。
+# ⛔ 不能直接 exec：exec 之后脚本就没了，既收不到 TERM 也没人重启子进程；
+#   docker stop 的 SIGTERM 必须转发给 MediaServer，否则 45s 宽限一到就是 SIGKILL，
+#   正在写的录像会损坏。
+ZLM_PID=""
+start_zlm() {
+  if [ -f "$ZLM_SSL_PEM" ]; then
+    /opt/zlm/MediaServer -c "$RUN_DIR/config.ini" -s "$ZLM_SSL_PEM" &
+  else
+    /opt/zlm/MediaServer -c "$RUN_DIR/config.ini" &
+  fi
+  ZLM_PID=$!
+}
+stop_zlm() {
+  if [ -n "$ZLM_PID" ] && kill -0 "$ZLM_PID" 2>/dev/null; then
+    kill -TERM "$ZLM_PID" 2>/dev/null || true
+    wait "$ZLM_PID" 2>/dev/null || true
+  fi
+  ZLM_PID=""
+}
+trap 'stop_zlm; exit 0' TERM INT
+
+start_zlm
+while kill -0 "$ZLM_PID" 2>/dev/null; do
+  sleep 2
+  new_fp="$(tls_fingerprint)"
+  if [ "$new_fp" != "$CERT_FP" ]; then
+    if [ "$new_fp" != "$PENDING_FP" ]; then
+      PENDING_FP="$new_fp"
+      continue
+    fi
+    CERT_FP="$new_fp"
+    PENDING_FP=""
+    if build_zlm_pem; then
+      echo "[uvp-zlm] 检测到平台证书变更，重启 MediaServer 以加载新证书" >&2
+    else
+      rm -f "$ZLM_SSL_PEM"
+      echo "[uvp-zlm][WARN] 平台证书文件缺失，ZLM 将以无证书方式重启" >&2
+    fi
+    stop_zlm
+    start_zlm
+  fi
+done
+wait "$ZLM_PID"

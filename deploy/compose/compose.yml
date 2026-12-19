@@ -95,6 +95,11 @@ services:
       #   局网部署 = 本机内网 IP；公网部署 = 公网 IP（云主机弹性 IP 由 install.sh
       #   从元数据取）。install.sh 探测后写进 .env；留空则 entrypoint 不动 ini。
       UVP_ZLM_EXTERN_IP: ${UVP_ZLM_EXTERN_IP:-}
+      # ⛔⛔ 与前端共用同一套访问证书（config/tls 下的 uvp.crt / uvp.key）：
+      #   entrypoint 启动时合成 ZLM 所需的「私钥+证书」单文件 PEM 并 `-s` 传入。
+      #   不给或挂不到时 ZLM 会退回镜像自带的 default.pem（过期示例证书）
+      #   ⇒ 页面能开但 51007 HTTPS-FLV / 51006 WSS 握手被浏览器拒，视频不出画。
+      UVP_TLS_DIR: /opt/uvp/tls
     volumes:
       # ⛔ 录像/截图/HLS 都落在 ZLM 的 www 下（config.ini 里是相对路径 ./www），
       #    必须挂出来，否则容器一重建录像全没。
@@ -103,6 +108,8 @@ services:
       #    目录不存在且不可写时它**不退出**，而是每秒重试一次
       #    （`mkdir /opt/zlm/log/ failed: permission denied` 刷屏、容器反复重启）。
       - ${UVP_ROOT:?UVP_ROOT 必填}/logs/zlm:/opt/zlm/log
+      # 只读挂载：ZLM 只读取证书合成 PEM，不改写证书本体（写入由后端/运维负责）。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/config/tls:/opt/uvp/tls:ro
     logging:
       driver: json-file
       options:
