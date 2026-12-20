@@ -111,3 +111,23 @@ func TestRegisteredPreflightRejectsIncompleteAndFailedEvidence(t *testing.T) {
 		t.Fatal("accepted failed preflight process")
 	}
 }
+
+func TestRunPreflightCommandIncludesSanitizedStderrOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell to emit stderr")
+	}
+	_, err := runPreflightCommand(context.Background(), t.TempDir(), nil, "sh", "-c",
+		`echo 'preflight boom password=fixture-secret url=https://user:fixture-pass@example.test/x?token=fixture-token' >&2; exit 3`)
+	if err == nil {
+		t.Fatal("expected preflight failure")
+	}
+	got := err.Error()
+	if !strings.Contains(got, "preflight boom") || !strings.Contains(got, "exit status 3") {
+		t.Fatalf("missing stderr detail: %s", got)
+	}
+	for _, secret := range []string{"fixture-secret", "fixture-pass", "fixture-token"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("leaked credential %q in error: %s", secret, got)
+		}
+	}
+}

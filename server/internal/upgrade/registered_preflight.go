@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"uvplatform.com/uvp-gb28181/app/utils/logging"
 )
 
 type registeredPreflight struct {
@@ -171,8 +173,16 @@ func runPreflightCommand(ctx context.Context, dir string, overrides []string, na
 		cmd.Env = append(filtered, override)
 	}
 	var output preflightOutput
+	var stderr commandErrorTail
 	cmd.Stdout = &output
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		// 预检进程失败时把脱敏后的 stderr 尾巴带回任务错误里，否则界面只剩
+		// 一句「exit status 1」（compose 报错 / 启动失败 phase 全被丢掉）。
+		detail := strings.TrimSpace(logging.SanitizeErrorDetail(string(stderr.data)))
+		if detail != "" {
+			return nil, fmt.Errorf("%w: %s", err, detail)
+		}
 		return nil, err
 	}
 	return output.Bytes(), nil
