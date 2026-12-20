@@ -384,7 +384,7 @@ PORTS_PY
 
 # ============================================================ 目录布局 ====
 log "创建安装目录 $ROOT"
-mkdir -p "$ROOT"/{config/tls,data/{database,redis,uploads,zlm-www,process-authority,updater-inbox},logs/{backend,nginx,zlm},run/nginx,updater-gate,updater-state}
+mkdir -p "$ROOT"/{config/tls,data/{database,redis,uploads,channel-snapshots,zlm-www,process-authority,updater-inbox},logs/{backend,nginx,zlm},run/nginx,updater-gate,updater-state}
 
 # ⛔ 业务目录属主必须是业务 UID/GID：容器以该 UID 跑，目录属主不对的话
 #    写入会静默失败（表现为"能起来、但 SQLite 建库失败"，日志里只有 permission denied 一行）。
@@ -419,6 +419,7 @@ chmod 0750 "$ROOT/config"
 chown_biz "${BUSINESS_UID}:${BUSINESS_GID}" "$ROOT/config/tls"
 chmod 0750 "$ROOT/config/tls"
 chmod 0755 "$ROOT/data/uploads"
+chmod 0755 "$ROOT/data/channel-snapshots"
 
 # ⛔⛔ 进程授权锁目录必须 **0700**（属主 = 容器运行 UID，其它人零权限）。
 #    后端启动时会逐项校验这个目录：属主不是当前 euid、或 mode 的其它位非 0，

@@ -214,6 +214,10 @@ services:
       #    不挂卷的话容器一删数据就没了 —— 这是最容易被忽略的一个卷。
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/database:/app/data
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/uploads:/app/resource/public/uploads
+      # ⛔ 通道快照（config.yml 的 httpserver.serverroot=./resource/public）落在
+      #    /app/resource/public/gb-channel-snapshot，不挂出来它只存在容器可写层：
+      #    容器一重建全丢，而且前端 nginx 也读不到 ⇒ 面板缩略图全裂。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/data/channel-snapshots:/app/resource/public/gb-channel-snapshot
       - ${UVP_ROOT:?UVP_ROOT 必填}/logs/backend:/app/resource/logs
       # ⛔⛔ 证书卷**必须读写**（前端容器那边也是读写）：管理页面的「更换证书」
       #   由后端写这个目录，前端容器的监工循环负责发现变化并 reload nginx。
@@ -290,6 +294,8 @@ services:
       UVP_RUN_ROOT: /opt/uvp/run
       UVP_LOG_ROOT: /opt/uvp/logs
       UVP_TLS_DIR: /opt/uvp/tls
+      # 通道快照目录（后端写、nginx 读）：nginx 按 /public/gb-channel-snapshot/ 取图
+      UVP_CHANNEL_SNAPSHOT_ROOT: /opt/uvp/channel-snapshots
       # ⛔ 只给 entrypoint 用来把证书目录交给业务账号（后端要往里写）。
       #   写死 10001 会在客户自定义 UID 时失效，进而让"更换证书"报权限错误。
       UVP_BUSINESS_UID: ${UVP_BUSINESS_UID:-10001}
@@ -297,6 +303,10 @@ services:
     volumes:
       # 上传目录：后端写、nginx 读（只读挂载，避免 nginx 侧能改业务数据）
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/uploads:/opt/uvp/uploads:ro
+      # 通道快照（与后端同一份宿主机目录）：后端写、nginx 读。
+      # ⛔ 不能只读挂载：entrypoint 要以 root 校正目录属主（升级时 docker 新建的
+      #    挂载源是 root:root，后端业务账号写不进去）。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/data/channel-snapshots:/opt/uvp/channel-snapshots
       - ${UVP_ROOT:?UVP_ROOT 必填}/updater-progress:/opt/uvp/updater-progress:ro
       # ⛔ 证书挂卷而不是随镜像：否则重建容器就换一张新证书，
       #    浏览器又要重新信任一次（表现为"升级完所有人都报证书告警"）。

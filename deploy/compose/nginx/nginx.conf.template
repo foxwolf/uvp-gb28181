@@ -188,6 +188,14 @@ http {
             add_header Cache-Control "public";
         }
 
+        # 通道快照（后端写入持久数据卷）：不单列一条会落到下面 `location /public/`
+        # （alias 到 web 根 ⇒ 文件不存在 ⇒ 404 / SPA 回落 index.html，缩略图全裂）。
+        # 绿色包两份 nginx.conf 里都有同名规则，两边的路径映射必须一致。
+        location /public/gb-channel-snapshot/ {
+            alias @CHANNEL_SNAPSHOT_ROOT@/;
+            autoindex off;
+        }
+
         location /public/ {
             alias @WEB_ROOT@/;
             autoindex off;
@@ -409,6 +417,11 @@ http {
             autoindex off;
             expires 7d;
             add_header Cache-Control "public";
+        }
+
+        location /public/gb-channel-snapshot/ {
+            alias @CHANNEL_SNAPSHOT_ROOT@/;
+            autoindex off;
         }
 
         location /public/ {

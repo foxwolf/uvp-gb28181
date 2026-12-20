@@ -14,6 +14,7 @@ BACKEND_PORT="${UVP_BACKEND_PORT:-51002}"
 
 WEB_ROOT="${UVP_WEB_ROOT:-/opt/uvp/web}"
 UPLOADS_ROOT="${UVP_UPLOADS_ROOT:-/opt/uvp/uploads}"
+CHANNEL_SNAPSHOT_ROOT="${UVP_CHANNEL_SNAPSHOT_ROOT:-/opt/uvp/channel-snapshots}"
 RUN_ROOT="${UVP_RUN_ROOT:-/opt/uvp/run}"
 LOG_ROOT="${UVP_LOG_ROOT:-/opt/uvp/logs}"
 TLS_DIR="${UVP_TLS_DIR:-/opt/uvp/tls}"
@@ -37,6 +38,15 @@ TLS_OWNER_GID="${UVP_BUSINESS_GID:-10001}"
 chown "$TLS_OWNER_UID:$TLS_OWNER_GID" "$TLS_DIR" 2>/dev/null || true
 chmod 0750 "$TLS_DIR" 2>/dev/null || true
 
+# ---- 通道快照目录 ----
+# ⛔ 与后端容器共享同一宿主机 data/channel-snapshots：后端以业务账号写、nginx 以
+#   www-data 读。升级/重建时 docker 自动新建的挂载源是 root:root 0755 ⇒ 后端写入
+#   permission denied，缩略图永远出不来且日志只报一句落盘失败。本容器以 root 起，
+#   每次启动把它校正为业务账号属主 + 0755（幂等，不依赖 install.sh 是否重跑）。
+mkdir -p "$CHANNEL_SNAPSHOT_ROOT"
+chown "$TLS_OWNER_UID:$TLS_OWNER_GID" "$CHANNEL_SNAPSHOT_ROOT" 2>/dev/null || true
+chmod 0755 "$CHANNEL_SNAPSHOT_ROOT" 2>/dev/null || true
+
 # ---- 工作进程身份 ----
 # ⛔⛔ 必须显式写出「用户 + 主组」，且主组名随发行版而变（Debian 系是 nogroup、
 #   RPM 系是 nobody）。绿色包踩过：只写 `user nobody;` 时 nginx 会去查同名组，
@@ -59,6 +69,7 @@ sed -e "s|@NGINX_WORKER_DIRECTIVE@|${NGINX_WORKER_DIRECTIVE}|g" \
     -e "s|@BACKEND_PORT@|${BACKEND_PORT}|g" \
     -e "s|@WEB_ROOT@|${WEB_ROOT}|g" \
     -e "s|@UPLOADS_ROOT@|${UPLOADS_ROOT}|g" \
+    -e "s|@CHANNEL_SNAPSHOT_ROOT@|${CHANNEL_SNAPSHOT_ROOT}|g" \
     -e "s|@RUN_ROOT@|${RUN_ROOT}|g" \
     -e "s|@LOG_ROOT@|${LOG_ROOT}|g" \
     -e "s|@TLS_CERT@|${TLS_CERT}|g" \
