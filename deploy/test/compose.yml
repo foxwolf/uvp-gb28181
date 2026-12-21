@@ -29,7 +29,7 @@ services:
       - "0.0.0.0:56002:56002/tcp"
       - "0.0.0.0:56002:56002/udp"
     volumes:
-      - ${UVP_ROOT:-/opt/uvp-gb28181}/config/config.yml:/app/config/config.yml:ro
+      - ${UVP_ROOT:-/opt/uvp-gb28181}/config/config.yml:/app/config/config.yml
       - ${UVP_ROOT:-/opt/uvp-gb28181}/data/logs:/app/resource/logs
       - ${UVP_ROOT:-/opt/uvp-gb28181}/data/uploads:/app/resource/public/uploads
       - type: bind

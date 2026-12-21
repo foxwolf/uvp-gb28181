@@ -208,8 +208,10 @@ services:
       #      后端拿到空值就不下发，前端退回自己的构建期默认值。
       UVP_DEFAULT_SIP_PORT: ${UVP_SIP_PORT:-}
     volumes:
-      # 配置由安装脚本生成，**只读**挂入：容器不该改写部署自己的配置。
-      - ${UVP_ROOT:?UVP_ROOT 必填}/config/config.yml:/app/config/config.yml:ro
+      # 配置由安装脚本生成，必须**读写**挂入：系统配置页（服务器/验证码/安全/日志清理）
+      # 保存时后端要回写这个文件（SaveConfig），只读挂载会让接口报 400「保存配置文件失败」。
+      # 宿主机侧 install.sh 已把文件 chown 给业务账号并设为 0640，容器内才写得动。
+      - ${UVP_ROOT:?UVP_ROOT 必填}/config/config.yml:/app/config/config.yml
       # ⛔ SQLite 库文件：config.yml 里写的是 ./data/uvp.db（相对工作目录 /app），
       #    不挂卷的话容器一删数据就没了 —— 这是最容易被忽略的一个卷。
       - ${UVP_ROOT:?UVP_ROOT 必填}/data/database:/app/data
