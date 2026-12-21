@@ -70,6 +70,8 @@ echo "[uvp-zlm] 端口基址 ${ZLM_BASE}，hook 回调端口 ${BACKEND_PORT}" >&
 awk -v base="$ZLM_BASE" '
 function p(off) { return base + off }
 /^\[/ { sec=$0; gsub(/[][ \t]/, "", sec); print; next }
+# 仅迁移旧版默认路径，保留管理员自定义的执行器。
+sec=="ffmpeg" && /^[[:space:]]*bin[[:space:]]*=[[:space:]]*\/usr\/bin\/ffmpeg[[:space:]]*$/ { print "bin=/opt/zlm/bin/ffmpeg"; next }
 sec=="http"      && /^port=/             { print "port=" p(0);           next }
 sec=="http"      && /^sslport=/          { print "sslport=" p(3);        next }
 # ⛔⛔ 目录浏览必须关：开着时 ZLM 的 HTTP 口把 rootPath(./www) 整个目录列成网页，

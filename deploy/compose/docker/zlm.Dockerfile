@@ -28,6 +28,12 @@ WORKDIR /opt/zlm
 COPY zlm/ /opt/zlm/
 COPY zlm-entrypoint.sh /usr/local/bin/uvp-zlm-entrypoint.sh
 
+# 用一帧 32×32 的 H.264 黑画面验证目标镜像可实际抓图，缺依赖或编解码器时阻断出包。
+RUN chmod 0755 /opt/zlm/bin /opt/zlm/bin/ffmpeg \
+    && echo 'AAAAAWdkEAqsuS2AiAAAAwAIAAADAZAgAAAAAWjuDyyLAAABZYiEBL/+963fgU3DKzVrt923T8E=' | base64 -d \
+       | /opt/zlm/bin/ffmpeg -v error -f h264 -i pipe:0 -f mjpeg -frames:v 1 -an /tmp/uvp-snap.jpg \
+    && test -s /tmp/uvp-snap.jpg && rm /tmp/uvp-snap.jpg
+
 # ⛔⛔ 原始 www 放在 www.default，运行时目录 www 由 entrypoint 首次填充：
 #   www 是**录像/截图/HLS 切片的落盘目录**（config.ini 里 mp4_save_path/hls_save_path
 #   都是 ./www 这种相对路径 ⇒ 相对 WORKDIR /opt/zlm），必须挂宿主机卷才能持久化。

@@ -9,7 +9,7 @@
 #
 # 前置：
 #   1) docker login -u <账号>   —— 口令用 Access Token，不要用登录密码
-#   2) amd64 vendor 在 deploy/standalone/bin（nginx / zlm / redis-server / redis-cli）
+#   2) amd64 vendor 在 deploy/standalone/bin（nginx / zlm / ffmpeg / redis-server / redis-cli）
 #      arm64 vendor 用 --vendor-arm64 指向对应目录（本机目前没有，需在 arm64 机器上出）
 #
 # 产物：
@@ -126,6 +126,7 @@ if [ "$SKIP_BUILD" = "0" ]; then
       fail "架构 ${arch} 的 vendor 目录不存在: $vendor（需含 nginx/ zlm/ redis-server）"
     fi
     [ -e "$vendor/zlm/MediaServer" ] || fail "架构 ${arch} 的 vendor 缺 zlm/MediaServer: $vendor"
+    [ -x "$vendor/ffmpeg" ]          || fail "架构 ${arch} 的 vendor 缺可执行的 ffmpeg: $vendor"
     [ -e "$vendor/redis-server" ]    || fail "架构 ${arch} 的 vendor 缺 redis-server: $vendor"
     [ -e "$vendor/nginx/sbin/nginx" ]|| fail "架构 ${arch} 的 vendor 缺 nginx: $vendor"
   done

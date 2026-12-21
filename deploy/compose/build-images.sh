@@ -9,8 +9,8 @@
 #   · --save DIR 时额外导出 docker save 归档（打离线包用）
 #   · 镜像身份摘要（digest / config id）写入 <out>/image-identity.json，供升级校验用
 #
-# ⛔ 三个与绿色包**共享**的二进制（ZLM / nginx / redis）不在这里编译，
-#   直接取 deploy/standalone/bin 下的产物（由 fetch-zlm.sh / build-nginx.sh / build-redis.sh 产出）。
+# ⛔ 与绿色包共享的二进制（ZLM / FFmpeg / nginx / redis）不在这里编译，
+#   直接取 deploy/standalone/bin 下的产物。
 #   理由：容器与绿色包用**同一份二进制**，出问题能直接对齐归因；
 #   重编一次 ZLM 几十分钟，且编译参数差异会让两边行为分叉。
 #   ARM64 用 UVP_VENDOR_DIR 指向 deploy/standalone 下对应的 arm64 产物目录。
@@ -98,8 +98,8 @@ VERSION_PY
 
 GOARCH="$ARCH"
 case "$ARCH" in
-  amd64) GOARCH=amd64 ;;
-  arm64) GOARCH=arm64 ;;
+  amd64) GOARCH=amd64; ELF_ARCH_RE='x86-64|x86_64' ;;
+  arm64) GOARCH=arm64; ELF_ARCH_RE='aarch64' ;;
   *) fail "不支持的架构：$ARCH（目前 amd64 / arm64）" ;;
 esac
 
@@ -145,6 +145,8 @@ fi
 [ -x "$VENDOR_DIR/redis-cli" ]           || fail "缺少 redis-cli"
 [ -x "$VENDOR_DIR/zlm/MediaServer" ]     || fail "缺少 ZLM：$VENDOR_DIR/zlm/MediaServer"
 [ -f "$VENDOR_DIR/zlm/config.ini" ]      || fail "缺少 ZLM 配置"
+[ -x "$VENDOR_DIR/ffmpeg" ]              || fail "缺少 ZLM 抓图执行器：$VENDOR_DIR/ffmpeg（先运行 deploy/standalone/build-ffmpeg.sh）"
+file -Lb "$VENDOR_DIR/ffmpeg" | grep -Eq "^ELF 64-bit.*($ELF_ARCH_RE)" || fail "ffmpeg 不是 linux/$ARCH 的 64 位 ELF"
 node "$REPO_ROOT/scripts/verify-zlm-vendor.mjs" "linux-$ARCH" "$VENDOR_DIR/zlm" || fail "ZLM 不是已验收构建，请更新出包依赖"
 [ -x "$VENDOR_DIR/nginx/sbin/nginx" ]    || fail "缺少 nginx：$VENDOR_DIR/nginx/sbin/nginx"
 [ -f "$VENDOR_DIR/nginx/conf/mime.types" ] || fail "缺少 nginx mime.types"
@@ -172,6 +174,9 @@ cp "$VENDOR_DIR/nginx/conf/mime.types" "$CTX/frontend/nginx/conf/mime.types"
 cp "$DEPLOY_DIR/nginx/nginx.conf.template" "$CTX/frontend/nginx.conf.template"
 cp "$DOCKER_DIR/entrypoint.sh"         "$CTX/frontend/entrypoint.sh"
 cp -a "$VENDOR_DIR/zlm/."              "$CTX/zlm/zlm/"
+# ZLM 的 ffmpeg/ 是日志目录，抓图用的可执行文件与绿色包一样放在 bin/。
+mkdir -p "$CTX/zlm/zlm/bin"
+cp "$VENDOR_DIR/ffmpeg"                "$CTX/zlm/zlm/bin/ffmpeg"
 node "$REPO_ROOT/scripts/verify-zlm-vendor.mjs" "linux-$ARCH" "$CTX/zlm/zlm" || fail "镜像上下文 ZLM 与已验收构建不一致"
 cp "$DOCKER_DIR/zlm-entrypoint.sh"     "$CTX/zlm/zlm-entrypoint.sh"
 cp "$VENDOR_DIR/redis-server" "$VENDOR_DIR/redis-cli" "$CTX/redis/"
