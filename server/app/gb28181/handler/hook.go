@@ -1203,7 +1203,12 @@ func (h *HookController) OnFlowReport(c *gin.Context) {
 		return
 	}
 	h.observeOpenAPIFlow(c, body)
-	if body.App == "rtp" && body.Stream != "" {
+	// ZLM 在 RTSP/RTMP 尚未选流就断开时也会上报。保留上面的观看会话收尾。
+	if strings.TrimSpace(body.Stream) == "" {
+		h.ignoreFlowReport(c, "", "empty_stream")
+		return
+	}
+	if body.App == "rtp" {
 		h.recordLifecycleFact(c, body.Stream, body.MediaServerID, play.LifecycleEvent{
 			Stage: play.StageMedia, EventName: play.EventHookFlowReported, FactState: play.FactConfirmed,
 			Source: play.SourceZLMHook, StreamID: body.Stream,

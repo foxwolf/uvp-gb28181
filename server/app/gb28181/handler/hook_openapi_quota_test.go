@@ -199,3 +199,27 @@ func TestOrdinaryInternalPlayDoesNotInvokeOpenAPIQuotaLifecycle(t *testing.T) {
 	assertHookCode(t, response.Code, response.Body.Bytes(), 0)
 	require.Zero(t, lifecycle.bindCalls)
 }
+
+func TestFlowEmptyStreamSkipsMeteringAfterViewerClose(t *testing.T) {
+	h := handler.NewHookController(stream.NewNotifier())
+	media := &node.Node{ID: 1, MediaServerUUID: "node-a", APISecret: "hook-secret"}
+	collector := &mockFlowCollector{}
+	h.SetFlowRuntime(mockFlowNodeResolver{node: media}, collector)
+	lifecycle := &quotaHookLifecycle{}
+	h.SetOpenAPIFlowObserver(lifecycle)
+	h.SetOpenAPIRuntimeIdentityResolver(quotaHookRuntimeIdentity{bootNonce: strings.Repeat("a", 32)})
+	auth := handler.NewHookAuthenticator()
+	auth.SetResolver(hookAuthResolver{nodes: map[string]*node.Node{"node-a": media}})
+	capability, err := playauth.HookCapability(media.APISecret, media.MediaServerUUID, playauth.HookOnFlowReport)
+	require.NoError(t, err)
+	engine := gin.New()
+	engine.POST("/flow", auth.Middleware(playauth.HookOnFlowReport, handler.HookRejectNotification), h.OnFlowReport)
+	for _, id := range []string{"", "  "} {
+		rr := postJSON(t, engine, "/flow?node=node-a&cap="+url.QueryEscape(capability), gin.H{
+			"id": "session-a", "protocol": "rtsp", "schema": "rtsp", "stream": id, "player": true, "mediaServerId": "node-a", "totalBytes": 1234,
+		})
+		assertHookCode(t, rr.Code, rr.Body.Bytes(), 0)
+		require.Empty(t, collector.last.ID)
+	}
+	require.Equal(t, 2, lifecycle.closeCalls)
+}
