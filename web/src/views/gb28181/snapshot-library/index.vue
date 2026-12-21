@@ -6,38 +6,47 @@
       </a-alert>
 
       <template v-else>
-        <s-layout-search>
-          <template #fields>
-            <!-- 名称搜索放在第一位：原来第一个框要手打 20 位国标编码，
+        <a-tabs v-model:active-key="activeTab" class="snapshot-tabs" type="line" data-testid="snapshot-tabs">
+          <a-tab-pane key="images"
+            ><template #title><ImageIcon :size="14" />图片列表</template></a-tab-pane
+          >
+          <a-tab-pane key="tasks"
+            ><template #title><Camera :size="14" />抓拍任务</template></a-tab-pane
+          >
+        </a-tabs>
+        <template v-if="activeTab === 'images'">
+          <s-layout-search>
+            <template #fields>
+              <!-- 名称搜索放在第一位：原来第一个框要手打 20 位国标编码，
                  不知道编码的人打开页面就卡住了。 -->
-            <a-input
-              v-model="filters.keyword"
-              data-testid="library-keyword"
-              allow-clear
-              placeholder="设备名 / 通道名 / 编码片段"
-              style="width: 228px"
-              @press-enter="query"
-            />
-            <a-select
-              v-model="filters.source"
-              data-testid="library-source"
-              allow-clear
-              placeholder="全部来源"
-              style="width: 140px"
-            >
-              <a-option v-for="option in SNAPSHOT_SOURCE_OPTIONS" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </a-option>
-            </a-select>
-            <a-range-picker
-              v-model="filters.range"
-              data-testid="library-range"
-              show-time
-              value-format="YYYY-MM-DDTHH:mm:ssZ"
-              allow-clear
-              style="width: 330px"
-            />
-            <!-- ⛔ 编码框已移除（老板 2026-10-06）：keyword 走**后端模糊匹配**，
+              <a-input
+                v-model="filters.keyword"
+                data-testid="library-keyword"
+                allow-clear
+                placeholder="设备名 / 通道名 / 编码片段"
+                style="width: 228px"
+                @press-enter="query"
+              />
+              <a-select
+                v-model="filters.source"
+                data-testid="library-source"
+                allow-clear
+                placeholder="全部来源"
+                style="width: 140px"
+              >
+                <a-option v-for="option in SNAPSHOT_SOURCE_OPTIONS" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </a-option>
+              </a-select>
+              <a-range-picker
+                v-model="filters.range"
+                data-testid="library-range"
+                show-time
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                allow-clear
+                style="width: 330px"
+              />
+              <!-- ⛔ 编码框已移除（老板 2026-10-06）：keyword 走**后端模糊匹配**，
                  设备名/通道名/别名/编码片段一框全中，再摆两个"20 位编码"输入框
                  只会让人以为必须手打才能查。
 
@@ -45,196 +54,196 @@
                  它是"这次要看多少张"的前置开关，属于查询条件的一部分；
                  放工具条上则要等勾了选才出现，而勾选框本身又只在批量模式显示 ——
                  鸡生蛋，用户根本找不到从哪进入批量模式。 -->
-            <!-- 进入批量模式后这颗变成「退出批量选择」，但**颜色不变**：它是一颗位置固定的
+              <!-- 进入批量模式后这颗变成「退出批量选择」，但**颜色不变**：它是一颗位置固定的
                  模式开关，颜色跟着模式跳会显得闪（2026-11-04 老板定：每个按钮颜色都不一样，
                  用紫 = 选择族；原来在 primary/secondary 之间切，一进批量模式就跟「查询」
                  撞成两个蓝实心，主次全乱）。 -->
-            <a-button v-if="canBatch" class="uvp-select-btn" data-testid="library-batch-toggle" @click="toggleBatchMode">
-              <template #icon><CheckSquare :size="15" /></template>
-              {{ batchMode ? "退出批量选择" : "批量选择" }}
-            </a-button>
-          </template>
-          <template #actions>
-            <a-button type="primary" data-testid="library-query" :loading="loading" @click="query">
-              <template #icon><Search :size="15" /></template>
-              查询
-            </a-button>
-            <!-- 「重置」= 清空筛选条件 ⇒ 中性灰（uvp-btn-neutral）。
+              <a-button v-if="canBatch" class="uvp-select-btn" data-testid="library-batch-toggle" @click="toggleBatchMode">
+                <template #icon><CheckSquare :size="15" /></template>
+                {{ batchMode ? "退出批量选择" : "批量选择" }}
+              </a-button>
+            </template>
+            <template #actions>
+              <a-button type="primary" data-testid="library-query" :loading="loading" @click="query">
+                <template #icon><Search :size="15" /></template>
+                查询
+              </a-button>
+              <!-- 「重置」= 清空筛选条件 ⇒ 中性灰（uvp-btn-neutral）。
                  ⛔ 原来不写类 ⇒ 落进次级浅蓝，跟批量工具条上的「全选本页」同色。 -->
-            <a-button class="uvp-btn-neutral" data-testid="library-reset" :disabled="loading" @click="reset">
-              <template #icon><RotateCcw :size="15" /></template>
-              重置
-            </a-button>
-          </template>
-        </s-layout-search>
+              <a-button class="uvp-btn-neutral" data-testid="library-reset" :disabled="loading" @click="reset">
+                <template #icon><RotateCcw :size="15" /></template>
+                重置
+              </a-button>
+            </template>
+          </s-layout-search>
 
-        <!-- 会话视图：设备详情里跑完一次抓拍跳过来看这一批图。
+          <!-- 会话视图：设备详情里跑完一次抓拍跳过来看这一批图。
              会话本身只活在内存里，刷新即丢，而图已落库 —— 这是重新聚起一次抓拍的唯一线索。 -->
-        <div v-if="filters.sessionId" class="library-session" data-testid="library-session">
-          <a-tag color="arcoblue" closable @close="clearSessionFilter">本次抓拍会话 {{ filters.sessionId }}</a-tag>
-          <span class="library-session-note">只显示这一次会话上传的图（会话在刷新后不再保留，图片仍然在）</span>
-        </div>
+          <div v-if="filters.sessionId" class="library-session" data-testid="library-session">
+            <a-tag color="arcoblue" closable @close="clearSessionFilter">本次抓拍会话 {{ filters.sessionId }}</a-tag>
+            <span class="library-session-note">只显示这一次会话上传的图（会话在刷新后不再保留，图片仍然在）</span>
+          </div>
 
-        <a-alert v-if="errorMessage" class="library-notice" type="error" closable @close="errorMessage = ''">
-          {{ errorMessage }}
-        </a-alert>
+          <a-alert v-if="errorMessage" class="library-notice" type="error" closable @close="errorMessage = ''">
+            {{ errorMessage }}
+          </a-alert>
 
-        <!-- 批量工具条：进入批量模式就出现。
+          <!-- 批量工具条：进入批量模式就出现。
              ⛔ 原来只在"有选中"时出现，但勾选框自己也在批量模式才渲染 ——
              于是"没勾选→工具条不显示→看不到已选几��"，用户会以为自己没选上。
              ⛔ 不用「全选全部匹配项」：总数可能上万，前端只拿到当前这一页，
              勾选一个自己都拉不到的集合等于骗人。范围限定在「本页」。 -->
-        <div v-if="batchMode" class="library-batch" data-testid="library-batch-bar">
-          <span class="library-batch-count">已选 {{ selectedIds.size }} 张</span>
-          <!-- 全选本页 = 扩大已选范围 ⇒ 天蓝（uvp-sky-btn）。⛔ 原来不写类 ⇒ 次级浅蓝，
+          <div v-if="batchMode" class="library-batch" data-testid="library-batch-bar">
+            <span class="library-batch-count">已选 {{ selectedIds.size }} 张</span>
+            <!-- 全选本页 = 扩大已选范围 ⇒ 天蓝（uvp-sky-btn）。⛔ 原来不写类 ⇒ 次级浅蓝，
                跟「重置」撞色（2026-11-04 老板定：每个按钮颜色都不一样）。 -->
-          <a-button size="small" class="uvp-sky-btn" data-testid="library-select-all" @click="toggleSelectAll">
-            {{ allSelected ? "取消本页全选" : "全选本页" }}
-          </a-button>
-          <!-- 「清空选择」清的是**已选**，不是图库数据 ⇒ 琥珀（uvp-clear-btn）：
+            <a-button size="small" class="uvp-sky-btn" data-testid="library-select-all" @click="toggleSelectAll">
+              {{ allSelected ? "取消本页全选" : "全选本页" }}
+            </a-button>
+            <!-- 「清空选择」清的是**已选**，不是图库数据 ⇒ 琥珀（uvp-clear-btn）：
                比灰更有提示感（点了就白勾了），又不到删除的红那么重。
                ⛔ 2026-11-04 前它是 type="text"（无底无边），老板当场指出「它不是按钮吗」——
                是按钮就该有按钮的形；且一排 7 颗按钮里它不能是唯一没有颜色的那个。 -->
-          <a-button size="small" class="uvp-clear-btn" data-testid="library-clear-selection" @click="clearSelection">
-            清空选择
-          </a-button>
-          <!-- 下载/导出 = 「只取数不改数」⇒ 青绿（uvp-export-btn），与「刷新」同一色相。
+            <a-button size="small" class="uvp-clear-btn" data-testid="library-clear-selection" @click="clearSelection">
+              清空选择
+            </a-button>
+            <!-- 下载/导出 = 「只取数不改数」⇒ 青绿（uvp-export-btn），与「刷新」同一色相。
                ⛔ 别再写 `type="primary"`：那会跟「查询」抢重点，也会和删除的红打架。 -->
-          <a-button
-            v-if="canDownload"
-            size="small"
-            class="uvp-export-btn"
-            data-testid="library-batch-download"
-            :disabled="downloading"
-            @click="downloadSelected"
-          >
-            <template #icon><Download :size="14" /></template>
-            {{ downloading ? "正在打包…" : "批量下载" }}
-          </a-button>
-          <!-- ⛔ 这句说明刻意写短：原句太长会在窄屏把后面的分页器挤到换行，
+            <a-button
+              v-if="canDownload"
+              size="small"
+              class="uvp-export-btn"
+              data-testid="library-batch-download"
+              :disabled="downloading"
+              @click="downloadSelected"
+            >
+              <template #icon><Download :size="14" /></template>
+              {{ downloading ? "正在打包…" : "批量下载" }}
+            </a-button>
+            <!-- ⛔ 这句说明刻意写短：原句太长会在窄屏把后面的分页器挤到换行，
                而"会不会自动合成压缩包"这种问题用半透明小字反而更难读。 -->
-          <span class="library-batch-note">合并成一个 zip 包下载</span>
-          <!-- ⛔ 工具栏里的删除用**软红**（`status="danger"` 就够），不要 `type="primary"`：
+            <span class="library-batch-note">合并成一个 zip 包下载</span>
+            <!-- ⛔ 工具栏里的删除用**软红**（`status="danger"` 就够），不要 `type="primary"`：
                实心红是「确认删除弹窗里那一个」专用，放在常驻工具条上会变成整条唯一的高饱和块，
                反而压过下载（2026-11-04 治理时降档）。 -->
-          <a-popconfirm
-            v-if="canDelete && selectedIds.size"
-            type="warning"
-            ok-text="删除"
-            cancel-text="取消"
-            :ok-button-props="{ status: 'danger' }"
-            :disabled="deleting"
-            @ok="deleteSelected"
-          >
-            <template #content>
-              <div class="uvp-confirm-title">批量删除抓拍图？</div>
-              <div class="uvp-confirm-desc">将永久删除选中的 {{ selectedIds.size }} 张抓拍图及磁盘文件，删除后不可恢复。</div>
-            </template>
-            <a-button size="small" status="danger" data-testid="library-batch-delete" :loading="deleting" :disabled="deleting">
-              <template #icon><Delete :size="14" /></template>
-              {{ deleting ? "正在删除…" : "批量删除" }}
-            </a-button>
-          </a-popconfirm>
-        </div>
-
-        <div class="library-body">
-          <div v-if="loading && !rows.length" class="library-state" data-testid="library-loading">正在加载抓拍图片…</div>
-          <a-empty v-else-if="!rows.length" class="library-state" data-testid="library-empty" :description="emptyDescription" />
-          <div v-else class="library-grid" data-testid="library-grid">
-            <article
-              v-for="item in rows"
-              :key="item.id"
-              class="library-card"
-              :class="{
-                'library-card--selectable': batchMode,
-                'library-card--selected': batchMode && selectedIds.has(item.id),
-                'library-card--active': detail?.id === item.id
-              }"
-              :data-snapshot-id="item.id"
-              @click="batchMode && toggleSelect(item.id)"
+            <a-popconfirm
+              v-if="canDelete && selectedIds.size"
+              type="warning"
+              ok-text="删除"
+              cancel-text="取消"
+              :ok-button-props="{ status: 'danger' }"
+              :disabled="deleting"
+              @ok="deleteSelected"
             >
-              <button
-                type="button"
-                class="library-thumb"
-                :title="batchMode ? '点击选择或取消选择' : `预览大图 · ${item.fileName}`"
-                :aria-label="`${batchMode ? '选择或取消选择' : '预览'} ${item.channelName || item.channelCode} 的抓拍图`"
-                :aria-pressed="batchMode ? selectedIds.has(item.id) : undefined"
-                @click.stop="batchMode ? toggleSelect(item.id) : openPreview(item)"
-              >
-                <!-- ⛔ 取图接口在鉴权组内，src 必须经 imageUrlFor 补 ?token=，直连会整页 401 破图。 -->
-                <img
-                  v-if="!failedIds.has(item.id)"
-                  :src="imageUrlFor(item)"
-                  :alt="item.fileName"
-                  loading="lazy"
-                  decoding="async"
-                  @error="markFailed(item.id)"
-                />
-                <span v-else class="library-thumb-failed"><ImageOff :size="18" />取图失败</span>
-              </button>
+              <template #content>
+                <div class="uvp-confirm-title">批量删除抓拍图？</div>
+                <div class="uvp-confirm-desc">将永久删除选中的 {{ selectedIds.size }} 张抓拍图及磁盘文件，删除后不可恢复。</div>
+              </template>
+              <a-button size="small" status="danger" data-testid="library-batch-delete" :loading="deleting" :disabled="deleting">
+                <template #icon><Delete :size="14" /></template>
+                {{ deleting ? "正在删除…" : "批量删除" }}
+              </a-button>
+            </a-popconfirm>
+          </div>
 
-              <div class="library-card-body">
-                <!-- ⛔ 标题优先用**别名**（用户自己起的名字），回退才用设备上报名。
+          <div class="library-body">
+            <div v-if="loading && !rows.length" class="library-state" data-testid="library-loading">正在加载抓拍图片…</div>
+            <a-empty v-else-if="!rows.length" class="library-state" data-testid="library-empty" :description="emptyDescription" />
+            <div v-else class="library-grid" data-testid="library-grid">
+              <article
+                v-for="item in rows"
+                :key="item.id"
+                class="library-card"
+                :class="{
+                  'library-card--selectable': batchMode,
+                  'library-card--selected': batchMode && selectedIds.has(item.id),
+                  'library-card--active': detail?.id === item.id
+                }"
+                :data-snapshot-id="item.id"
+                @click="batchMode && toggleSelect(item.id)"
+              >
+                <button
+                  type="button"
+                  class="library-thumb"
+                  :title="batchMode ? '点击选择或取消选择' : `预览大图 · ${item.fileName}`"
+                  :aria-label="`${batchMode ? '选择或取消选择' : '预览'} ${item.channelName || item.channelCode} 的抓拍图`"
+                  :aria-pressed="batchMode ? selectedIds.has(item.id) : undefined"
+                  @click.stop="batchMode ? toggleSelect(item.id) : openPreview(item)"
+                >
+                  <!-- ⛔ 取图接口在鉴权组内，src 必须经 imageUrlFor 补 ?token=，直连会整页 401 破图。 -->
+                  <img
+                    v-if="!failedIds.has(item.id)"
+                    :src="imageUrlFor(item)"
+                    :alt="item.fileName"
+                    loading="lazy"
+                    decoding="async"
+                    @error="markFailed(item.id)"
+                  />
+                  <span v-else class="library-thumb-failed"><ImageOff :size="18" />取图失败</span>
+                </button>
+
+                <div class="library-card-body">
+                  <!-- ⛔ 标题优先用**别名**（用户自己起的名字），回退才用设备上报名。
                      现场人员嘴里的"东门那个枪机"只对应 alias；而 name 是厂家串
                      （"IPC-HFW2431S"），摆在第一位没人认得。 -->
-                <a-tooltip :content="channelLabel(item)" position="top">
-                  <strong class="library-title text-ellipsis">{{ channelLabel(item) }}</strong>
-                </a-tooltip>
+                  <a-tooltip :content="channelLabel(item)" position="top">
+                    <strong class="library-title text-ellipsis">{{ channelLabel(item) }}</strong>
+                  </a-tooltip>
 
-                <!-- ⛔ 卡片骨架照抄设备列表的通道卡片（`.channel-card-info`）：
+                  <!-- ⛔ 卡片骨架照抄设备列表的通道卡片（`.channel-card-info`）：
                      `68px minmax(0,1fr)` 的 label:value 竖排 + `.mono` 等宽值。
                      ⛔ 别自己另发明一套 —— 两个页面里的卡片长得不一样会被当成"两套观感"。
                      ⛔ 但图片区保留 `contain`：通道卡片的快照是**引流图**（cover 无所谓），
                      抓拍图是**取证材料**，裁掉画面上下缘就看不出现场拍全没有。 -->
-                <div class="library-card-info">
-                  <!-- ⛔ 这里显示 **20 位国标编码**，不是库主键（老板 2026-10-21 纠正：
+                  <div class="library-card-info">
+                    <!-- ⛔ 这里显示 **20 位国标编码**，不是库主键（老板 2026-10-21 纠正：
                        "设备 ID 显示成了数据库的 ID，这样不对"）。现场对设备说话用的是编码 ——
                        贴纸、SIP 报文、上级平台目录里都是它；主键只有查库时才有意义。
                        主键仍留在详情抽屉（报障时定位具体库行）。 -->
-                  <div>
-                    <span>设备编码</span>
-                    <a-tooltip :content="deviceCodeLabel(item)" position="top">
-                      <strong class="mono text-ellipsis">{{ deviceCodeLabel(item) }}</strong>
-                    </a-tooltip>
-                  </div>
-                  <div v-if="showChannelCode(item)">
-                    <span>通道编码</span>
-                    <a-tooltip :content="channelCodeLabel(item)" position="top">
-                      <strong class="mono text-ellipsis">{{ channelCodeLabel(item) }}</strong>
-                    </a-tooltip>
-                  </div>
-                  <div>
-                    <span>所属设备</span>
-                    <a-tooltip :content="deviceLabel(item)" position="top">
-                      <strong class="text-ellipsis">{{ deviceLabel(item) }}</strong>
-                    </a-tooltip>
-                  </div>
-                  <!-- ⛔ 上报名只在与别名**确实不同**时列：别名为空时它就是标题，
+                    <div>
+                      <span>设备编码</span>
+                      <a-tooltip :content="deviceCodeLabel(item)" position="top">
+                        <strong class="mono text-ellipsis">{{ deviceCodeLabel(item) }}</strong>
+                      </a-tooltip>
+                    </div>
+                    <div v-if="showChannelCode(item)">
+                      <span>通道编码</span>
+                      <a-tooltip :content="channelCodeLabel(item)" position="top">
+                        <strong class="mono text-ellipsis">{{ channelCodeLabel(item) }}</strong>
+                      </a-tooltip>
+                    </div>
+                    <div>
+                      <span>所属设备</span>
+                      <a-tooltip :content="deviceLabel(item)" position="top">
+                        <strong class="text-ellipsis">{{ deviceLabel(item) }}</strong>
+                      </a-tooltip>
+                    </div>
+                    <!-- ⛔ 上报名只在与别名**确实不同**时列：别名为空时它就是标题，
                        再列一遍等于同一张卡片里出现两次同一个名字。 -->
-                  <div v-if="showReportedName(item)">
-                    <span>上报名</span>
-                    <a-tooltip :content="channelReportedName(item)" position="top">
-                      <strong class="text-ellipsis">{{ channelReportedName(item) }}</strong>
-                    </a-tooltip>
-                  </div>
-                  <div>
-                    <span>拍摄时刻</span>
-                    <!-- ⛔ 完整到秒：设备补传时接收时刻与拍摄时刻能差几小时，
+                    <div v-if="showReportedName(item)">
+                      <span>上报名</span>
+                      <a-tooltip :content="channelReportedName(item)" position="top">
+                        <strong class="text-ellipsis">{{ channelReportedName(item) }}</strong>
+                      </a-tooltip>
+                    </div>
+                    <div>
+                      <span>拍摄时刻</span>
+                      <!-- ⛔ 完整到秒：设备补传时接收时刻与拍摄时刻能差几小时，
                          只显示"日期+时分"会让人对不上后端筛的 `captured_at`。 -->
-                    <a-tooltip :content="item.capturedAt" position="top">
-                      <strong class="text-ellipsis">{{ formatCapturedAt(item.capturedAt) }}</strong>
-                    </a-tooltip>
+                      <a-tooltip :content="item.capturedAt" position="top">
+                        <strong class="text-ellipsis">{{ formatCapturedAt(item.capturedAt) }}</strong>
+                      </a-tooltip>
+                    </div>
+                    <div>
+                      <span>来源 / 大小</span>
+                      <strong class="text-ellipsis"
+                        >{{ snapshotSourceLabel(item.source) }} · {{ formatSnapshotSize(item.size) }}</strong
+                      >
+                    </div>
                   </div>
-                  <div>
-                    <span>来源 / 大小</span>
-                    <strong class="text-ellipsis"
-                      >{{ snapshotSourceLabel(item.source) }} · {{ formatSnapshotSize(item.size) }}</strong
-                    >
-                  </div>
-                </div>
 
-                <div class="card-actions library-card-actions">
-                  <!-- ⛔ 勾选框只渲染在**批量模式**下（老板 2026-10-06）：
+                  <div class="card-actions library-card-actions">
+                    <!-- ⛔ 勾选框只渲染在**批量模式**下（老板 2026-10-06）：
                        浏览态是默认场景，每张图上都挂一个复选框会让人以为
                        「进来就要做选择」，而绝大多数人只是来找图看图的。
                        ⛔ 位置在卡片**左下角**（原来压在图片上）—— 压图会盖掉
@@ -248,60 +257,175 @@
                        ✅ 复现：checkbox 的 snapshot 出现 `checked=true` 的不是我点的那一个。
                        ✅ `a-checkbox` 自带 `<label>` 包裹（它内部就是 label>input 结构），
                        点文字本来就能勾选，外层再包一层纯属多余。 -->
-                  <a-checkbox
-                    v-if="batchMode"
-                    class="library-pick"
-                    :model-value="selectedIds.has(item.id)"
-                    :data-testid="`library-pick-${item.id}`"
-                    @click.stop
-                    @change="toggleSelect(item.id)"
-                  >
-                    选这张
-                  </a-checkbox>
-                  <span v-else class="library-actions-spacer" />
-                  <a-tooltip v-if="canDownload" content="下载" position="top">
-                    <button
-                      class="icon-btn small framed download"
-                      type="button"
-                      aria-label="下载"
-                      :data-testid="`library-download-${item.id}`"
-                      @click.stop="downloadOne(item)"
+                    <a-checkbox
+                      v-if="batchMode"
+                      class="library-pick"
+                      :model-value="selectedIds.has(item.id)"
+                      :data-testid="`library-pick-${item.id}`"
+                      @click.stop
+                      @change="toggleSelect(item.id)"
                     >
-                      <Download :size="13" />
-                    </button>
-                  </a-tooltip>
-                  <a-tooltip content="详情" position="top">
-                    <button
-                      class="icon-btn small framed"
-                      type="button"
-                      aria-label="详情"
-                      :data-testid="`library-detail-${item.id}`"
-                      @click.stop="openDetail(item)"
-                    >
-                      <Eye :size="13" />
-                    </button>
-                  </a-tooltip>
+                      选这张
+                    </a-checkbox>
+                    <span v-else class="library-actions-spacer" />
+                    <a-tooltip v-if="canDownload" content="下载" position="top">
+                      <button
+                        class="icon-btn small framed download"
+                        type="button"
+                        aria-label="下载"
+                        :data-testid="`library-download-${item.id}`"
+                        @click.stop="downloadOne(item)"
+                      >
+                        <Download :size="13" />
+                      </button>
+                    </a-tooltip>
+                    <a-tooltip content="详情" position="top">
+                      <button
+                        class="icon-btn small framed"
+                        type="button"
+                        aria-label="详情"
+                        :data-testid="`library-detail-${item.id}`"
+                        @click.stop="openDetail(item)"
+                      >
+                        <Eye :size="13" />
+                      </button>
+                    </a-tooltip>
+                  </div>
                 </div>
-              </div>
-            </article>
+              </article>
+            </div>
           </div>
-        </div>
 
-        <footer class="library-footer uvp-pagination-bar">
-          <a-pagination
-            data-testid="library-pagination"
-            :current="pagination.page"
-            :page-size="pagination.pageSize"
-            :total="pagination.total"
-            :page-size-options="SNAPSHOT_LIBRARY_PAGE_SIZE_OPTIONS"
-            :disabled="loading"
-            show-total
-            show-page-size
-            show-jumper
-            @change="changePage"
-            @page-size-change="changePageSize"
-          />
-        </footer>
+          <footer class="library-footer uvp-pagination-bar">
+            <a-pagination
+              data-testid="library-pagination"
+              :current="pagination.page"
+              :page-size="pagination.pageSize"
+              :total="pagination.total"
+              :page-size-options="SNAPSHOT_LIBRARY_PAGE_SIZE_OPTIONS"
+              :disabled="loading"
+              show-total
+              show-page-size
+              show-jumper
+              @change="changePage"
+              @page-size-change="changePageSize"
+            />
+          </footer>
+        </template>
+
+        <template v-else>
+          <s-layout-search>
+            <template #fields>
+              <a-input
+                v-model="taskFilters.keyword"
+                data-testid="task-keyword"
+                allow-clear
+                placeholder="设备名 / 通道名 / 任务编号"
+                style="width: 228px"
+                @press-enter="queryTasks"
+              />
+              <a-select
+                v-model="taskFilters.state"
+                data-testid="task-state"
+                allow-clear
+                placeholder="全部状态"
+                style="width: 138px"
+              >
+                <a-option v-for="option in taskStateOptions" :key="option.value" :value="option.value">{{
+                  option.label
+                }}</a-option>
+              </a-select>
+              <a-select
+                v-model="taskFilters.source"
+                data-testid="task-source"
+                allow-clear
+                placeholder="全部来源"
+                style="width: 138px"
+              >
+                <a-option v-for="option in taskSourceOptions" :key="option.value" :value="option.value">{{
+                  option.label
+                }}</a-option>
+              </a-select>
+              <a-range-picker
+                v-model="taskFilters.range"
+                data-testid="task-range"
+                show-time
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                allow-clear
+                style="width: 310px"
+              />
+            </template>
+            <template #actions>
+              <a-button type="primary" data-testid="task-query" :loading="taskLoading" @click="queryTasks"
+                ><template #icon><Search :size="15" /></template>查询</a-button
+              >
+              <a-button class="uvp-btn-neutral" data-testid="task-reset" :disabled="taskLoading" @click="resetTasks"
+                ><template #icon><RotateCcw :size="15" /></template>重置</a-button
+              >
+            </template>
+          </s-layout-search>
+          <div v-if="taskFilters.deviceCode || taskFilters.channelCode" class="library-session">
+            <a-tag color="arcoblue" closable @close="resetTasks"
+              >设备 {{ taskFilters.deviceCode }} · 通道 {{ taskFilters.channelCode }}</a-tag
+            >
+          </div>
+          <a-alert v-if="taskError" class="library-notice" type="error" closable @close="taskError = ''">{{ taskError }}</a-alert>
+          <section class="snapshot-task-table-panel" data-testid="snapshot-task-list">
+            <a-table
+              class="uvp-data-table"
+              row-key="sessionId"
+              :columns="taskColumns"
+              :data="tasks"
+              :loading="taskLoading"
+              :pagination="false"
+              :bordered="false"
+              :scroll="{ x: 1050, y: '100%' }"
+            >
+              <template #identity="{ record }">
+                <div class="snapshot-task-identity">
+                  <strong>{{ record.deviceAlias || record.deviceName || record.deviceCode }}</strong
+                  ><span>{{ record.channelAlias || record.channelName || record.channelCode }}</span>
+                </div>
+              </template>
+              <template #taskId="{ record }"
+                ><span class="snapshot-task-id" :title="record.sessionId">{{ record.sessionId }}</span></template
+              >
+              <template #source="{ record }">{{ record.source === "openapi" ? "OpenAPI" : "管理平台" }}</template>
+              <template #progress="{ record }"
+                >{{ record.receivedCount }} / {{ record.snapNum }} 张<span v-if="record.notifiedCount">
+                  · 通知 {{ record.notifiedCount }}</span
+                ></template
+              >
+              <template #state="{ record }"
+                ><span class="snapshot-task-state" :data-state="record.state">{{
+                  snapshotTaskStateLabel(record.state)
+                }}</span></template
+              >
+              <template #createdAt="{ record }">{{ formatCapturedAt(record.createdAt) }}</template>
+              <template #actions="{ record }"
+                ><a-link class="uvp-table-action uvp-table-action--detail" @click="openTaskDetail(record)"
+                  ><template #icon><Eye :size="13" /></template><span>详情</span></a-link
+                >
+                <a-link v-if="record.receivedCount" class="uvp-table-action" @click="openTaskImages(record)">查看图片</a-link>
+              </template>
+              <template #empty><a-empty description="暂无抓拍任务" /></template>
+            </a-table>
+          </section>
+          <footer class="library-footer uvp-pagination-bar">
+            <a-pagination
+              data-testid="task-pagination"
+              :current="taskPagination.page"
+              :page-size="taskPagination.pageSize"
+              :total="taskPagination.total"
+              :page-size-options="SNAPSHOT_LIBRARY_PAGE_SIZE_OPTIONS"
+              show-total
+              show-page-size
+              show-jumper
+              @change="changeTaskPage"
+              @page-size-change="changeTaskPageSize"
+            />
+          </footer>
+        </template>
       </template>
     </div>
 
@@ -438,6 +562,91 @@
         </div>
       </template>
     </a-drawer>
+    <a-drawer
+      body-class="uvp-system-dialog__body"
+      class="uvp-system-drawer snapshot-task-drawer"
+      :visible="taskDetailVisible"
+      :width="560"
+      :footer="false"
+      :esc-to-close="true"
+      unmount-on-close
+      @cancel="taskDetailVisible = false"
+    >
+      <template #title><span>抓拍任务详情</span></template>
+      <template v-if="taskDetail">
+        <div class="snapshot-task-detail">
+          <div>
+            <span>任务编号</span><code>{{ taskDetail.sessionId }}</code
+            ><a-button size="small" class="uvp-copy-btn" data-testid="task-copy-id" @click="copyText(taskDetail.sessionId)"
+              ><template #icon><Copy :size="13" /></template>复制</a-button
+            >
+          </div>
+          <div>
+            <span>设备 / 通道</span
+            ><strong
+              >{{ taskDetail.deviceAlias || taskDetail.deviceName || taskDetail.deviceCode }} ·
+              {{ taskDetail.channelAlias || taskDetail.channelName || taskDetail.channelCode }}</strong
+            >
+          </div>
+          <div>
+            <span>发起来源</span
+            ><strong
+              >{{ taskDetail.source === "openapi" ? "OpenAPI" : "管理平台" }} · {{ taskDetail.actorName || "未记录" }}</strong
+            >
+          </div>
+          <div>
+            <span>发起时间</span><strong>{{ formatCapturedAt(taskDetail.createdAt) }}</strong>
+          </div>
+          <div>
+            <span>{{ taskDetail.completedAt ? "结束时间" : "更新时间" }}</span
+            ><strong>{{ formatCapturedAt(taskDetail.completedAt || taskDetail.updatedAt) }}{{ taskDuration(taskDetail) }}</strong>
+          </div>
+          <div v-if="taskDetail.deadlineAt">
+            <span>回传截止</span><strong>{{ formatCapturedAt(taskDetail.deadlineAt) }}</strong>
+          </div>
+          <div>
+            <span>任务状态</span
+            ><span class="snapshot-task-state" :data-state="taskDetail.state">{{
+              snapshotTaskStateLabel(taskDetail.state)
+            }}</span>
+          </div>
+          <div>
+            <span>抓拍进度</span
+            ><strong>{{ taskDetail.receivedCount }} / {{ taskDetail.snapNum }} 张，通知 {{ taskDetail.notifiedCount }}</strong>
+          </div>
+          <div>
+            <span>抓拍间隔</span><strong>{{ taskDetail.interval }} 秒</strong>
+          </div>
+          <div>
+            <span>SIP 应答</span><strong>{{ taskDetail.commandSipStatus || "-" }} / {{ taskDetail.commandResult || "-" }}</strong>
+          </div>
+          <div v-if="taskDetail.commandErrorCode">
+            <span>命令错误码</span><code>{{ taskDetail.commandErrorCode }}</code>
+          </div>
+          <p v-if="taskDetail.error" class="snapshot-task-error" data-testid="task-error">{{ taskDetail.error }}</p>
+          <p v-if="taskImageError" class="snapshot-task-error">加载关联图片失败</p>
+          <section v-if="taskImages.length" class="task-thumbnails">
+            <a-image
+              v-for="item in taskImages"
+              :key="item.id"
+              :src="imageUrlFor(item)"
+              :alt="item.fileName"
+              width="104"
+              height="68"
+              fit="cover"
+            />
+          </section>
+          <a-button
+            v-if="taskDetail.receivedCount"
+            type="primary"
+            size="small"
+            data-testid="task-open-images"
+            @click="openTaskImages(taskDetail)"
+            ><template #icon><ImageIcon :size="13" /></template>查看本次图片</a-button
+          >
+        </div>
+      </template>
+    </a-drawer>
   </div>
 </template>
 
@@ -445,12 +654,20 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
-import { CheckSquare, Delete, Download, Eye, ImageOff, RotateCcw, Search } from "@lucide/vue";
+import { Camera, Copy, Image as ImageIcon, CheckSquare, Delete, Download, Eye, ImageOff, RotateCcw, Search } from "@lucide/vue";
 import { getAccessToken } from "@/utils/auth";
 import { writeTextToClipboard } from "@/utils/app";
 import { getBaseUrl } from "@/api/utils";
 import { useUserStoreHook } from "@/store/modules/user";
-import { deleteSnapshots, listSnapshotLibrary, type SnapshotLibraryItem } from "@/api/gb28181";
+import {
+  getSnapshotTask,
+  listSnapshotTasks,
+  type SnapshotTask,
+  type SnapshotTaskState,
+  deleteSnapshots,
+  listSnapshotLibrary,
+  type SnapshotLibraryItem
+} from "@/api/gb28181";
 import {
   emptySnapshotFilters,
   formatCapturedAt,
@@ -459,6 +676,8 @@ import {
   mayDeleteSnapshotLibrary,
   mayDownloadSnapshotLibrary,
   mayViewSnapshotLibrary,
+  normalizeSnapshotTaskQuery,
+  snapshotTaskStateLabel,
   normalizeSnapshotQuery,
   snapshotArchiveUrl,
   snapshotChannelCode,
@@ -898,6 +1117,128 @@ function changePageSize(nextPageSize: number) {
   void loadRows();
 }
 
+const activeTab = computed({
+  get: () => (route.query.tab === "tasks" ? "tasks" : "images"),
+  set: (tab: string) => {
+    void router.replace({ query: tab === "tasks" ? { tab } : {} });
+  }
+});
+const taskStateOptions = (
+  ["creating", "waiting", "receiving", "completed", "partial", "failed", "timeout", "unknown"] as const
+).map(value => ({ value, label: snapshotTaskStateLabel(value) }));
+const taskSourceOptions = [
+  { value: "console", label: "管理平台" },
+  { value: "openapi", label: "OpenAPI" }
+];
+const taskColumns = [
+  { title: "设备 / 通道", slotName: "identity", width: 205 },
+  { title: "任务编号", slotName: "taskId", width: 180 },
+  { title: "发起来源", slotName: "source", width: 108 },
+  { title: "接收进度", slotName: "progress", width: 158 },
+  { title: "任务状态", slotName: "state", width: 122 },
+  { title: "发起时间", slotName: "createdAt", width: 182 },
+  { title: "操作", slotName: "actions", width: 165, fixed: "right" as const }
+];
+function emptyTaskFilters() {
+  return {
+    keyword: "",
+    source: "" as SnapshotTask["source"] | "",
+    state: "" as SnapshotTaskState | "",
+    range: [] as string[],
+    channelCode: "",
+    deviceCode: ""
+  };
+}
+const taskFilters = reactive(emptyTaskFilters());
+const taskPagination = reactive({ page: 1, pageSize: SNAPSHOT_LIBRARY_PAGE_SIZE, total: 0 });
+const tasks = ref<SnapshotTask[]>([]);
+const taskLoading = ref(false);
+const taskError = ref("");
+const taskDetail = ref<SnapshotTask | null>(null);
+const taskDetailVisible = ref(false);
+const taskImages = ref<SnapshotLibraryItem[]>([]);
+const taskImageError = ref(false);
+let taskRequest = 0;
+let detailRequest = 0;
+
+async function loadTasks() {
+  if (!canView.value) return;
+  const id = ++taskRequest;
+  taskLoading.value = true;
+  taskError.value = "";
+  try {
+    const result = await listSnapshotTasks(normalizeSnapshotTaskQuery(taskFilters, taskPagination.page, taskPagination.pageSize));
+    if (id !== taskRequest) return;
+    if (result.code !== 0 || !result.data) throw new Error();
+    tasks.value = result.data.list ?? [];
+    taskPagination.total = result.data.total;
+  } catch {
+    if (id !== taskRequest) return;
+    tasks.value = [];
+    taskPagination.total = 0;
+    taskError.value = "查询抓拍任务失败，请稍后重试";
+  } finally {
+    if (id === taskRequest) taskLoading.value = false;
+  }
+}
+function queryTasks() {
+  taskPagination.page = 1;
+  void loadTasks();
+}
+function resetTasks() {
+  Object.assign(taskFilters, emptyTaskFilters());
+  if (route.query.channelCode || route.query.deviceCode) void router.replace({ query: { tab: "tasks" } });
+  else queryTasks();
+}
+function changeTaskPage(page: number) {
+  taskPagination.page = page;
+  void loadTasks();
+}
+function changeTaskPageSize(size: number) {
+  taskPagination.pageSize = size;
+  queryTasks();
+}
+function loadTaskRoute() {
+  Object.assign(taskFilters, emptyTaskFilters(), {
+    deviceCode: firstRouteValue(route.query.deviceCode),
+    channelCode: firstRouteValue(route.query.channelCode)
+  });
+  queryTasks();
+}
+async function openTaskDetail(task: SnapshotTask) {
+  const id = ++detailRequest;
+  taskError.value = "";
+  try {
+    const result = await getSnapshotTask(task.sessionId);
+    if (id !== detailRequest || !canView.value) return;
+    if (result.code !== 0 || !result.data) throw new Error();
+    taskDetail.value = result.data;
+    taskImages.value = [];
+    taskImageError.value = false;
+    taskDetailVisible.value = true;
+    if (!result.data.receivedCount) return;
+    accessToken.value = getAccessToken()?.accessToken ?? "";
+    try {
+      const images = await listSnapshotLibrary({ sessionId: task.sessionId, page: 1, pageSize: 10 });
+      if (images.code !== 0) throw new Error();
+      if (id === detailRequest) taskImages.value = images.data?.list ?? [];
+    } catch {
+      if (id === detailRequest) taskImageError.value = true;
+    }
+  } catch {
+    if (id === detailRequest) taskError.value = "无法读取任务详情，请刷新列表后重试";
+  }
+}
+function openTaskImages(task: SnapshotTask) {
+  taskDetailVisible.value = false;
+  void router.replace({ query: { sessionId: task.sessionId } });
+}
+function taskDuration(task: SnapshotTask) {
+  if (!task.completedAt) return "";
+  const seconds = (Date.parse(task.completedAt) - Date.parse(task.createdAt)) / 1000;
+  return seconds >= 0 ? `（${seconds.toFixed(1)} 秒）` : "";
+}
+
 function applyRouteFilters() {
   Object.assign(filters, snapshotFiltersFromRoute(route.query));
   // 深链带页码时把它读回来，否则刷新"第3页的链接"会跳回第1页。
@@ -910,7 +1251,14 @@ function applyRouteFilters() {
 // 会被当成一次新查询，白跑一遍（甚至把刚重置的筛选又灌回去）。
 watch(
   () => route.query,
-  next => {
+  (next, previous) => {
+    detailRequest++;
+    taskDetailVisible.value = false;
+    if (next.tab === "tasks") {
+      exitBatchMode();
+      loadTaskRoute();
+      return;
+    }
     if (selfSyncedUrl) {
       selfSyncedUrl = false;
       return;
@@ -918,7 +1266,7 @@ watch(
     // 判据扩到全部可分享条件：原来只看会话/编码，于是"把带时间窗的链接贴给别人"后
     // 本页自己那次 URL 变化反被当成外部深链，行为取决于从哪进来，不可预期。
     const keys = ["sessionId", "channelCode", "deviceCode", "source", "keyword", "from", "to"];
-    if (!keys.some(key => next[key])) return;
+    if (previous.tab !== "tasks" && !keys.some(key => next[key])) return;
     applyRouteFilters();
     clearSelection();
     void loadRows();
@@ -926,12 +1274,101 @@ watch(
 );
 
 onMounted(() => {
+  if (activeTab.value === "tasks") return loadTaskRoute();
   applyRouteFilters();
   if (canView.value) void loadRows();
 });
 </script>
 
 <style scoped>
+.snapshot-tabs {
+  flex: none;
+}
+.snapshot-tabs :deep(.arco-tabs-content) {
+  display: none;
+}
+.snapshot-tabs :deep(.arco-tabs-tab-title) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.snapshot-task-table-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.snapshot-task-identity {
+  display: grid;
+  gap: 3px;
+}
+.snapshot-task-identity span,
+.snapshot-task-detail > div > span:first-child {
+  color: var(--uvp-text-secondary);
+}
+.snapshot-task-id,
+.snapshot-task-identity > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snapshot-task-id,
+.snapshot-task-detail code {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.snapshot-task-state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: rgb(var(--primary-6));
+}
+.snapshot-task-state::before {
+  width: 6px;
+  height: 6px;
+  content: "";
+  background: currentColor;
+  border-radius: 50%;
+}
+.snapshot-task-state[data-state="completed"] {
+  color: rgb(var(--success-6));
+}
+.snapshot-task-state[data-state="unknown"] {
+  color: var(--uvp-text-secondary);
+}
+.snapshot-task-state[data-state="partial"],
+.snapshot-task-state[data-state="timeout"] {
+  color: rgb(var(--warning-6));
+}
+.snapshot-task-error,
+.snapshot-task-state[data-state="failed"] {
+  color: rgb(var(--danger-6));
+}
+.snapshot-task-detail {
+  display: grid;
+  gap: 17px;
+}
+.snapshot-task-detail > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.snapshot-task-detail > div > span:first-child {
+  flex: 0 0 80px;
+}
+.snapshot-task-detail strong {
+  font-weight: 500;
+}
+.task-thumbnails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.snapshot-task-detail > button {
+  justify-self: start;
+}
+
 .snapshot-library-shell {
   display: flex;
   flex-direction: column;

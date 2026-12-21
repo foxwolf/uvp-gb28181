@@ -72,6 +72,7 @@ type sipShutdownSnapshot struct {
 	positionPruneCancel context.CancelFunc
 	positionPruneDone   <-chan struct{}
 	streamProbeCancel   context.CancelFunc
+	captureCancel       context.CancelFunc
 
 	recordingReconciler       *gbrecording.Reconciler
 	recordingCatalogScheduler *gbrecording.CatalogReconcileScheduler
@@ -166,6 +167,7 @@ func captureSIPShutdownSnapshot() sipShutdownSnapshot {
 		deviceCleanupReconciler: deviceCleanupReconciler,
 		positionPruneCancel:     positionHistoryPruneCancel, positionPruneDone: positionHistoryPruneDone,
 		streamProbeCancel:   streamProbeWorkerCancel,
+		captureCancel:       captureSweepCancel,
 		recordingReconciler: recordingReconciler, recordingCatalogScheduler: recordingCatalogScheduler,
 		recordingCatalogCleanup: recordingCatalogCleanup,
 		recordingCatalogService: recordingCatalogService, talkService: talkSvc,
@@ -518,6 +520,9 @@ func stopSIPDependenciesSnapshot(ctx context.Context, r sipShutdownSnapshot) err
 		r.ptzService.Retire()
 	}
 	gbroutes.SetDeviceMgmtPTZRuntime(nil, nil)
+	if r.captureCancel != nil {
+		r.captureCancel()
+	}
 	if r.streamProbeCancel != nil {
 		r.streamProbeCancel()
 	}
@@ -696,6 +701,7 @@ func clearSIPShutdownGlobals() {
 	playSvc, playAuthMetrics = nil, nil
 	positionHistoryPruneCancel, positionHistoryPruneDone = nil, nil
 	streamProbeWorkerCancel = nil
+	captureSweepCancel = nil
 	recordingSvc, recordingRepo = nil, nil
 	recordingReconciler, recordingCatalogScheduler, recordingCatalogCleanup, recordingCatalogService = nil, nil, nil, nil
 	recordingPlanEngine, recordingPlanLeases = nil, nil

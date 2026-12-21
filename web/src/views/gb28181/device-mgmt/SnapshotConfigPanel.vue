@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Camera, Images, Loader2 } from "@lucide/vue";
 import { createDeviceSnapshotSession, getDeviceSnapshotSession, type DeviceSnapshotSession } from "@/api/gb28181";
-import { SNAPSHOT_LIBRARY_PATH } from "../snapshot-library/snapshotLibraryState";
+import { getAccessToken } from "@/utils/auth";
+import { getBaseUrl } from "@/api/utils";
+import { SNAPSHOT_LIBRARY_PATH, snapshotTaskStateLabel, snapshotContentImageUrl } from "../snapshot-library/snapshotLibraryState";
 import FactChannelPicker from "./FactChannelPicker.vue";
 import type { FactChannelOption } from "./deviceFactChannel";
 
@@ -23,6 +25,9 @@ const props = defineProps<{
   channelOptions: FactChannelOption[];
   /** 是否具备抓拍配置权限（gb28181:device:snapshot）。 */
   canSnapshot: boolean;
+  canViewLibrary?: boolean;
+  deviceCode?: string;
+  channelCode?: string;
   channelsLoading?: boolean;
   /**
    * 宿主是否**已经自己渲染**了通道选择器（默认 `true` = 本面板自己渲染）。
@@ -59,12 +64,23 @@ function isStale(channelId: number, currentGeneration: number) {
   return currentGeneration !== generation || props.channelId !== channelId;
 }
 
+function running(state: string) {
+  return ["creating", "waiting", "receiving"].includes(state);
+}
+
+function fileUrl(url: string) {
+  return url.startsWith("/api/gb28181/device-mgmt/snapshots/")
+    ? snapshotContentImageUrl(url, getAccessToken()?.accessToken, getBaseUrl())
+    : url;
+}
+
 function statusText() {
   const current = session.value;
   if (!current) return pending.value ? "正在发起抓拍…" : "尚未开始抓拍";
   if (current.state === "completed") return `已完成 ${current.receivedCount}/${current.snapNum}`;
   if (current.state === "failed") return current.error || "抓拍失败";
-  return `接收中 ${current.receivedCount}/${current.snapNum}`;
+  const reason = current.error ? ` · ${current.error}` : "";
+  return `${snapshotTaskStateLabel(current.state)} ${current.receivedCount}/${current.snapNum}${reason}`;
 }
 
 async function pollSession(channelId: number, sessionId: string, currentGeneration: number) {
@@ -72,9 +88,10 @@ async function pollSession(channelId: number, sessionId: string, currentGenerati
   clearPolling(false);
   try {
     const response = await getDeviceSnapshotSession(channelId, sessionId);
-    if (isStale(channelId, currentGeneration) || response.code !== 0 || !response.data) return;
+    if (isStale(channelId, currentGeneration)) return;
+    if (response.code !== 0 || !response.data) throw new Error(response.message || "抓拍状态读取失败");
     session.value = response.data;
-    if (response.data.state === "completed" || response.data.state === "failed") return;
+    if (!running(response.data.state)) return;
   } catch (pollError: any) {
     if (isStale(channelId, currentGeneration)) return;
     if (session.value) session.value = { ...session.value, error: pollError?.message || "抓拍状态读取失败" };
@@ -130,7 +147,7 @@ const formValid = computed(
     Number(snapshotInterval.value) >= 1 &&
     Number(snapshotInterval.value) <= 3600
 );
-const taskRunning = computed(() => pending.value || (!!session.value && !["completed", "failed"].includes(session.value.state)));
+const taskRunning = computed(() => pending.value || (!!session.value && running(session.value.state)));
 const canSend = computed(
   () =>
     !taskRunning.value &&
@@ -158,6 +175,14 @@ const libraryReady = computed(() => router.resolve({ path: SNAPSHOT_LIBRARY_PATH
  * 会话面板只装在内存里，页面一刷新就没了，而图片已经落库 ——
  * 图像库的 `sessionId` 筛选是事后把**同一次抓拍**重新聚起来的唯一线索，所以带进 URL。
  */
+function openHistory() {
+  if (!props.canViewLibrary || !libraryReady.value) return;
+  void router.push({
+    path: SNAPSHOT_LIBRARY_PATH,
+    query: { tab: "tasks", deviceCode: props.deviceCode, channelCode: props.channelCode }
+  });
+}
+
 function openInLibrary() {
   const current = session.value;
   if (!current?.sessionId || !libraryReady.value) return;
@@ -235,14 +260,17 @@ function openInLibrary() {
           </template>
           开始抓拍
         </a-button>
+        <a-button v-if="canViewLibrary && libraryReady" size="small" data-testid="snapshot-history" @click="openHistory"
+          >查看历史任务</a-button
+        >
         <span v-if="blockedReason" class="snapshot-hint" data-testid="snapshot-blocked">{{ blockedReason }}</span>
       </div>
 
       <p v-if="error" class="snapshot-error" role="alert" data-testid="snapshot-error">{{ error }}</p>
       <p v-else class="snapshot-status" aria-live="polite" data-testid="snapshot-status">{{ statusText() }}</p>
 
-      <!-- 这一批图在库里的入口：会话本身刷新即丢，图片不会 —— 跳过去按会话看全量。 -->
-      <div v-if="session?.sessionId" class="snapshot-library-link">
+      <p v-if="session" class="snapshot-hint" data-testid="snapshot-task-id">任务编号 {{ session.sessionId }}</p>
+      <div v-if="session?.sessionId && canViewLibrary" class="snapshot-library-link">
         <a-button size="small" :disabled="!libraryReady" data-testid="snapshot-library-open" @click="openInLibrary">
           <template #icon><Images :size="12" /></template>
           在图像库中查看本次抓拍
@@ -253,8 +281,8 @@ function openInLibrary() {
       </div>
 
       <div v-if="session?.files.length" class="snapshot-results" data-testid="snapshot-results">
-        <a v-for="file in session.files" :key="file.name" :href="file.url" target="_blank" rel="noopener noreferrer">
-          <img :src="file.url" :alt="file.name" /><span>{{ file.name }}</span>
+        <a v-for="file in session.files" :key="file.name" :href="fileUrl(file.url)" target="_blank" rel="noopener noreferrer">
+          <img :src="fileUrl(file.url)" :alt="file.name" /><span>{{ file.name }}</span>
         </a>
       </div>
     </section>

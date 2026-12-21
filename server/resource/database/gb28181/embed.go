@@ -21,4 +21,5 @@ import "embed"
 //go:embed migrations/2026-12-05-*.sql
 //go:embed migrations/2026-12-11-*.sql
 //go:embed migrations/2026-12-16-*.sql
+//go:embed migrations/2026-12-21-snapshot-tasks*.sql
 var FS embed.FS

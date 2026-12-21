@@ -58,9 +58,13 @@ func (b *lockedLogBuffer) rows(t *testing.T) []map[string]interface{} {
 	return rows
 }
 func loggingRouter(t *testing.T) (*gin.Engine, *lockedLogBuffer) {
+	return loggingRouterAtAccessLevel(t, "warn")
+}
+
+func loggingRouterAtAccessLevel(t *testing.T, accessLevel string) (*gin.Engine, *lockedLogBuffer) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	cfg, e := logging.ParseConfig(logValues{"logs.outputs": []string{"stdout"}, "logs.stdoutformat": "json", "logs.level": "warn"}, t.TempDir())
+	cfg, e := logging.ParseConfig(logValues{"logs.outputs": []string{"stdout"}, "logs.stdoutformat": "json", "logs.level": "warn", "logs.modules": map[string]string{"access": accessLevel}}, t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -129,6 +133,48 @@ func TestLoggingHTTPResults(t *testing.T) {
 		if byRoute[route] == nil || byRoute[route]["level"] != want {
 			t.Errorf("route %s level = %v, want %s", route, byRoute[route], want)
 		}
+	}
+}
+
+func TestLoggingLargeContentTransferDoesNotWarnAsSlowRequest(t *testing.T) {
+	g, b := loggingRouterAtAccessLevel(t, "info")
+	g.GET("/downloads/:taskId/content", func(c *gin.Context) {
+		c.Header("Content-Disposition", `attachment; filename="recording.mp4"`)
+		c.Header("Content-Length", "1048576")
+		c.Status(http.StatusOK)
+		time.Sleep(slowRequestThreshold + 10*time.Millisecond)
+		_, _ = c.Writer.Write([]byte("file-data"))
+	})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/downloads/task-safe/content", nil)
+	r.Header.Set("Range", "bytes=0-8")
+	g.ServeHTTP(w, r)
+
+	rows := b.rows(t)
+	if len(rows) != 1 {
+		t.Fatalf("access count = %d, want one completion record", len(rows))
+	}
+	row := rows[0]
+	if row["level"] != "info" || row["reason_code"] != "file_transfer_completed" {
+		t.Fatalf("large transfer was classified as alert: %v", row)
+	}
+	if row["range_requested"] != true || row["transfer_bytes"] != float64(len("file-data")) || row["transfer_rate_bytes_per_sec"] == nil {
+		t.Fatalf("transfer diagnostics missing: %v", row)
+	}
+}
+
+func TestLoggingUnmatchedRouteIncludesSafePathShape(t *testing.T) {
+	g, b := loggingRouter(t)
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/downloads/fixture-secret/content?ticket=fixture-secret", nil))
+	rows := b.rows(t)
+	if len(rows) != 1 {
+		t.Fatalf("access count = %d, want one 404 record", len(rows))
+	}
+	row := rows[0]
+	shape, _ := row["unmatched_path_shape"].(string)
+	if shape == "" || strings.Contains(shape, "fixture-secret") || !strings.Contains(shape, "/api/downloads/") {
+		t.Fatalf("unsafe or missing unmatched path shape %q in %v", shape, row)
 	}
 }
 func TestLoggingHTTPConcurrentIdentity(t *testing.T) {

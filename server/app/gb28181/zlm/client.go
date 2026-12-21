@@ -995,9 +995,9 @@ func (c *Client) GetSnap(ctx context.Context, streamURL string, timeoutSec, expi
 		// 尝试解析错误 envelope 给一条可读消息
 		var errResp baseResp
 		if json.Unmarshal(body, &errResp) == nil && errResp.Code != 0 {
-			return nil, fmt.Errorf("ZLM getSnap 返回错误: code=%d msg=%s", errResp.Code, errResp.Msg)
+			return nil, fmt.Errorf("ZLM getSnap 返回错误: code=%d msg=%s", errResp.Code, logging.SanitizeErrorDetail(errResp.Msg))
 		}
-		return nil, fmt.Errorf("ZLM getSnap 未返回 JPEG: content-type=%s body=%.200s", ct, string(body))
+		return nil, fmt.Errorf("ZLM getSnap 未返回 JPEG: content-type=%s response-bytes=%d", ct, len(body))
 	}
 	if len(body) < 3 || body[0] != 0xFF || body[1] != 0xD8 || body[2] != 0xFF {
 		return nil, fmt.Errorf("ZLM getSnap 返回内容不是有效 JPEG")

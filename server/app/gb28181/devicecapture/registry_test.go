@@ -31,6 +31,45 @@ func TestRegistryCorrelatesUploadAndSnapshotNotify(t *testing.T) {
 	require.NoError(t, os.Remove(file.Path))
 }
 
+func TestMarkWaitingDoesNotRegressCaptureProgress(t *testing.T) {
+	t.Run("creating transitions to waiting", func(t *testing.T) {
+		registry := NewRegistry(t.TempDir())
+		session := registry.Create(CreateRequest{OwnerID: "12", ChannelID: "31", ChannelCode: "channel", DeviceCode: "device", SnapNum: 1, Interval: 1})
+
+		registry.MarkWaiting(session.ID)
+
+		got, ok := registry.GetForOwner(session.ID, "12")
+		require.True(t, ok)
+		require.Equal(t, StateWaiting, got.State)
+	})
+
+	t.Run("receiving is preserved", func(t *testing.T) {
+		registry := NewRegistry(t.TempDir())
+		session := registry.Create(CreateRequest{OwnerID: "12", ChannelID: "31", ChannelCode: "channel", DeviceCode: "device", SnapNum: 1, Interval: 1})
+		uploadJPEG(t, registry, session, "shot-1.jpg")
+
+		registry.MarkWaiting(session.ID)
+
+		got, ok := registry.GetForOwner(session.ID, "12")
+		require.True(t, ok)
+		require.Equal(t, StateReceiving, got.State)
+	})
+
+	t.Run("completed is preserved", func(t *testing.T) {
+		registry := NewRegistry(t.TempDir())
+		session := registry.Create(CreateRequest{OwnerID: "12", ChannelID: "31", ChannelCode: "34020000001320000001", DeviceCode: "34020000002000000001", SnapNum: 1, Interval: 1})
+		uploadJPEG(t, registry, session, "shot-1.jpg")
+		notify := uploadSnapShotFinishedBody(session.ID, "34020000001320000001", "shot-1")
+		require.NoError(t, registry.OnUploadSnapShotFinished(context.Background(), session.DeviceCode, notify))
+
+		registry.MarkWaiting(session.ID)
+
+		got, ok := registry.GetForOwner(session.ID, "12")
+		require.True(t, ok)
+		require.Equal(t, StateCompleted, got.State)
+	})
+}
+
 func TestRegistryRejectsInvalidJPEGAndCapability(t *testing.T) {
 	registry := NewRegistry(t.TempDir())
 	session := registry.Create(CreateRequest{OwnerID: "12", ChannelID: "31", ChannelCode: "channel", DeviceCode: "device", SnapNum: 1, Interval: 1})

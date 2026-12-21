@@ -300,7 +300,7 @@ func TestUploadDeviceSnapshotRejectsUnknownTokenAndBadImage(t *testing.T) {
 
 func TestCreateSnapshotSessionDispatchesCapabilityUploadURL(t *testing.T) {
 	controller, db, channel, _ := newPTZResourceController(t)
-	require.NoError(t, db.AutoMigrate(&basemodels.SysDepartment{}, &basemodels.SysRole{}, &basemodels.SysUserRole{}, &basemodels.User{}))
+	require.NoError(t, db.AutoMigrate(&devicecapture.Task{}, &basemodels.SysDepartment{}, &basemodels.SysRole{}, &basemodels.SysUserRole{}, &basemodels.User{}))
 	seedDeptScopedUser(t, db, 12, 10)
 	require.NoError(t, db.Model(&gbmodels.GbDevice{}).Where("device_id = ?", channel.DeviceID).Updates(map[string]interface{}{"effective_version": gbmodels.ProtocolVersion2022, "owner_dept_id": 10}).Error)
 	require.NoError(t, db.Model(channel).Update("owner_dept_id", 10).Error)
@@ -368,12 +368,14 @@ func snapshotLibraryFixture(t *testing.T, middleware ...gin.HandlerFunc) (*gin.E
 	t.Helper()
 	useRealResponseHandler(t)
 	controller, db, _, _ := newPTZResourceController(t)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbChannelSnapshot{},
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbChannelSnapshot{}, &devicecapture.Task{},
 		&basemodels.SysDepartment{}, &basemodels.SysRole{}, &basemodels.SysUserRole{}, &basemodels.User{}))
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(middleware...)
 	router.GET("/snapshots", controller.ListSnapshots)
+	router.GET("/snapshot-tasks", controller.ListSnapshotTasks)
+	router.GET("/snapshot-tasks/:sessionId", controller.GetSnapshotTask)
 	router.DELETE("/snapshots", controller.DeleteSnapshots)
 	return router, db
 }
@@ -608,11 +610,11 @@ func TestListSnapshotsFiltersByPlatformChannelAndSession(t *testing.T) {
 // 关键词搜索**必须在这一层**（分页在这一层）：若改由前端在页内过滤，
 // 「搜不到」的两种成因（真的没有 / 在第 7 页）会长得一模一样，界面无从分辨。
 //
-// 1. 名称能搜到 —— 这是它存在的理由。原来的界面只有两个 20 位编码输入框，
-//    不知道编码的人一步也走不了。
-// 2. 通配符被转义 —— 不转义的话搜 `100%` 会匹配到所有行，界面表现是
-//    "搜一个具体编码却出来一堆不相干的图"，比不过滤更难排查。
-// 3. 编码片段能搜到 —— 用户手上往往只有编码的后几位。
+//  1. 名称能搜到 —— 这是它存在的理由。原来的界面只有两个 20 位编码输入框，
+//     不知道编码的人一步也走不了。
+//  2. 通配符被转义 —— 不转义的话搜 `100%` 会匹配到所有行，界面表现是
+//     "搜一个具体编码却出来一堆不相干的图"，比不过滤更难排查。
+//  3. 编码片段能搜到 —— 用户手上往往只有编码的后几位。
 func TestListSnapshotsKeywordMatchesNamesAndEscapesWildcards(t *testing.T) {
 	router, db := snapshotLibraryFixture(t)
 	const deviceA, channelA = "37010301021320000711", "37010301021320000712"
@@ -779,7 +781,10 @@ func TestListSnapshotsKeepsAttributionWhenChannelOrDeviceWasRecreated(t *testing
 		pk := channelPrimaryKey(t, db, channelCode)
 		base := time.Date(2026, 10, 20, 20, 54, 33, 0, time.UTC)
 		seedSnapshotImage(t, db, channelCode, "renamed.jpg", base, gbmodels.SnapshotSourceDevice,
-			func(row *gbmodels.GbChannelSnapshot) { row.ChannelID = pk; row.DeviceID = devicePrimaryKey(t, db, deviceCode) })
+			func(row *gbmodels.GbChannelSnapshot) {
+				row.ChannelID = pk
+				row.DeviceID = devicePrimaryKey(t, db, deviceCode)
+			})
 		// 编码换了（抓拍行里记的还是旧编码）—— 只能靠抓拍时记下的平台主键兜住。
 		require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", pk).
 			Update("channel_id", "37010301021320004099").Error)
@@ -798,7 +803,10 @@ func TestListSnapshotsKeepsAttributionWhenChannelOrDeviceWasRecreated(t *testing
 		pk := channelPrimaryKey(t, db, channelCode)
 		base := time.Date(2026, 10, 20, 20, 54, 34, 0, time.UTC)
 		seedSnapshotImage(t, db, channelCode, "deleted.jpg", base, gbmodels.SnapshotSourceDevice,
-			func(row *gbmodels.GbChannelSnapshot) { row.ChannelID = pk; row.DeviceID = devicePrimaryKey(t, db, deviceCode) })
+			func(row *gbmodels.GbChannelSnapshot) {
+				row.ChannelID = pk
+				row.DeviceID = devicePrimaryKey(t, db, deviceCode)
+			})
 		// 删设备（软删）+ 删通道（`gb_channel.deleted_at` 是普通时间列，用 Update 置位）。
 		// ⛔ 现场就是这么操作的：设备管理里删掉、重新注册，历史图还在库里。
 		require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", pk).
@@ -935,4 +943,34 @@ func TestListSnapshotsHidesOtherDepartmentsImages(t *testing.T) {
 	require.Len(t, list, 1)
 	require.Equal(t, float64(mine), list[0]["id"])
 	require.Equal(t, ownChannel, list[0]["channelCode"])
+}
+
+func TestSnapshotTasksVisibleScope(t *testing.T) {
+	router, db := snapshotLibraryFixture(t, withClaims(7))
+	seedDeptScopedUser(t, db, 7, 10)
+	require.NoError(t, db.Exec("CREATE TABLE sys_openapi_client (id INTEGER PRIMARY KEY,name TEXT)").Error)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbPTZOperation{}))
+	for i, dept := range []uint{10, 20} {
+		dev, ch := fmt.Sprintf("3701030102132000051%d", i), fmt.Sprintf("3701030102132000061%d", i)
+		seedSnapshotChannel(t, db, dev, ch, dept)
+		s := devicecapture.NewRegistry(t.TempDir()).Create(devicecapture.CreateRequest{DeviceCode: dev, ChannelCode: ch, SnapNum: 1, Interval: 1})
+		task := devicecapture.NewTask(s, devicePrimaryKey(t, db, dev), channelPrimaryKey(t, db, ch), 7, 0)
+		task.SessionID = fmt.Sprintf("task-%d", i)
+		task.State = devicecapture.StatePartial
+		task.Error = "缺少通知"
+		require.NoError(t, db.Create(&task).Error)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec
+	}
+	w := get("/snapshot-tasks?source=console&state=partial&keyword=task-")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "task-0")
+	require.NotContains(t, w.Body.String(), "task-1")
+	require.NotContains(t, w.Body.String(), "tokenDigest")
+	require.Contains(t, get("/snapshot-tasks/task-0").Body.String(), "缺少通知")
+	require.Equal(t, 404, get("/snapshot-tasks/task-1").Code)
+	require.NotContains(t, get("/snapshot-tasks?source=openapi").Body.String(), "task-0")
 }

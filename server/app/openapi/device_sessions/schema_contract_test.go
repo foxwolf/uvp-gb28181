@@ -1,12 +1,15 @@
 package devicesessions
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestCaptureSessionSchemaIsPresentInMigrationsAndFreshBaselines(t *testing.T) {
@@ -60,5 +63,19 @@ func TestCaptureSessionSchemaIsPresentInMigrationsAndFreshBaselines(t *testing.T
 	manifest, err := os.ReadFile(filepath.Join(serverRoot, "resource/database/sqlitebaseline/manifest.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(manifest), `"version": "sqlite-baseline-20261205-r1"`)
-	require.Contains(t, string(manifest), `"tables": 119`)
+	// The baseline count excludes embedded upgrades. Verify the manifest against
+	// the actual install SQL instead of pinning an unrelated historical count.
+	var meta struct {
+		Tables int `json:"tables"`
+	}
+	require.NoError(t, json.Unmarshal(manifest, &meta))
+	baseline, err := os.ReadFile(filepath.Join(serverRoot, "resource/database/sqlitebaseline/baseline.sql"))
+	require.NoError(t, err)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(baseline)).Error)
+	var count int
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&count).Error)
+	require.Equal(t, meta.Tables, count)
+	require.True(t, db.Migrator().HasTable(&CaptureSessionRecord{}))
 }

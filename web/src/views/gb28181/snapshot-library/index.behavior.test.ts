@@ -4,7 +4,12 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const gbApi = vi.hoisted(() => ({ listSnapshotLibrary: vi.fn(), deleteSnapshots: vi.fn() }));
+const gbApi = vi.hoisted(() => ({
+  listSnapshotLibrary: vi.fn(),
+  listSnapshotTasks: vi.fn(),
+  getSnapshotTask: vi.fn(),
+  deleteSnapshots: vi.fn()
+}));
 
 // ⛔ 源码断言需要真实文件内容：勾选框"外层不能包 label"这类不变量
 // 靠渲染结果测不出来（桩渲染不出浏览器对 label 的默认激活行为）。
@@ -23,6 +28,8 @@ const currentRoute = reactive({ query: {} as Record<string, unknown> });
 vi.mock("@/api/gb28181", async importOriginal => ({
   ...(await importOriginal<typeof import("@/api/gb28181")>()),
   listSnapshotLibrary: gbApi.listSnapshotLibrary,
+  listSnapshotTasks: gbApi.listSnapshotTasks,
+  getSnapshotTask: gbApi.getSnapshotTask,
   deleteSnapshots: gbApi.deleteSnapshots
 }));
 vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => ({ account }) }));
@@ -76,6 +83,11 @@ function listResult(rows = [row(1), row(2), row(3)], total = rows.length) {
  * 而测试会照着错误的名字断言，全绿什么也没测到。
  */
 const stubs = {
+  "a-table": {
+    props: ["data"],
+    template:
+      "<div><section v-for='record in data' :key='record.sessionId'><slot name='state' :record='record' /><slot name='actions' :record='record' /></section></div>"
+  },
   "s-layout-search": {
     template: "<section><slot name='fields' /><slot name='actions' /></section>"
   },
@@ -179,6 +191,8 @@ describe("snapshot library page", () => {
   beforeEach(() => {
     account.permissions = ["gb28181:snapshot:view", "gb28181:snapshot:download", "gb28181:snapshot:delete"];
     gbApi.listSnapshotLibrary.mockReset();
+    gbApi.getSnapshotTask.mockReset();
+    gbApi.listSnapshotTasks.mockReset();
     replace.mockClear();
     replace.mockResolvedValue(undefined);
     modal.confirm.mockReset();
@@ -201,6 +215,45 @@ describe("snapshot library page", () => {
   function preflightResponse(payload: unknown, ok = true, status = 200) {
     return { ok, status, json: async () => payload } as unknown as Response;
   }
+
+  it("从通道进入任务页，查看部分成功原因并跳到同一批图片", async () => {
+    const task = {
+      ...row(1),
+      sessionId: "task-42",
+      source: "openapi",
+      state: "partial",
+      error: "设备仅回传部分图片",
+      receivedCount: 1,
+      snapNum: 2,
+      notifiedCount: 1,
+      interval: 2,
+      actorName: "测试客户端"
+    };
+    currentRoute.query = { tab: "tasks", channelCode: task.channelCode, deviceCode: task.deviceCode };
+    gbApi.listSnapshotTasks.mockResolvedValue({ code: 0, data: { list: [task], total: 1 } });
+    gbApi.getSnapshotTask.mockResolvedValue({ code: 0, data: task });
+    gbApi.listSnapshotLibrary.mockResolvedValue(listResult([row(1)]));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(gbApi.listSnapshotTasks).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 10,
+      channelCode: task.channelCode,
+      deviceCode: task.deviceCode
+    });
+    expect(gbApi.listSnapshotLibrary).not.toHaveBeenCalled();
+    const table = wrapper.get('[data-testid="snapshot-task-list"]');
+    expect(table.text()).toContain("部分成功");
+    await table.get("a").trigger("click");
+    await flushPromises();
+    expect(gbApi.getSnapshotTask).toHaveBeenCalledWith(task.sessionId);
+    expect(wrapper.get('[data-testid="task-error"]').text()).toContain(task.error);
+    expect(wrapper.text()).toContain(task.actorName);
+    expect(gbApi.listSnapshotLibrary).toHaveBeenCalledWith({ sessionId: task.sessionId, page: 1, pageSize: 10 });
+    await wrapper.get('[data-testid="task-open-images"]').trigger("click");
+    expect(replace).toHaveBeenCalledWith({ query: { sessionId: task.sessionId } });
+    wrapper.unmount();
+  });
 
   it("leaves one search box and drops the quick-range and code-filter affordances", async () => {
     // ⛔ 老板 2026-10-06：去掉「快捷时间」与「按编码精确查询」。

@@ -202,6 +202,7 @@ func diagnosisSinkForServer(server sipRuntimeServer) diagnosis.DiagnosticSink {
 var playbackService *gbplayback.Service
 var playbackRegistry *gbplayback.Registry
 var deviceCaptureRegistry *devicecapture.Registry
+var captureSweepCancel context.CancelFunc
 
 func SetPlaybackService(service *gbplayback.Service, snapshots gbcontrollers.PlaybackSnapshotResolver) {
 	playbackService = service
@@ -1154,9 +1155,27 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 		}
 		gbroutes.SetDeviceMgmtFirmwareUpgradeService(firmwareUpgradeService)
 		captureRoot := deviceCaptureBaseDir()
-		deviceCaptureRegistry = devicecapture.NewRegistry(captureRoot)
+		deviceCaptureRegistry = devicecapture.NewPersistentRegistry(captureRoot, deviceDB)
 		gbroutes.SetDeviceMgmtCaptureRuntime(deviceCaptureRegistry)
 		srv.SetSnapshotSink(deviceCaptureRegistry)
+		sweepCtx, stopSweep := context.WithCancel(context.Background())
+		captureSweepCancel = stopSweep
+		if !sipGenerationBackground.Go(func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-sweepCtx.Done():
+					return
+				case now := <-ticker.C:
+					if err := devicecapture.RefreshTasks(deviceDB.WithContext(sweepCtx), now); err != nil && sweepCtx.Err() == nil {
+						app.ZapLog.Warn("抓拍任务状态更新失败", zap.Error(err))
+					}
+				}
+			}
+		}) {
+			stopSweep()
+		}
 		ptzScheduler.Start(context.Background())
 		subscriptionService = subscribe.NewService(app.DB(), u, time.Now)
 		gbroutes.SetDeviceMgmtSubscriptionManager(subscriptionService)

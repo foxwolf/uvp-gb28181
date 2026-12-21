@@ -1043,6 +1043,8 @@ func RegisterRoutes(protected *gin.RouterGroup) {
 			// 不是一条 —— gin 允许两者共存(GET 同方法不同深度),但少注册一条的表现是
 			// "页面打得开、列表永远空"(404 被前端当成空数组),而不是报错。
 			dmgmt.GET(gbmodels.SnapshotListRoutePath, deviceMgmtController.ListSnapshots)
+			dmgmt.GET("/snapshot-tasks", deviceMgmtController.ListSnapshotTasks)
+			dmgmt.GET("/snapshot-tasks/:sessionId", deviceMgmtController.GetSnapshotTask)
 			// 图像库**批量下载**：把选中的图打成**一个 zip** 流式返回（老板 2026-11-04 要求）。
 			// ⛔ 为什么不是前端逐张下载：浏览器会把连续多次 `<a download>` 当弹窗批量拦截，
 			//    表现是"提示下了 20 张、目录里只有 8 个"；也不能让前端 fetch 每张再拼包

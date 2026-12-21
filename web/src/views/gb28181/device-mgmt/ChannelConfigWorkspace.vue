@@ -32,6 +32,8 @@ const props = defineProps<{
   canApply: boolean;
   canControl: boolean;
   canSnapshot: boolean;
+  canViewLibrary?: boolean;
+  channelCode?: string;
   canFormat: boolean;
 }>();
 
@@ -246,6 +248,9 @@ defineExpose({ beforeLeave, dirtyCount, busy });
           :channel-options="channelOptions"
           :show-picker="false"
           :can-snapshot="canSnapshot"
+          :can-view-library="canViewLibrary"
+          :device-code="deviceCode"
+          :channel-code="channelCode"
           @version-unsupported="snapshotRejected = true"
         />
         <DeviceControlPanel

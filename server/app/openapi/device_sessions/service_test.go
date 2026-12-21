@@ -58,8 +58,10 @@ func newCaptureTestService(t *testing.T) (*Service, *captureCommandStub, *device
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbChannelSnapshot{},
-		&CaptureSessionRecord{},
+		&CaptureSessionRecord{}, &devicecapture.Task{}, &gbmodels.GbPTZOperation{},
 	))
+	require.NoError(t, db.Exec("ALTER TABLE gb_device ADD COLUMN access_epoch INTEGER NOT NULL DEFAULT 7").Error)
+	require.NoError(t, db.Exec("ALTER TABLE gb_device ADD COLUMN cleanup_completed_epoch INTEGER NOT NULL DEFAULT 7").Error)
 	require.NoError(t, db.Exec("CREATE TABLE sys_department (id integer primary key, parent_id integer, status integer, deleted_at datetime)").Error)
 	require.NoError(t, db.Exec("INSERT INTO sys_department (id, status) VALUES (10, 1)").Error)
 	require.NoError(t, db.Create(&gbmodels.GbDevice{
@@ -101,6 +103,7 @@ func TestCreateCaptureUsesNamespacedClientOwnerAndDeviceIdempotency(t *testing.T
 	require.Equal(t, "waiting", created.State)
 	require.NotEmpty(t, created.SessionID)
 	require.Len(t, commands.commands, 1)
+	require.Equal(t, int64(7), commands.targets[0].DeviceEpoch)
 	require.Equal(t, 1, commands.commands[0].MaxAttempts, "snapshot configuration is non-idempotent at device level")
 	require.True(t, commands.commands[0].ResponseRequired)
 	require.NotContains(t, commands.commands[0].IdempotencyKey, "capture-1", "raw client idempotency material must not leak into protocol operation keys")
@@ -125,6 +128,46 @@ func TestCreateCaptureUsesNamespacedClientOwnerAndDeviceIdempotency(t *testing.T
 	require.Equal(t, "OK", read.CommandResult)
 	require.Equal(t, &confirmed, read.CommandResponseAt)
 	require.Equal(t, &confirmed, read.CommandCompletedAt)
+}
+
+func TestCaptureRefusesInvalidDeviceEpochBeforeDispatch(t *testing.T) {
+	for _, epochs := range [][2]int{{0, 0}, {8, 7}} {
+		service, commands, _, db, _ := newCaptureTestService(t)
+		require.NoError(t, db.Exec("UPDATE gb_device SET access_epoch = ?, cleanup_completed_epoch = ?", epochs[0], epochs[1]).Error)
+		_, err := service.CreateCapture(context.Background(), CaptureRequest{
+			ClientID: 91, Scope: captureScope(), DeviceID: captureTestDevice, ChannelID: captureTestChannel,
+			IdempotencyKey: "invalid-epoch", SnapNum: 1, Interval: 1,
+		})
+		require.ErrorIs(t, err, ErrNotFound)
+		require.Empty(t, commands.commands)
+	}
+}
+
+func TestCaptureRejectedCommandDoesNotStayWaiting(t *testing.T) {
+	service, commands, registry, db, root := newCaptureTestService(t)
+	ctx := context.Background()
+	created, err := service.CreateCapture(ctx, CaptureRequest{
+		ClientID: 91, Scope: captureScope(), DeviceID: captureTestDevice, ChannelID: captureTestChannel,
+		IdempotencyKey: "rejected", SnapNum: 1, Interval: 1,
+	})
+	require.NoError(t, err)
+	op := commands.byID[created.OperationID]
+	op.Status = gbmodels.PTZOperationRejected
+	commands.byID[created.OperationID] = op
+	view, err := service.GetCapture(ctx, 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "rejected", view.CommandStatus)
+	require.Equal(t, CaptureStateFailed, view.State)
+
+	session, ok := registry.GetForOwner(created.registrySessionID, "openapi-client:91")
+	require.True(t, ok)
+	_, err = registry.Upload(session.UploadToken, "late.jpg", "image/jpeg", bytes.NewReader([]byte{0xff, 0xd8, 0xff, 0xd9}))
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&gbmodels.GbChannelSnapshot{SessionID: &session.ID, DeviceID: registrySessionDeviceID(t, db), ChannelID: registrySessionChannelID(t, db), ChannelCode: captureTestChannel, Source: gbmodels.SnapshotSourceDevice, FileName: "late.jpg"}).Error)
+	require.NoError(t, devicecapture.NewPersistentRegistry(root, db).RecordImage(db, session.ID))
+	view, err = service.GetCapture(ctx, 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "receiving", view.State)
 }
 
 func TestCaptureSessionAndImageAccessAreClientAndDepartmentScoped(t *testing.T) {
@@ -152,6 +195,7 @@ func TestCaptureSessionAndImageAccessAreClientAndDepartmentScoped(t *testing.T) 
 		CreatedAt: file.ReceivedAt, UpdatedAt: file.ReceivedAt,
 	}
 	require.NoError(t, db.Create(&snapshot).Error)
+	require.NoError(t, devicecapture.NewPersistentRegistry(root, db).RecordImage(db, created.SessionID))
 
 	content, err := service.ReadImage(context.Background(), 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID, file.Name)
 	require.NoError(t, err)
@@ -159,7 +203,7 @@ func TestCaptureSessionAndImageAccessAreClientAndDepartmentScoped(t *testing.T) 
 	service.captures = devicecapture.NewRegistry(root)
 	view, err := service.GetCapture(context.Background(), 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID)
 	require.NoError(t, err)
-	require.Equal(t, CaptureStateUnknown, view.State, "a process restart loses transient device-session state")
+	require.Equal(t, "receiving", view.State, "durable progress survives registry restart")
 	content, err = service.ReadImage(context.Background(), 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID, file.Name)
 	require.NoError(t, err, "persisted image access should survive transient registry expiry")
 	require.Equal(t, jpg, content.Bytes)
@@ -247,4 +291,44 @@ func registrySessionChannelID(t *testing.T, db *gorm.DB) uint {
 	var channel gbmodels.GbChannel
 	require.NoError(t, db.Where("channel_id = ?", captureTestChannel).First(&channel).Error)
 	return channel.ID
+}
+
+func TestCaptureTasksOfflineAndLegacyLookup(t *testing.T) {
+	service, _, _, db, _ := newCaptureTestService(t)
+	ctx := context.Background()
+	req := CaptureRequest{ClientID: 91, Scope: captureScope(), DeviceID: captureTestDevice, ChannelID: captureTestChannel, IdempotencyKey: "tasks", SnapNum: 1, Interval: 1}
+	created, err := service.CreateCapture(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, created.SessionID, created.registrySessionID)
+	require.NoError(t, db.Exec("UPDATE gb_device SET status = 0").Error)
+	require.NoError(t, db.Exec("UPDATE gb_channel SET status = 0").Error)
+	view, err := service.GetCapture(ctx, 91, captureScope(), "", "", created.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, created.SessionID, view.SessionID)
+	_, err = service.GetCapture(ctx, 92, captureScope(), "", "", created.SessionID)
+	require.ErrorIs(t, err, ErrNotFound)
+	page, err := service.ListCaptures(ctx, 91, captureScope(), CaptureFilter{State: "waiting", DeviceID: captureTestDevice, PageSize: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, page.Total)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, created.SessionID, page.Items[0].SessionID)
+	page, err = service.ListCaptures(ctx, 92, captureScope(), CaptureFilter{})
+	require.NoError(t, err)
+	require.Zero(t, page.Total)
+	legacy := uuid.NewString()
+	require.NoError(t, db.Exec("UPDATE sys_openapi_device_capture_session SET registry_session_id=?", legacy).Error)
+	require.NoError(t, db.Exec("UPDATE gb_snapshot_task SET registry_session_id=?,state='unknown'", legacy).Error)
+	require.NoError(t, db.Create(&gbmodels.GbChannelSnapshot{SessionID: &legacy, DeviceID: registrySessionDeviceID(t, db), ChannelID: registrySessionChannelID(t, db), ChannelCode: captureTestChannel, Source: "device", FileName: "old.jpg"}).Error)
+	lib, err := service.ListLibrary(ctx, captureScope(), captureTestDevice, captureTestChannel, LibraryListOptions{SessionID: created.SessionID, ClientID: 91})
+	require.NoError(t, err)
+	require.Len(t, lib.Items, 1)
+	require.Equal(t, created.SessionID, lib.Items[0].SessionID)
+	byID, err := service.ListLibrary(ctx, captureScope(), "", "", LibraryListOptions{SessionID: created.SessionID, ClientID: 91})
+	require.NoError(t, err)
+	require.Equal(t, lib, byID)
+	_, err = service.ListLibrary(ctx, captureScope(), captureTestDevice, captureTestChannel, LibraryListOptions{SessionID: created.SessionID, ClientID: 92})
+	require.ErrorIs(t, err, ErrNotFound)
+	view, err = service.GetCapture(ctx, 91, captureScope(), captureTestDevice, captureTestChannel, created.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "unknown", view.State)
 }

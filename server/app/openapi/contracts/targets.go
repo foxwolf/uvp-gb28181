@@ -82,9 +82,8 @@ var targetParameters = map[string][]string{
 	"device:download-read":                {"deviceId", "channelId", "sessionId"},
 	"device:download-cancel":              {"deviceId", "channelId", "sessionId"},
 	"channel:snapshot:create":             {"deviceId", "channelId"},
-	"channel:snapshot:read":               {"deviceId", "channelId", "sessionId"},
+	"channel:snapshot:read":               {"sessionId"},
 	"channel:snapshot:image:read":         {"deviceId", "channelId", "sessionId", "fileName"},
-	"channel:snapshot:library:read":       {"deviceId", "channelId"},
 	"channel:snapshot:library:delete":     {"deviceId", "channelId"},
 	"channel:snapshot:library:image:read": {"deviceId", "channelId", "snapshotId"},
 }

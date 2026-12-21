@@ -60,6 +60,19 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 		status := c.Writer.Status()
 		duration := time.Since(started)
 		fields = []zap.Field{zap.String("event", "http.access"), zap.String("method", method), zap.String("route", route), zap.Int("http_status", status), zap.Float64("duration_ms", float64(duration)/float64(time.Millisecond)), zap.Int("response_bytes", size)}
+		if route == "<unmatched>" {
+			fields = append(fields, zap.String("unmatched_path_shape", safeUnmatchedPathShape(c.Request.URL.Path)))
+		}
+		if reason, ok := c.Get("access_reason_code"); ok {
+			if value, valid := reason.(string); valid && validLogToken(value, 64) {
+				fields = append(fields, zap.String("reason_code", value))
+			}
+		}
+		if taskID, ok := c.Get("access_task_id"); ok {
+			if value, valid := taskID.(string); valid && validLogToken(value, 128) {
+				fields = append(fields, zap.String("task_id", value))
+			}
+		}
 		businessFailed := false
 		if result, ok := response.BusinessResult(c); ok {
 			code := zap.Int("business_code", result.Code)
@@ -93,6 +106,16 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 			access.Info("HTTP request completed", fields...)
 			return
 		}
+		if isFileTransferResponse(c.Writer) && status < http.StatusBadRequest {
+			fields = append(fields,
+				zap.String("reason_code", "file_transfer_completed"),
+				zap.Int("transfer_bytes", size),
+				zap.Float64("transfer_rate_bytes_per_sec", float64(size)/max(duration.Seconds(), 0.001)),
+				zap.Bool("range_requested", c.GetHeader("Range") != ""),
+			)
+			access.Info("HTTP request completed", fields...)
+			return
+		}
 		switch {
 		case status >= http.StatusInternalServerError:
 			access.Error("HTTP request completed", fields...)
@@ -105,6 +128,39 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 			return
 		}
 	}
+}
+
+func isFileTransferResponse(w gin.ResponseWriter) bool {
+	return w.Header().Get("Content-Disposition") != ""
+}
+
+func validLogToken(value string, max int) bool {
+	if value == "" || len(value) > max {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' && char != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func safeUnmatchedPathShape(path string) string {
+	known := map[string]struct{}{
+		"api": {}, "v1": {}, "v2": {}, "gb28181": {}, "devices": {}, "channels": {},
+		"recordings": {}, "downloads": {}, "content": {}, "status": {}, "health": {}, "openapi": {},
+	}
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	if len(segments) == 1 && segments[0] == "" {
+		return "/"
+	}
+	for index, segment := range segments {
+		if _, ok := known[strings.ToLower(segment)]; !ok {
+			segments[index] = ":segment"
+		}
+	}
+	return "/" + strings.Join(segments, "/")
 }
 
 // isEventStreamResponse 判断这次响应是不是 SSE。

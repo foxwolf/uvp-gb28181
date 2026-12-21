@@ -73,6 +73,9 @@ function mountPanelWithRouter(props: Record<string, unknown> = {}, libraryRoute 
       channelId: CHANNEL_ID,
       channelOptions: [option(CHANNEL_ID)],
       canSnapshot: true,
+      canViewLibrary: true,
+      channelCode: "37010301021320000312",
+      deviceCode: "37010301021320000311",
       ...props
     },
     global: { plugins: [router] }
@@ -153,6 +156,45 @@ describe("SnapshotConfigPanel", () => {
     await vi.advanceTimersByTimeAsync(8000);
     await flushPromises();
     expect(api.getDeviceSnapshotSession).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["partial", "部分成功"],
+    ["timeout", "超时"],
+    ["unknown", "状态未知"]
+  ])("任务进入 %s 后停止轮询并允许再发", async (state, text) => {
+    vi.useFakeTimers();
+    api.createDeviceSnapshotSession.mockResolvedValue({ code: 0, data: session({ state: "waiting" }) });
+    api.getDeviceSnapshotSession
+      .mockResolvedValueOnce({ code: 0, data: session({ state: "waiting", receivedCount: 0 }) })
+      .mockResolvedValue({ code: 0, data: session({ state, error: "缺少完成通知" }) });
+    const wrapper = mountPanel();
+    await wrapper.get("[data-testid='snapshot-submit']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='snapshot-task-id']").text()).toContain("snap-1");
+    expect(wrapper.get("[data-testid='snapshot-status']").text()).toContain("等待");
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(api.getDeviceSnapshotSession).toHaveBeenCalledTimes(2);
+    expect(wrapper.get("[data-testid='snapshot-status']").text()).toContain(text);
+    expect(wrapper.text()).toContain("缺少完成通知");
+    expect(wrapper.get("[data-testid='snapshot-submit']").attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("从离线通道也能按设备和通道打开历史任务，无查看权时隐藏入口", async () => {
+    const { wrapper, push } = mountPanelWithRouter({ channelOptions: [option(CHANNEL_ID, false)] });
+    await wrapper.get("[data-testid='snapshot-history']").trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      path: SNAPSHOT_LIBRARY_PATH,
+      query: {
+        tab: "tasks",
+        channelCode: "37010301021320000312",
+        deviceCode: "37010301021320000311"
+      }
+    });
+    await wrapper.setProps({ canViewLibrary: false });
+    expect(wrapper.find("[data-testid='snapshot-history']").exists()).toBe(false);
     wrapper.unmount();
   });
 

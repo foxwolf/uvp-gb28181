@@ -745,16 +745,19 @@ func (m *cascadeEventSubscriptions) resolveSource(ctx context.Context, p model.G
 }
 
 type cascadePTZNotifyXML struct {
-	XMLName  xml.Name `xml:"Notify"`
-	CmdType  string   `xml:"CmdType"`
-	SN       int      `xml:"SN"`
-	DeviceID string   `xml:"DeviceID"`
-	Time     string   `xml:"Time,omitempty"`
-	Pan      *float64 `xml:"Pan,omitempty"`
-	Tilt     *float64 `xml:"Tilt,omitempty"`
-	Zoom     *float64 `xml:"Zoom,omitempty"`
-	Focus    *float64 `xml:"Focus,omitempty"`
-	Iris     *float64 `xml:"Iris,omitempty"`
+	XMLName              xml.Name `xml:"Notify"`
+	CmdType              string   `xml:"CmdType"`
+	SN                   int      `xml:"SN"`
+	DeviceID             string   `xml:"DeviceID"`
+	Time                 string   `xml:"Time,omitempty"`
+	Pan                  *float64 `xml:"Pan,omitempty"`
+	Tilt                 *float64 `xml:"Tilt,omitempty"`
+	Zoom                 *float64 `xml:"Zoom,omitempty"`
+	Focus                *float64 `xml:"Focus,omitempty"`
+	Iris                 *float64 `xml:"Iris,omitempty"`
+	HorizontalFieldAngle string   `xml:"HorizontalFieldAngle,omitempty"`
+	VerticalFieldAngle   string   `xml:"VerticalFieldAngle,omitempty"`
+	MaxViewDistance      string   `xml:"MaxViewDistance,omitempty"`
 }
 
 type cascadeAlarmNotifyXML struct {
@@ -789,11 +792,17 @@ func buildCascadeEventBody(profile protocol.Profile, kind cascadeEventSubscripti
 		if !ok {
 			return nil, fmt.Errorf("invalid PTZ notification")
 		}
-		cmdType := position.CmdType
-		if profile.SupportsPrecisePTZ() {
-			cmdType = manscdp.CmdPTZPosition
+		output := cascadePTZNotifyXML{
+			CmdType: position.CmdType, SN: sn, DeviceID: target, Time: position.Time,
+			Pan: position.Pan, Tilt: position.Tilt, Zoom: position.Zoom, Focus: position.Focus, Iris: position.Iris,
 		}
-		return manscdp.MarshalProfiledXML(profile, cascadePTZNotifyXML{CmdType: cmdType, SN: sn, DeviceID: target, Time: position.Time, Pan: position.Pan, Tilt: position.Tilt, Zoom: position.Zoom, Focus: position.Focus, Iris: position.Iris})
+		if profile.SupportsPrecisePTZ() {
+			output.CmdType = manscdp.CmdPTZPosition
+			output.HorizontalFieldAngle = position.HorizontalFieldAngle
+			output.VerticalFieldAngle = position.VerticalFieldAngle
+			output.MaxViewDistance = position.MaxViewDistance
+		}
+		return manscdp.MarshalProfiledXML(profile, output)
 	case cascadeEventAlarm:
 		alarm, ok := notify.(*manscdp.AlarmNotify)
 		if !ok {

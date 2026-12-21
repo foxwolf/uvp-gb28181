@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	CaptureListScope        = "channel:snapshot:list"
+	CaptureListAdapterKey   = "device.capture.list.v1"
 	CaptureCreateScope      = "channel:snapshot:create"
 	CaptureReadScope        = "channel:snapshot:read"
 	CaptureImageReadScope   = "channel:snapshot:image:read"
@@ -44,9 +46,11 @@ const (
 	libraryList
 	libraryImageRead
 	libraryDelete
+	captureList
 )
 
 type DeviceSessionService interface {
+	ListCaptures(context.Context, int64, resource.DepartmentScope, devicesessions.CaptureFilter) (devicesessions.CapturePage, error)
 	CreateCapture(context.Context, devicesessions.CaptureRequest) (devicesessions.CaptureSession, error)
 	GetCapture(context.Context, int64, resource.DepartmentScope, string, string, string) (devicesessions.CaptureSession, error)
 	ReadImage(context.Context, int64, resource.DepartmentScope, string, string, string, string) (devicesessions.ImageContent, error)
@@ -74,27 +78,33 @@ func newDeviceSessionAdapters(service DeviceSessionService) []*deviceSessionAdap
 		&deviceSessionAdapter{key: LibraryReadAdapterKey, scope: LibraryReadScope, method: "GET", operation: libraryList, service: service},
 		&deviceSessionAdapter{key: LibraryImageAdapterKey, scope: LibraryImageReadScope, method: "GET", operation: libraryImageRead, service: service},
 		&deviceSessionAdapter{key: LibraryDeleteAdapterKey, scope: LibraryDeleteScope, method: "POST", operation: libraryDelete, service: service},
+		{key: CaptureListAdapterKey, scope: CaptureListScope, method: "GET", operation: captureList, service: service},
 	}
 }
 
-// NewDeviceSessionCaptureAdapterRegistrations 只注册需要"下发命令 + 设备回传"的三条抓图能力。
+// NewDeviceSessionCaptureAdapterRegistrations 注册抓图任务、列表和图片能力。
 //
 // ⛔ 它依赖 SIP 收图注册表**和**管理员配置的设备可达上传基址 —— 缺任一条，
 // 抓图下发了也收不回图，因此调用方应当在依赖不全时整组跳过而不是让它运行期 503。
 func NewDeviceSessionCaptureAdapterRegistrations(service DeviceSessionService) []catalogruntime.AdapterRegistration {
-	return deviceSessionRegistrations(newDeviceSessionAdapters(service)[0:3])
+	return deviceSessionRegistrations(service, false)
 }
 
 // NewDeviceSessionLibraryAdapterRegistrations 只注册图像库的读与删。
 //
 // 图像库只依赖库行和磁盘目录，设备离线或设备入口不可用时仍可读取历史图片。
 func NewDeviceSessionLibraryAdapterRegistrations(service DeviceSessionService) []catalogruntime.AdapterRegistration {
-	return deviceSessionRegistrations(newDeviceSessionAdapters(service)[3:6])
+	return deviceSessionRegistrations(service, true)
 }
 
-func deviceSessionRegistrations(adapters []*deviceSessionAdapter) []catalogruntime.AdapterRegistration {
+func deviceSessionRegistrations(service DeviceSessionService, library bool) []catalogruntime.AdapterRegistration {
+	adapters := newDeviceSessionAdapters(service)
 	registrations := make([]catalogruntime.AdapterRegistration, 0, len(adapters))
 	for _, adapter := range adapters {
+		isLibrary := adapter.operation == libraryList || adapter.operation == libraryImageRead || adapter.operation == libraryDelete
+		if isLibrary != library {
+			continue
+		}
 		registrations = append(registrations, catalogruntime.AdapterRegistration{
 			Key: adapter.Key(), ContractVersion: ResourceAdapterContractVersion, Adapter: adapter,
 		})
@@ -126,7 +136,23 @@ func (adapter *deviceSessionAdapter) Execute(ctx context.Context, invocation cat
 		return nil, ErrInvalidRequest
 	}
 	deviceID, channelID := invocation.Params["deviceId"], invocation.Params["channelId"]
-	if !validPathID(deviceID) || !validPathID(channelID) {
+	if adapter.operation == captureList {
+		if len(invocation.Body) != 0 {
+			return nil, ErrInvalidRequest
+		}
+		options, err := decodeLibraryOptions(invocation.Query)
+		if err != nil {
+			return nil, err
+		}
+		page, err := adapter.service.ListCaptures(ctx, request.ClientID, request.ResourceScope, devicesessions.CaptureFilter{
+			DeviceID: invocation.Query["deviceId"], ChannelID: invocation.Query["channelId"], State: invocation.Query["state"], Page: options.Page, PageSize: options.PageSize, From: options.From, To: options.To})
+		return page, normalizeDeviceSessionError(err)
+	}
+	allowSessionOnly := adapter.operation == captureRead || adapter.operation == libraryList && invocation.Query["sessionId"] != ""
+	if (adapter.operation == captureRead || adapter.operation == libraryList) && deviceID == "" && channelID == "" {
+		deviceID, channelID = invocation.Query["deviceId"], invocation.Query["channelId"]
+	}
+	if !(allowSessionOnly && deviceID == "" && channelID == "") && (!validPathID(deviceID) || !validPathID(channelID)) {
 		return nil, ErrInvalidRequest
 	}
 	switch adapter.operation {
@@ -142,7 +168,12 @@ func (adapter *deviceSessionAdapter) Execute(ctx context.Context, invocation cat
 		})
 		return data, normalizeDeviceSessionError(err)
 	case captureRead:
-		if len(invocation.Body) != 0 || len(invocation.Query) != 0 {
+		for key := range invocation.Query {
+			if key != "deviceId" && key != "channelId" {
+				return nil, ErrInvalidRequest
+			}
+		}
+		if len(invocation.Body) != 0 {
 			return nil, ErrInvalidRequest
 		}
 		sessionID := invocation.Params["sessionId"]
@@ -171,8 +202,7 @@ func (adapter *deviceSessionAdapter) Execute(ctx context.Context, invocation cat
 	}
 }
 
-// 图像库三条与抓图三条共用同一个适配器类型，但**不共用任何一条请求语义**：
-// 抓图按会话说话（sessionId / fileName），图像库按通道说话（时间窗 / 图片主键）。
+// 图像库默认按通道授权。按任务筛选时，额外核对发起客户端。
 func (adapter *deviceSessionAdapter) executeLibrary(ctx context.Context, invocation catalogruntime.Invocation, request Request, deviceID, channelID string) (any, error) {
 	switch adapter.operation {
 	case libraryList:
@@ -182,6 +212,10 @@ func (adapter *deviceSessionAdapter) executeLibrary(ctx context.Context, invocat
 		options, err := decodeLibraryOptions(invocation.Query)
 		if err != nil {
 			return nil, err
+		}
+		options.ClientID, options.SessionID = request.ClientID, invocation.Query["sessionId"]
+		if options.SessionID != "" && !validSessionID(options.SessionID) {
+			return nil, ErrInvalidRequest
 		}
 		page, err := adapter.service.ListLibrary(ctx, request.ResourceScope, deviceID, channelID, options)
 		return page, normalizeDeviceSessionError(err)

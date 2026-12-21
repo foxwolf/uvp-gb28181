@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 	"uvplatform.com/uvp-gb28181/app/gb28181/devicecapture"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
@@ -108,6 +109,9 @@ type CaptureSession struct {
 	Images             []CaptureImage `json:"images"`
 	CreatedAt          time.Time      `json:"createdAt"`
 	UpdatedAt          time.Time      `json:"updatedAt"`
+	Error              string         `json:"error"`
+	CompletedAt        *time.Time     `json:"completedAt"`
+	DeadlineAt         *time.Time     `json:"deadlineAt"`
 	registrySessionID  string
 }
 
@@ -176,7 +180,23 @@ func (s *Service) CreateCapture(ctx context.Context, request CaptureRequest) (Ca
 	if target.Profile.Version != protocol.Version2022 {
 		return CaptureSession{}, ErrCapabilityNotSupported
 	}
-	record, created, err := s.reserve(ctx, request, target, channel)
+	// Bind the command to the authorized device and channel before enqueueing.
+	// A zero epoch skips intent creation and the scheduler rejects the command.
+	result := s.db.WithContext(ctx).Clauses(dbresolver.Write).Table("gb_device AS d").
+		Select("d.access_epoch").
+		Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.owner_dept_id = d.owner_dept_id").
+		Where("d.id = ? AND d.device_id = ? AND d.owner_dept_id = ? AND d.deleted_at IS NULL", target.DeviceID, target.DeviceCode, channel.OwnerDeptID).
+		Where("c.id = ? AND c.channel_id = ? AND c.catalog_present = ? AND c.deleted_at IS NULL", channel.ID, channel.ChannelID, true).
+		Where("d.access_epoch > 0 AND d.cleanup_completed_epoch = d.access_epoch").
+		Scan(&target.DeviceEpoch)
+	if result.Error != nil {
+		return CaptureSession{}, ErrUnavailable
+	}
+	if result.RowsAffected != 1 || target.DeviceEpoch <= 0 {
+		return CaptureSession{}, ErrNotFound
+	}
+	var registrySession devicecapture.Session
+	record, created, err := s.reserve(ctx, request, target, channel, &registrySession)
 	if err != nil {
 		return CaptureSession{}, err
 	}
@@ -187,25 +207,15 @@ func (s *Service) CreateCapture(ctx context.Context, request CaptureRequest) (Ca
 		return s.captureView(ctx, record)
 	}
 
-	owner := clientOwner(request.ClientID)
-	registrySession := s.captures.Create(devicecapture.CreateRequest{
-		OwnerID: owner, ChannelID: strconv.FormatUint(uint64(channel.ID), 10),
-		ChannelCode: channel.ChannelID, DeviceCode: target.DeviceCode,
-		SnapNum: request.SnapNum, Interval: request.Interval,
-	})
-	if err := s.updateRecord(ctx, record, map[string]any{
-		"registry_session_id": registrySession.ID,
-		"updated_at":          s.now().UTC(),
-	}); err != nil {
-		s.captures.MarkFailed(registrySession.ID, err)
-		return CaptureSession{}, ErrUnavailable
+	fail := func(reason string) {
+		s.captures.MarkFailed(registrySession.ID, errors.New(reason))
+		db := s.db.WithContext(context.WithoutCancel(ctx))
+		_ = devicecapture.RecordDispatch(db, record.SessionID, "", reason)
+		_ = s.updateRecord(context.WithoutCancel(ctx), record, map[string]any{"state": CaptureStateFailed, "updated_at": s.now().UTC()})
 	}
-	record.RegistrySessionID = registrySession.ID
-
 	uploadURL, err := s.uploadURL(ctx, registrySession.UploadToken)
 	if err != nil {
-		s.captures.MarkFailed(registrySession.ID, err)
-		_ = s.updateRecord(ctx, record, map[string]any{"state": CaptureStateFailed, "updated_at": s.now().UTC()})
+		fail("设备上传地址不可用")
 		return CaptureSession{}, ErrUnavailable
 	}
 	key := deviceIdempotencyKey(request.ClientID, request.IdempotencyKey)
@@ -224,11 +234,13 @@ func (s *Service) CreateCapture(ctx context.Context, request CaptureRequest) (Ca
 		},
 	})
 	if err != nil {
-		s.captures.MarkFailed(registrySession.ID, err)
-		_ = s.updateRecord(ctx, record, map[string]any{"state": CaptureStateFailed, "updated_at": s.now().UTC()})
+		fail("下发抓拍命令失败")
 		return CaptureSession{}, mapCommandError(err)
 	}
 	s.captures.MarkWaiting(registrySession.ID)
+	if err := devicecapture.RecordDispatch(s.db.WithContext(context.WithoutCancel(ctx)), record.SessionID, operation.OperationID, ""); err != nil {
+		return CaptureSession{}, ErrUnavailable
+	}
 	if err := s.updateRecord(ctx, record, map[string]any{
 		"operation_id": operation.OperationID,
 		"state":        CaptureStateWaiting,
@@ -249,11 +261,11 @@ func (s *Service) GetCapture(ctx context.Context, clientID int64, scope resource
 	if result.Error != nil {
 		return CaptureSession{}, ErrUnavailable
 	}
-	if result.RowsAffected != 1 || record.DeviceID != deviceID || record.ChannelID != channelID {
+	if result.RowsAffected != 1 || (deviceID != "" || channelID != "") && (record.DeviceID != deviceID || record.ChannelID != channelID) {
 		return CaptureSession{}, ErrNotFound
 	}
-	target, channel, err := s.resolveTarget(ctx, scope, deviceID, channelID)
-	if err != nil || target.DeviceID != record.InternalDeviceID || channel.ID != record.InternalChannelID {
+	device, channel, err := s.resolveChannelScope(ctx, scope, record.DeviceID, record.ChannelID)
+	if err != nil || device.ID != record.InternalDeviceID || channel.ID != record.InternalChannelID {
 		return CaptureSession{}, ErrNotFound
 	}
 	return s.captureView(ctx, record)
@@ -273,8 +285,8 @@ func (s *Service) ReadImage(ctx context.Context, clientID int64, scope resource.
 	if result.RowsAffected != 1 || record.DeviceID != deviceID || record.ChannelID != channelID || record.RegistrySessionID == "" {
 		return ImageContent{}, ErrNotFound
 	}
-	target, channel, err := s.resolveTarget(ctx, scope, deviceID, channelID)
-	if err != nil || target.DeviceID != record.InternalDeviceID || channel.ID != record.InternalChannelID {
+	device, channel, err := s.resolveChannelScope(ctx, scope, record.DeviceID, record.ChannelID)
+	if err != nil || device.ID != record.InternalDeviceID || channel.ID != record.InternalChannelID {
 		return ImageContent{}, ErrNotFound
 	}
 	var snapshot gbmodels.GbChannelSnapshot
@@ -312,7 +324,7 @@ func (s *Service) StopCapture(ctx context.Context, clientID int64, scope resourc
 	return CaptureSession{}, ErrStopUnsupported
 }
 
-func (s *Service) reserve(ctx context.Context, request CaptureRequest, target runtimeptz.Target, channel gbmodels.GbChannel) (CaptureSessionRecord, bool, error) {
+func (s *Service) reserve(ctx context.Context, request CaptureRequest, target runtimeptz.Target, channel gbmodels.GbChannel, session *devicecapture.Session) (CaptureSessionRecord, bool, error) {
 	digest := idempotencyDigest(request.IdempotencyKey)
 	bodyDigest := requestDigest(request)
 	var record CaptureSessionRecord
@@ -332,7 +344,13 @@ func (s *Service) reserve(ctx context.Context, request CaptureRequest, target ru
 			InternalDeviceID: target.DeviceID, InternalChannelID: channel.ID, DepartmentID: channel.OwnerDeptID,
 			SnapNum: request.SnapNum, Interval: request.Interval, State: CaptureStateCreating, CreatedAt: now, UpdatedAt: now,
 		}
+		record.RegistrySessionID = record.SessionID
 		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		*session = s.captures.Create(devicecapture.CreateRequest{ID: record.SessionID, OwnerID: clientOwner(request.ClientID), ChannelID: strconv.FormatUint(uint64(channel.ID), 10), ChannelCode: channel.ChannelID, DeviceCode: target.DeviceCode, SnapNum: request.SnapNum, Interval: request.Interval})
+		task := devicecapture.NewTask(*session, target.DeviceID, channel.ID, 0, request.ClientID)
+		if err := tx.Create(&task).Error; err != nil {
 			return err
 		}
 		created = true
@@ -365,28 +383,37 @@ func (s *Service) captureView(ctx context.Context, record CaptureSessionRecord) 
 		Images: []CaptureImage{}, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 		registrySessionID: record.RegistrySessionID,
 	}
-	if record.RegistrySessionID != "" {
-		if session, ok := s.captures.GetForOwner(record.RegistrySessionID, clientOwner(record.ClientID)); ok {
-			view.State = string(session.State)
-			view.ReceivedCount, view.NotifiedCount = len(session.Files), session.NotifiedCount
-		} else if record.State != CaptureStateFailed {
-			// Registry state is volatile. After a process restart, unknown is more
-			// honest than reconstructing a completed state from uploaded files alone.
-			view.State = CaptureStateUnknown
-		}
+	db := s.db.WithContext(ctx).Clauses(dbresolver.Write)
+	if err := devicecapture.RefreshTasks(s.db.WithContext(ctx), s.now()); err != nil {
+		return CaptureSession{}, ErrUnavailable
 	}
+	var task devicecapture.Task
+	result := db.Where("session_id = ? AND client_id = ?", record.SessionID, record.ClientID).Limit(1).Find(&task)
+	if result.Error != nil || result.RowsAffected != 1 {
+		return CaptureSession{}, ErrUnavailable
+	}
+	view.State, view.Error, view.ReceivedCount, view.NotifiedCount = string(task.State), task.Error, task.ReceivedCount, task.NotifiedCount
+	view.UpdatedAt, view.CompletedAt, view.DeadlineAt = task.UpdatedAt, task.CompletedAt, task.DeadlineAt
+	record.OperationID, view.OperationID = task.OperationID, task.OperationID
 	if record.OperationID != "" {
 		operation, err := s.commands.GetOperation(ctx, record.OperationID)
 		if err == nil {
 			view.CommandStatus = string(operation.Status)
 			view.CommandSIPStatus, view.CommandResult = operation.SIPStatus, operation.DeviceResult
 			view.CommandResponseAt, view.CommandCompletedAt = operation.ResponseAt, operation.CompletedAt
+			// A definitive rejection ends the wait, but never overrides upload progress.
+			if view.State == CaptureStateWaiting && operation.Status == gbmodels.PTZOperationRejected {
+				view.State, view.Error = CaptureStateFailed, "抓拍命令被拒绝"
+				if err := devicecapture.RecordDispatch(s.db.WithContext(ctx), record.SessionID, record.OperationID, view.Error); err != nil {
+					return CaptureSession{}, ErrUnavailable
+				}
+			}
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return CaptureSession{}, ErrUnavailable
 		}
 	}
 	var rows []gbmodels.GbChannelSnapshot
-	result := s.db.WithContext(ctx).Where("session_id = ? AND channel_code = ? AND device_id = ? AND channel_id = ? AND source = ?",
+	result = s.db.WithContext(ctx).Clauses(dbresolver.Write).Where("session_id = ? AND channel_code = ? AND device_id = ? AND channel_id = ? AND source = ?",
 		record.RegistrySessionID, record.ChannelID, record.InternalDeviceID, record.InternalChannelID, gbmodels.SnapshotSourceDevice).
 		Order("captured_at ASC, id ASC").Limit(10).Find(&rows)
 	if result.Error != nil {

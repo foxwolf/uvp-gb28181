@@ -1,4 +1,4 @@
-import type { SnapshotLibraryQuery, SnapshotLibrarySource } from "@/api/gb28181";
+import type { SnapshotLibraryQuery, SnapshotLibrarySource, SnapshotTaskQuery, SnapshotTaskState } from "@/api/gb28181";
 
 /**
  * 图像库页面的纯逻辑：权限判定、筛选参数归一、取图地址拼装、文案与格式化。
@@ -45,6 +45,46 @@ const ALL_PERMISSION = "*:*:*";
  * 只有在前端不传 `pageSize` 时才生效；本页始终显式传参，所以两者可以不同。
  */
 export const SNAPSHOT_LIBRARY_PAGE_SIZE = 10;
+
+export function normalizeSnapshotTaskQuery(
+  filters: {
+    keyword: string;
+    source: "openapi" | "console" | "";
+    state: SnapshotTaskState | "";
+    range: string[];
+    deviceCode: string;
+    channelCode: string;
+  },
+  page: number,
+  pageSize: number
+): SnapshotTaskQuery {
+  const query: SnapshotTaskQuery = { page, pageSize };
+  if (filters.deviceCode.trim()) query.deviceCode = filters.deviceCode.trim();
+  if (filters.channelCode.trim()) query.channelCode = filters.channelCode.trim();
+  if (filters.keyword.trim()) query.keyword = filters.keyword.trim();
+  if (filters.source) query.source = filters.source;
+  if (filters.state) query.state = filters.state;
+  if (filters.range?.[0]) query.from = filters.range[0];
+  if (filters.range?.[1]) query.to = filters.range[1];
+  return query;
+}
+
+export function snapshotTaskStateLabel(state: SnapshotTaskState | string): string {
+  return (
+    (
+      {
+        creating: "创建中",
+        waiting: "等待设备",
+        receiving: "接收中",
+        completed: "已完成",
+        partial: "部分成功",
+        failed: "已失败",
+        timeout: "已超时",
+        unknown: "状态未知"
+      } as Record<string, string>
+    )[state] ?? "状态未知"
+  );
+}
 
 /**
  * 每页条数选项。

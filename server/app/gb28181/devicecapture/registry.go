@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 )
 
@@ -75,11 +76,13 @@ type Session struct {
 }
 
 type CreateRequest struct {
+	ID                                          string
 	OwnerID, ChannelID, ChannelCode, DeviceCode string
 	SnapNum, Interval                           int
 }
 
 type Registry struct {
+	db       *gorm.DB
 	mu       sync.RWMutex
 	root     string
 	sessions map[string]*Session
@@ -91,9 +94,12 @@ func NewRegistry(root string) *Registry {
 }
 
 func (r *Registry) Create(request CreateRequest) Session {
-	now := time.Now()
+	now := time.Now().UTC()
+	if request.ID == "" {
+		request.ID = uuid.NewString()
+	}
 	session := &Session{
-		ID: uuid.NewString(), UploadToken: uuid.NewString(), OwnerID: request.OwnerID,
+		ID: request.ID, UploadToken: uuid.NewString(), OwnerID: request.OwnerID,
 		ChannelID: request.ChannelID, ChannelCode: request.ChannelCode, DeviceCode: request.DeviceCode,
 		SnapNum: request.SnapNum, Interval: request.Interval, State: StateCreating,
 		CreatedAt: now, UpdatedAt: now, notifiedIDs: make(map[string]struct{}),
@@ -102,12 +108,17 @@ func (r *Registry) Create(request CreateRequest) Session {
 	r.sessions[session.ID] = session
 	r.byToken[session.UploadToken] = session.ID
 	r.pruneLocked()
+	copy := cloneSession(session)
 	r.mu.Unlock()
-	return cloneSession(session)
+	return copy
 }
 
 func (r *Registry) MarkWaiting(id string) {
-	r.updateState(id, StateWaiting, "")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if session := r.sessions[id]; session != nil && session.State == StateCreating {
+		session.State, session.UpdatedAt = StateWaiting, time.Now()
+	}
 }
 
 func (r *Registry) MarkFailed(id string, err error) {
@@ -122,7 +133,10 @@ func (r *Registry) updateState(id string, state State, message string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if session := r.sessions[id]; session != nil {
-		session.State, session.Error, session.UpdatedAt = state, message, time.Now()
+		if session.State == StateCompleted || session.State == StateReceiving {
+			return
+		}
+		session.State, session.Error, session.UpdatedAt = state, message, time.Now().UTC()
 	}
 }
 
@@ -138,6 +152,9 @@ func (r *Registry) GetForOwner(id, ownerID string) (Session, bool) {
 }
 
 func (r *Registry) Upload(token, filename, contentType string, source io.Reader) (File, error) {
+	if r.db != nil && !r.restoreUpload(strings.TrimSpace(token)) {
+		return File{}, ErrNotFound
+	}
 	r.mu.RLock()
 	sessionID := r.byToken[strings.TrimSpace(token)]
 	r.mu.RUnlock()
@@ -229,6 +246,9 @@ func (r *Registry) OnSnapshotNotify(_ context.Context, senderDeviceID string, bo
 // ⛔ 两条路必须共用这一份。形态可以有两种，"哪些标识算完成"只能有一个答案；分开写就等于把
 // `NotifiedCount` 的语义拆成两套（各自去重、各自判归属），出问题时没人能回答"以哪条为准"。
 func (r *Registry) recordFinished(senderDeviceID, deviceID, sessionID string, fileIDs []string) error {
+	if r.db != nil {
+		return r.recordNotification(senderDeviceID, deviceID, sessionID, fileIDs)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	session := r.sessions[sessionID]

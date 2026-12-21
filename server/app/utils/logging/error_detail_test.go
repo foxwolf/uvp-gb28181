@@ -34,6 +34,17 @@ func TestErrorDetailRedactsCredentials(t *testing.T) {
 	}
 }
 
+func TestErrorDetailOmitsBinaryPayload(t *testing.T) {
+	input := string(append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("snapshot-private-bytes")...))
+	got := redactErrorDetail(input)
+	if strings.Contains(got, "snapshot-private-bytes") || strings.Contains(got, "PNG") {
+		t.Fatalf("binary response payload leaked: %q", got)
+	}
+	if !strings.Contains(got, "binary error detail omitted") || !strings.Contains(got, "bytes=") {
+		t.Fatalf("binary detail metadata missing: %q", got)
+	}
+}
+
 func TestErrorDetailConsoleAndStringFields(t *testing.T) {
 	r, sink := runtimeForTest(t, values{"logs.textformat": "console"})
 	r.Root.Error("启动失败", Error(errors.New("保存目录: permission denied")), zap.String("err", "password=secret123 connection refused"))

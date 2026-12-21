@@ -204,12 +204,19 @@ func (c *CloudRecordingCatalogController) CancelDownload(ctx *gin.Context) {
 
 func (c *CloudRecordingCatalogController) DownloadContent(ctx *gin.Context) {
 	taskID := ctx.Param("taskId")
-	if taskID == "" || ctx.Request.URL.RawQuery != "" {
+	if ctx.Request.URL.RawQuery != "" {
+		setDownloadAccessContext(ctx, taskID, "query_credentials")
+		catalogFailure(ctx, http.StatusForbidden, "下载凭据无效")
+		return
+	}
+	if taskID == "" {
+		setDownloadAccessContext(ctx, taskID, "missing_task_id")
 		catalogFailure(ctx, http.StatusForbidden, "下载凭据无效")
 		return
 	}
 	ticket, err := ctx.Cookie(downloadTicketCookieName(taskID))
 	if err != nil || ticket == "" {
+		setDownloadAccessContext(ctx, taskID, "missing_ticket_cookie")
 		catalogFailure(ctx, http.StatusForbidden, "下载凭据无效")
 		return
 	}
@@ -219,7 +226,33 @@ func (c *CloudRecordingCatalogController) DownloadContent(ctx *gin.Context) {
 	if err == nil || ctx.Writer.Written() {
 		return
 	}
+	if errors.Is(err, gbrecording.ErrDownloadNotFound) {
+		setDownloadAccessContext(ctx, taskID, "download_task_not_found")
+	} else if errors.Is(err, gbrecording.ErrDownloadNotOwner) {
+		setDownloadAccessContext(ctx, taskID, "download_task_not_owned")
+	} else if errors.Is(err, gbrecording.ErrDownloadTicketInvalid) {
+		setDownloadAccessContext(ctx, taskID, "invalid_ticket")
+	}
 	respondCatalogError(ctx, err)
+}
+
+func setDownloadAccessContext(ctx *gin.Context, taskID, reason string) {
+	ctx.Set("access_reason_code", reason)
+	if safeDownloadTaskID(taskID) {
+		ctx.Set("access_task_id", taskID)
+	}
+}
+
+func safeDownloadTaskID(taskID string) bool {
+	if taskID == "" || len(taskID) > 128 {
+		return false
+	}
+	for _, char := range taskID {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' && char != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *CloudRecordingCatalogController) ActiveSessions(ctx *gin.Context) {

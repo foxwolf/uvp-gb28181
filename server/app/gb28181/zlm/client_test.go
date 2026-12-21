@@ -495,15 +495,22 @@ func TestGetSnap_Success(t *testing.T) {
 }
 
 func TestGetSnap_RejectsPNGPlaceholder(t *testing.T) {
+	const marker = "png-binary-secret-marker"
 	c, srv := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	_, _ = w.Write(append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte(marker)...))
 	})
 	defer srv.Close()
 
 	_, err := c.GetSnap(context.Background(), "rtsp://host/rtp/test-stream", 5, 1)
 	if err == nil {
 		t.Fatal("ZLM PNG 占位图不应被当作成功快照")
+	}
+	if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), "PNG\\r") {
+		t.Fatalf("错误详情泄漏了图片响应体: %v", err)
+	}
+	if !strings.Contains(err.Error(), "content-type=image/png") || !strings.Contains(err.Error(), "response-bytes=") {
+		t.Fatalf("错误详情应保留响应元数据: %v", err)
 	}
 }
 

@@ -3669,7 +3669,9 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (702, '重置推流接入密钥', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1),
-(705, '查询云端录像有录像日期', '/api/gb28181/cloud-recordings/files/dates', 'GET', '云端录像', '2026-12-16 15:10:00.000000', '2026-12-16 15:10:00.000000', NULL, 1);
+(705, '查询云端录像有录像日期', '/api/gb28181/cloud-recordings/files/dates', 'GET', '云端录像', '2026-12-16 15:10:00.000000', '2026-12-16 15:10:00.000000', NULL, 1),
+(706, '抓拍任务列表', '/api/gb28181/device-mgmt/snapshot-tasks', 'GET', '图像库', '2026-12-21 19:57:08.000000', '2026-12-21 19:57:08.000000', NULL, 1),
+(707, '抓拍任务详情', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '图像库', '2026-12-21 19:57:08.000000', '2026-12-21 19:57:08.000000', NULL, 1);
 SET IDENTITY_INSERT "sys_api" OFF;
 SET IDENTITY_INSERT "sys_casbin_rule" ON;
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
@@ -4219,7 +4221,9 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', ''),
 (10376, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '*', '', ''),
 (10377, 'p', 'role_1', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', ''),
-(10378, 'p', 'role_3', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', '');
+(10378, 'p', 'role_3', '/api/gb28181/cloud-recordings/files/dates', 'GET', '*', '', ''),
+(10379, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshot-tasks', 'GET', '*', '', ''),
+(10380, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshot-tasks/:sessionId', 'GET', '*', '', '');
 SET IDENTITY_INSERT "sys_casbin_rule" OFF;
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8604,7 +8608,9 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140418, 702),
 (140418, 703),
 (140418, 704),
-(140373, 705);
+(140373, 705),
+(140509, 706),
+(140509, 707);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT "sys_role" ON;

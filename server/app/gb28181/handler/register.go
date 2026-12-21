@@ -366,7 +366,13 @@ func (h *RegisterHandler) Handle(req *sip.Request, tx sip.ServerTransaction) {
 	// profile 决定了下行命令的门禁(精准云台/看守位查询/巡航轨迹查询),没有这条日志,
 	// 「某台设备的 2022 功能点不动」在排障时只能靠反推设备型号。
 	if advertised.Resolution.WarningCode != protocol.WarningNone {
-		logger.Warn("GB28181 设备协议版本标识异常",
+		logVersionWarning := logger.Warn
+		if advertised.Resolution.WarningCode == protocol.WarningMissingVersion {
+			// 很多兼容设备不声明版本头，按 REGISTER 频率逐条 WARN 会淹没
+			// 格式错误和未知版本等更需要关注的问题。
+			logVersionWarning = logger.Info
+		}
+		logVersionWarning("GB28181 设备协议版本标识异常",
 			zap.String("event", "gb28181.register.version_header_abnormal"),
 			zap.String("stage", "negotiation"), zap.String("outcome", "warning"),
 			zap.String("device_id", deviceID), zap.String("call_id", callID), zap.String("cseq", cseq),

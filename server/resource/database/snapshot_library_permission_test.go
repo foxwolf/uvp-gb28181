@@ -100,6 +100,10 @@ func TestSnapshotLibraryAPIsAreMountedOnTheRightMenu(t *testing.T) {
 		menuID int
 		why    string
 	}{
+		{"/api/gb28181/device-mgmt/snapshot-tasks", "GET", snapshotLibraryMenuID,
+			"抓拍任务列表随图像库查看权走"},
+		{"/api/gb28181/device-mgmt/snapshot-tasks/:sessionId", "GET", snapshotLibraryMenuID,
+			"抓拍任务详情随图像库查看权走"},
 		{"/api/gb28181/device-mgmt/snapshots", "GET", snapshotLibraryMenuID,
 			"列表接口是页面基础数据，随查看权走"},
 		{"/api/gb28181/device-mgmt/snapshots/:id/content", "GET", snapshotLibraryMenuID,

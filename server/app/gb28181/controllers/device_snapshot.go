@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"uvplatform.com/uvp-gb28181/app/deviceaccess"
 
@@ -77,9 +79,16 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 		OwnerID: strconv.FormatUint(uint64(claims.UserID), 10), ChannelID: strconv.FormatUint(uint64(channel.ID), 10),
 		ChannelCode: target.ChannelCode, DeviceCode: target.DeviceCode, SnapNum: body.SnapNum, Interval: body.Interval,
 	})
+	task := devicecapture.NewTask(session, target.DeviceID, channel.ID, uint(claims.UserID), 0)
+	db := dc.db().WithContext(context.WithoutCancel(c.Request.Context()))
+	if err := db.Create(&task).Error; err != nil {
+		dc.FailAndAbort(c, "创建抓拍任务失败", err)
+		return
+	}
 	uploadURL, err := snapshotUploadURL(c, session.UploadToken)
 	if err != nil {
 		registry.MarkFailed(session.ID, err)
+		_ = devicecapture.RecordDispatch(db, session.ID, "", "设备上传地址不可用")
 		response.SetBusinessResult(c, 503, false)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": 503, "message": err.Error()})
 		return
@@ -124,8 +133,13 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 	})
 	if err != nil {
 		registry.MarkFailed(session.ID, err)
+		_ = devicecapture.RecordDispatch(db, session.ID, "", "下发抓拍命令失败")
 		response.SetBusinessResult(c, 502, false)
 		c.JSON(http.StatusBadGateway, gin.H{"code": 502, "message": "下发图像抓拍配置失败: " + err.Error()})
+		return
+	}
+	if err := devicecapture.RecordDispatch(db, session.ID, operation.OperationID, ""); err != nil {
+		dc.FailAndAbort(c, "记录抓拍命令失败", err)
 		return
 	}
 	registry.MarkWaiting(session.ID)
@@ -134,19 +148,7 @@ func (dc *DeviceMgmtController) CreateSnapshotSession(c *gin.Context) {
 }
 
 func (dc *DeviceMgmtController) GetSnapshotSession(c *gin.Context) {
-	registry, claims := dc.captureRuntime(), dc.GetClaims(c)
-	if registry == nil || claims == nil || claims.UserID == 0 {
-		response.SetBusinessResult(c, 404, false)
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "抓拍任务不存在"})
-		return
-	}
-	session, ok := registry.GetForOwner(c.Param("sessionId"), strconv.FormatUint(uint64(claims.UserID), 10))
-	if !ok || session.ChannelID != c.Param("id") {
-		response.SetBusinessResult(c, 404, false)
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "抓拍任务不存在"})
-		return
-	}
-	dc.Success(c, snapshotSessionView(c, session, ""))
+	dc.readSnapshotTask(c, true)
 }
 
 // UploadDeviceSnapshot 接收设备回传的抓拍图片。
@@ -263,25 +265,32 @@ func (dc *DeviceMgmtController) recordDeviceSnapshot(c *gin.Context, registry *d
 	// 否则库与磁盘不一致。`deleted_at: nil` 顺带把被软删的行复活：重新上传同一张图
 	// 语义上就是"这张图又在了"。
 	now := time.Now()
-	result := dc.db().WithContext(c.Request.Context()).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "channel_code"}, {Name: "file_name"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{
-			"device_id": row.DeviceID, "channel_id": row.ChannelID,
-			"rel_path": row.RelPath, "size": row.Size, "md5": row.MD5,
-			"captured_at": row.CapturedAt, "source": row.Source,
-			"session_id": row.SessionID, "deleted_at": nil, "updated_at": now,
-		}),
-	}).Create(&row)
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	// ⛔ 再按唯一键回查一次拿 id，不用 Create 回填的 row.ID：冲突更新时（MySQL 的
-	// ON DUPLICATE KEY UPDATE 尤其）回填值不保证是既有行的主键，
-	// 而前端要拿这个 id 去拼读图地址 —— 拿错 id 会取到别人的图。
 	var stored gbmodels.GbChannelSnapshot
-	if err := dc.db().WithContext(c.Request.Context()).
-		Select("id").Where("channel_code = ? AND file_name = ?", row.ChannelCode, row.FileName).
-		First(&stored).Error; err != nil {
+	err := dc.db().WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		result := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "channel_code"}, {Name: "file_name"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{
+				"device_id": row.DeviceID, "channel_id": row.ChannelID,
+				"rel_path": row.RelPath, "size": row.Size, "md5": row.MD5,
+				"captured_at": row.CapturedAt, "source": row.Source,
+				"session_id": row.SessionID, "deleted_at": nil, "updated_at": now,
+			}),
+		}).Create(&row)
+		if result.Error != nil {
+			return result.Error
+		}
+		// ⛔ 再按唯一键回查一次拿 id，不用 Create 回填的 row.ID：冲突更新时（MySQL 的
+		// ON DUPLICATE KEY UPDATE 尤其）回填值不保证是既有行的主键，
+		// 而前端要拿这个 id 去拼读图地址 —— 拿错 id 会取到别人的图。
+
+		if err := tx.
+			Select("id").Where("channel_code = ? AND file_name = ?", row.ChannelCode, row.FileName).
+			First(&stored).Error; err != nil {
+			return err
+		}
+		return registry.RecordImage(tx, session.ID)
+	})
+	if err != nil {
 		return 0, err
 	}
 	return stored.ID, nil
@@ -444,26 +453,26 @@ type snapshotLibraryRow struct {
 	DeviceName  string    `gorm:"column:device_name"`
 	// ⛔ 别名是**用户自己起的名字**（`gb_channel.alias` / `gb_device.alias`，
 	// 设备上报覆盖不了）。现场人员嘴里的"东门那个枪机"往往只对应 alias，
-	 // 而 `name` 是设备自报的厂家串（"IPC-HFW2431S"）。两个都要出：
+	// 而 `name` 是设备自报的厂家串（"IPC-HFW2431S"）。两个都要出：
 	// 只给 name 会出现"搜不到东门"，只给 alias 会出现"这名字哪来的"。
-	ChannelAlias string    `gorm:"column:channel_alias"`
-	DeviceAlias  string    `gorm:"column:device_alias"`
+	ChannelAlias string `gorm:"column:channel_alias"`
+	DeviceAlias  string `gorm:"column:device_alias"`
 }
 
 // snapshotLibraryVO 是列表接口对外的一行。`url` 是**取图地址**（稳定读接口），
 // 前端拿到后直接用，不要在列表里内联图片字节：一个通道一年的图能有上万张。
 type snapshotLibraryVO struct {
-	ID          uint      `json:"id"`
-	DeviceID    uint      `json:"deviceId"`
-	ChannelID   uint      `json:"channelId"`
-	ChannelCode string    `json:"channelCode"`
-	ChannelName string    `json:"channelName"`
+	ID          uint   `json:"id"`
+	DeviceID    uint   `json:"deviceId"`
+	ChannelID   uint   `json:"channelId"`
+	ChannelCode string `json:"channelCode"`
+	ChannelName string `json:"channelName"`
 	/** 用户自定义通道别名（不被设备上报覆盖）。为空时前端回退到 channelName。 */
-	ChannelAlias string    `json:"channelAlias"`
-	DeviceCode  string    `json:"deviceCode"`
-	DeviceName  string    `json:"deviceName"`
+	ChannelAlias string `json:"channelAlias"`
+	DeviceCode   string `json:"deviceCode"`
+	DeviceName   string `json:"deviceName"`
 	/** 用户自定义设备别名（不被设备上报覆盖）。为空时前端回退到 deviceName。 */
-	DeviceAlias  string    `json:"deviceAlias"`
+	DeviceAlias string    `json:"deviceAlias"`
 	SessionID   string    `json:"sessionId,omitempty"`
 	FileName    string    `json:"fileName"`
 	Size        int64     `json:"size"`
@@ -483,11 +492,11 @@ type snapshotLibraryVO struct {
 // 原来的写法**只按编码匹配且要求未软删**，现场"删掉设备又重加""重新注册换了编码"之后，
 // 历史图就一条都关联不上，整张卡片只剩一行编码。现在的匹配顺序是：
 //
-//	1. `c.id = s.channel_id` —— 抓拍当时记下的平台主键，最权威（编码后来改了也不影响）；
-//	2. `MIN(c.id) WHERE c.channel_id = s.channel_code` —— 兼容抓拍时没记下主键的存量行。
-//	3. **不再要求 `deleted_at IS NULL`** —— 通道有软删/重建两行时取主键最小的那行（与 2026-07
-//	   定的口径一致：宁可主键偏小也不要行数翻倍），但没有活跃行时**软删行也算**：
-//	   历史抓拍图是取证材料，通道被删了不等于这张图没有主通道。
+//  1. `c.id = s.channel_id` —— 抓拍当时记下的平台主键，最权威（编码后来改了也不影响）；
+//  2. `MIN(c.id) WHERE c.channel_id = s.channel_code` —— 兼容抓拍时没记下主键的存量行。
+//  3. **不再要求 `deleted_at IS NULL`** —— 通道有软删/重建两行时取主键最小的那行（与 2026-07
+//     定的口径一致：宁可主键偏小也不要行数翻倍），但没有活跃行时**软删行也算**：
+//     历史抓拍图是取证材料，通道被删了不等于这张图没有主通道。
 //
 // ⛔ 刻意不写 `ORDER BY ... LIMIT 1`：SQLite（单机版用的就是它）不允许子查询的 ORDER BY
 // 引用外层列，报 `no such column: s.channel_id`，而 MySQL 能跑 —— 只在一个库上验过就当通过，
@@ -512,7 +521,7 @@ const snapshotDeviceJoin = `LEFT JOIN gb_device AS d ON d.id = COALESCE(
 // ⛔ 显式列名，不用 `s.*`：`s.*` 展开出的 `s.device_id`（平台主键）与旁边的
 // `device_code`（20 位国标编码）会同时出现，靠 GORM 的命名策略猜映射
 // 很容易把两者接反 —— 而前端拿反了就是"用编码当主键去关联"。
-const snapshotLibrarySelect = "s.id, s.device_id, s.channel_id, s.channel_code, s.session_id, s.file_name, " +
+const snapshotLibrarySelect = "s.id, s.device_id, s.channel_id, s.channel_code, COALESCE(st.session_id,s.session_id) AS session_id, s.file_name, " +
 	"s.size, s.md5, s.captured_at, s.source, s.created_at, " +
 	"ch.name AS channel_name, " +
 	// 设备编码：通道行上有就用它（通道挂在哪台设备下是权威），否则用设备行自己的编码。
@@ -672,6 +681,7 @@ func (dc *DeviceMgmtController) ListSnapshots(c *gin.Context) {
 		// ⛔ 两条 JOIN 的匹配顺序与软删策略见 [snapshotChannelJoin] / [snapshotDeviceJoin]。
 		Joins(snapshotChannelJoin).
 		Joins(snapshotDeviceJoin).
+		Joins("LEFT JOIN gb_snapshot_task AS st ON st.registry_session_id=s.session_id AND st.channel_id=s.channel_id AND st.device_id=s.device_id").
 		Where("s.deleted_at IS NULL").
 		// ⛔ 用**带别名**的可见性 Scope：本表自己也有 `device_id` 列（平台主键），
 		// 不带前缀在联表里是歧义列（见 controllers/deptscope.go 的注释）。
@@ -696,7 +706,7 @@ func (dc *DeviceMgmtController) ListSnapshots(c *gin.Context) {
 	}
 	// 会话面板"从库重载"就靠这个参数：内存里的 Registry 刷新即丢，图还在就得能按会话重聚。
 	if sessionID := strings.TrimSpace(c.Query("sessionId")); sessionID != "" {
-		q = q.Where("s.session_id = ?", sessionID)
+		q = q.Where("s.session_id = ? OR st.session_id = ?", sessionID, sessionID)
 	}
 	if source := strings.TrimSpace(c.Query("source")); source != "" {
 		if !validSnapshotSource(source) {

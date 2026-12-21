@@ -9,6 +9,7 @@ import {
   mayDownloadSnapshotLibrary,
   mayViewSnapshotLibrary,
   normalizeSnapshotQuery,
+  normalizeSnapshotTaskQuery,
   resolveSnapshotSource,
   snapshotArchiveUrl,
   snapshotChannelCode,
@@ -23,10 +24,41 @@ import {
   snapshotShowsChannelCode,
   snapshotShowsReportedName,
   snapshotSourceLabel,
+  snapshotTaskStateLabel,
   SNAPSHOT_DELETE_PERMISSION,
   SNAPSHOT_DOWNLOAD_PERMISSION,
   SNAPSHOT_LIBRARY_PERMISSION
 } from "./snapshotLibraryState";
+
+describe("snapshot task filter", () => {
+  it("normalizes task filters and labels every state", () => {
+    expect(
+      normalizeSnapshotTaskQuery(
+        {
+          keyword: " Camera ",
+          source: "openapi",
+          state: "partial",
+          range: ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"],
+          deviceCode: "",
+          channelCode: " 37010301021320000002 "
+        },
+        2,
+        10
+      )
+    ).toEqual({
+      page: 2,
+      pageSize: 10,
+      keyword: "Camera",
+      source: "openapi",
+      state: "partial",
+      from: "2026-12-20T00:00:00Z",
+      to: "2026-12-21T00:00:00Z",
+      channelCode: "37010301021320000002"
+    });
+    expect(snapshotTaskStateLabel("partial")).toBe("部分成功");
+    expect(snapshotTaskStateLabel("unknown")).toBe("状态未知");
+  });
+});
 
 describe("image library permission", () => {
   it("accepts the snapshot permission code and the全权 wildcard", () => {

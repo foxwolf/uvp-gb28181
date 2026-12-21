@@ -2,7 +2,9 @@ package logging
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var errorCredentialPatterns = []*regexp.Regexp{
@@ -14,6 +16,11 @@ var errorCredentialPatterns = []*regexp.Regexp{
 
 // Preserve diagnostic text; redact credentials before applying the event size bound.
 func redactErrorDetail(s string) string {
+	// Error messages can wrap HTTP bodies or decoder output. Keep diagnostic
+	// metadata while dropping bytes that are not safe, readable text.
+	if !utf8.ValidString(s) {
+		return "[binary error detail omitted; bytes=" + strconv.Itoa(len(s)) + "]"
+	}
 	for i, pattern := range errorCredentialPatterns {
 		replacement := "${1}[REDACTED]"
 		if i == 0 {

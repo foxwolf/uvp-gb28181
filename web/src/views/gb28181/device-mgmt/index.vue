@@ -5805,6 +5805,8 @@ onUnmounted(() => {
           :can-apply="canControlChannelConfig"
           :can-control="canControlDevice"
           :can-snapshot="canSnapshotDevice"
+          :can-view-library="hasPermission('gb28181:snapshot:view')"
+          :channel-code="channelOperationTarget.channelId"
           :can-format="canFormatStorageCard"
         />
       </div>

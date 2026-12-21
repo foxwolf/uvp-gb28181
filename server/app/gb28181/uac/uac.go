@@ -585,8 +585,9 @@ func (s *Session) Ref() SessionRef {
 
 // SessionManager 会话管理(内存)
 type SessionManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*Session
+	mu             sync.RWMutex
+	sessions       map[string]*Session
+	nextGeneration uint64
 }
 
 func NewSessionManager() *SessionManager {
@@ -602,6 +603,21 @@ func (m *SessionManager) Get(streamID string) *Session {
 func (m *SessionManager) GetCurrent(streamID string) (*Session, bool) {
 	session := m.Get(streamID)
 	return session, session != nil
+}
+
+// NextGeneration allocates a generation shared by every service instance
+// using this manager. This keeps stale INVITE results distinguishable when a
+// play service is recreated while the session manager remains alive.
+func (m *SessionManager) NextGeneration() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, session := range m.sessions {
+		if session != nil && session.Generation > m.nextGeneration {
+			m.nextGeneration = session.Generation
+		}
+	}
+	m.nextGeneration++
+	return m.nextGeneration
 }
 
 // PutIfCurrent rejects stale generations and conflicting writes for the same

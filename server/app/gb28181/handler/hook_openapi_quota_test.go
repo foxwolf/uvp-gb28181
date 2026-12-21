@@ -200,7 +200,7 @@ func TestOrdinaryInternalPlayDoesNotInvokeOpenAPIQuotaLifecycle(t *testing.T) {
 	require.Zero(t, lifecycle.bindCalls)
 }
 
-func TestFlowEmptyStreamSkipsMeteringAfterViewerClose(t *testing.T) {
+func TestFlowEmptyStreamSkipsMeteringAndViewerClose(t *testing.T) {
 	h := handler.NewHookController(stream.NewNotifier())
 	media := &node.Node{ID: 1, MediaServerUUID: "node-a", APISecret: "hook-secret"}
 	collector := &mockFlowCollector{}
@@ -216,10 +216,10 @@ func TestFlowEmptyStreamSkipsMeteringAfterViewerClose(t *testing.T) {
 	engine.POST("/flow", auth.Middleware(playauth.HookOnFlowReport, handler.HookRejectNotification), h.OnFlowReport)
 	for _, id := range []string{"", "  "} {
 		rr := postJSON(t, engine, "/flow?node=node-a&cap="+url.QueryEscape(capability), gin.H{
-			"id": "session-a", "protocol": "rtsp", "schema": "rtsp", "stream": id, "player": true, "mediaServerId": "node-a", "totalBytes": 1234,
+			"id": "session-a", "protocol": "rtsp", "schema": "rtsp", "vhost": "__defaultVhost__", "app": "rtp", "stream": id, "player": true, "mediaServerId": "node-a", "totalBytes": 1234,
 		})
 		assertHookCode(t, rr.Code, rr.Body.Bytes(), 0)
 		require.Empty(t, collector.last.ID)
 	}
-	require.Equal(t, 2, lifecycle.closeCalls)
+	require.Zero(t, lifecycle.closeCalls, "未选流的连接不可能绑定 OpenAPI 观看会话")
 }

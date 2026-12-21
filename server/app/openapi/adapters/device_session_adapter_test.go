@@ -276,3 +276,38 @@ func TestDeviceSessionAdapterPreservesConflictOfflineAndUnsupportedErrors(t *tes
 		})
 	}
 }
+
+func (stub *deviceSessionServiceStub) ListCaptures(_ context.Context, clientID int64, _ resource.DepartmentScope, _ devicesessions.CaptureFilter) (devicesessions.CapturePage, error) {
+	stub.getClientID = clientID
+	return devicesessions.CapturePage{}, nil
+}
+
+func TestDeviceSessionTaskListAndSingleIDQueries(t *testing.T) {
+	stub := &deviceSessionServiceStub{}
+	request := Request{ClientID: 91, ResourceScope: resource.DepartmentScope{OwnerDeptID: 10, DataScope: resource.DataScopeDepartment}}
+	for _, a := range newDeviceSessionAdapters(stub) {
+		inv := catalogruntime.Invocation{Scope: a.scope, Method: "GET", Value: request}
+		switch a.operation {
+		case captureList:
+			inv.Query = map[string]string{"page": "2", "pageSize": "10", "state": "completed"}
+		case captureRead:
+			inv.Params = map[string]string{"sessionId": deviceSessionTestID}
+		case libraryList:
+			inv.Query = map[string]string{"sessionId": deviceSessionTestID}
+		default:
+			continue
+		}
+		_, err := a.Execute(context.Background(), inv)
+		require.NoError(t, err)
+		if a.operation == libraryList {
+			require.Equal(t, request.ClientID, stub.libraryOptions.ClientID)
+			require.Equal(t, deviceSessionTestID, stub.libraryOptions.SessionID)
+			inv.Query = nil
+			_, err = a.Execute(context.Background(), inv)
+			require.ErrorIs(t, err, ErrInvalidRequest)
+		} else {
+			require.Equal(t, request.ClientID, stub.getClientID)
+			stub.getClientID = 0
+		}
+	}
+}

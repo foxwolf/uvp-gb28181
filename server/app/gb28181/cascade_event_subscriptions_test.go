@@ -159,6 +159,14 @@ func TestCascadeEventBodiesMapTargetSequenceAndProfile(t *testing.T) {
 	require.Equal(t, 81, ptz.SN)
 	require.Equal(t, "published-channel", ptz.DeviceID)
 	require.Equal(t, 120.0, ptz.Pan)
+	require.NotContains(t, string(body), "FieldAngle")
+	require.NotContains(t, string(body), "MaxViewDistance")
+
+	ptzNotify.HorizontalFieldAngle, ptzNotify.VerticalFieldAngle, ptzNotify.MaxViewDistance = "99.80", "52.30", "100"
+	legacy, err := buildCascadeEventBody(protocol.ProfileFor(protocol.Version2016), cascadeEventPTZ, "published-channel", 81, ptzNotify)
+	require.NoError(t, err)
+	require.NotContains(t, string(legacy), "FieldAngle")
+	require.NotContains(t, string(legacy), "MaxViewDistance")
 
 	eventType := 3
 	alarm := &manscdp.AlarmNotify{CmdType: manscdp.CmdAlarm, SN: "8", DeviceID: "source-channel", Priority: 2, Method: 5, Description: "motion", Info: struct {
@@ -199,7 +207,7 @@ func TestCascadeEventBroadcastsOnlyToActiveAuthorizedDialog(t *testing.T) {
 	}
 	manager.sessions["stale"] = &cascadeEventSubscription{key: "stale", kind: cascadeEventPTZ, platform: platform, target: "34020000001320000012", expires: time.Now().Add(-time.Second)}
 
-	body := []byte(`<Notify><CmdType>PTZPosition</CmdType><SN>7</SN><DeviceID>source-only-channel</DeviceID><Pan>12</Pan></Notify>`)
+	body := []byte(`<Notify><CmdType>PTZPosition</CmdType><SN>7</SN><DeviceID>source-only-channel</DeviceID><Pan>12</Pan><HorizontalFieldAngle>99.80</HorizontalFieldAngle><VerticalFieldAngle>52.30</VerticalFieldAngle><MaxViewDistance>0</MaxViewDistance></Notify>`)
 	require.NoError(t, manager.BroadcastPTZ(context.Background(), "source-only-device", "device-call", "4 NOTIFY", body))
 	request := awaitCascadeStatusResponse(t, transport.requests)
 	require.Equal(t, sip.NOTIFY, request.Method)
@@ -208,6 +216,9 @@ func TestCascadeEventBroadcastsOnlyToActiveAuthorizedDialog(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 90, decoded.SN)
 	require.Equal(t, "34020000001320000012", decoded.DeviceID)
+	require.Equal(t, "99.80", decoded.HorizontalFieldAngle)
+	require.Equal(t, "52.30", decoded.VerticalFieldAngle)
+	require.Equal(t, "0", decoded.MaxViewDistance)
 	require.Empty(t, transport.requests, "expired session receives no notification")
 	require.Equal(t, "success", manager.Subscriptions(platform).PTZPosition.Sessions[0].LastNotifyStatus)
 }

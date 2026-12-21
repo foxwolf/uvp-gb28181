@@ -540,7 +540,7 @@ func checkOperationContract(t *testing.T, doc openAPIContract, route contractRou
 	for _, name := range []string{"deviceId", "channelId"} {
 		if parameter, ok := parameters[name]; ok {
 			require.Equal(t, "query", parameter.In)
-			require.True(t, parameter.Required)
+			require.Equal(t, route.scope != "channel:snapshot:read" && route.scope != "channel:snapshot:list" && route.scope != "channel:snapshot:library:read", parameter.Required)
 			require.Equal(t, "^[0-9]{20}$", resolveSchema(t, doc, parameter.Schema).Pattern)
 		}
 	}

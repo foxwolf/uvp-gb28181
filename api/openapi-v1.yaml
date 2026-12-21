@@ -10469,10 +10469,13 @@ paths:
                         example: "34020000001320000001"
                       state:
                         type: string
-                        description: 抓图接收状态；进程重启导致内存状态不可知时为 unknown
+                        description: 抓拍状态，历史记录缺少完成证据时为 unknown
                       operationId:
                         type: string
                         description: 本次 SnapShotConfig 控制操作标识
+                      error: { type: string, description: 失败或超时原因 }
+                      deadlineAt: { type: string, format: date-time, nullable: true, description: 回传截止时间 }
+                      completedAt: { type: string, format: date-time, nullable: true, description: 任务结束时间 }
                       commandStatus:
                         type: string
                         description: 控制命令当前状态；原操作不存在时为 unknown
@@ -10617,11 +10620,127 @@ paths:
           description: Service unavailable
           headers: *a162
           content: *a163
+  /openapi/v1/snapshot/list:
+    get:
+      operationId: listChannelSnapshotTasks
+      summary: 抓拍任务列表
+      description: 分页查询当前客户端创建的任务，按创建时间倒序。from 和 to 筛选发起时间。
+      x-uvp-scope: channel:snapshot:list
+      x-uvp-risk: read
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+        - "2022"
+      x-uvp-standard-refs:
+        - GB/T 28181-2022 附录 A.2.5.7（图像抓拍传输完成通知）
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      security:
+        - uvpHmac: []
+      parameters:
+        - $ref: "#/components/parameters/SignVersion"
+        - $ref: "#/components/parameters/AccessKey"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Nonce"
+        - $ref: "#/components/parameters/Signature"
+        - name: deviceId
+          in: query
+          description: 设备国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
+        - name: channelId
+          in: query
+          description: 通道国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: state
+          in: query
+          description: 抓拍任务状态
+          schema: { type: string, enum: [creating, waiting, receiving, completed, partial, failed, timeout, unknown] }
+      responses:
+        "200":
+          description: 本客户端抓拍任务分页
+          headers: &taskHeaders
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - requestId
+                  - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - OK
+                  message:
+                    type: string
+                    enum:
+                      - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: "#/components/schemas/SnapshotTaskPage"
+              example:
+                code: OK
+                message: success
+                requestId: req_snapshot_list
+                data: { items: [], page: 1, pageSize: 20, total: 0 }
+        "400":
+          description: Invalid request
+          headers: *taskHeaders
+          content: &taskErrors
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers: *taskHeaders
+          content: *taskErrors
+        "403":
+          description: Capability denied
+          headers: *taskHeaders
+          content: *taskErrors
+        "404":
+          description: Resource not found
+          headers: *taskHeaders
+          content: *taskErrors
+        "405":
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers: *taskHeaders
+        "429":
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content: *taskErrors
+        "503":
+          description: Service unavailable
+          headers: *taskHeaders
+          content: *taskErrors
   /openapi/v1/snapshot/info:
     get:
       operationId: getChannelSnapshotSession
       summary: 读取抓图会话
-      description: 读取本客户端创建的抓图会话及已回传图像清单。平台进程重启后内存会话丢失时， 状态报 unknown 而不是根据已落盘文件反推 completed。会话与设备、通道同时校验归属。
+      description: 按 sessionId 查询本客户端的抓拍进度和图片。可同时传入 deviceId 和 channelId 校验归属。
       x-uvp-scope: channel:snapshot:read
       x-uvp-risk: read
       x-uvp-idempotency-mode: none
@@ -10640,8 +10759,14 @@ paths:
         - $ref: "#/components/parameters/Timestamp"
         - $ref: "#/components/parameters/Nonce"
         - $ref: "#/components/parameters/Signature"
-        - $ref: "#/components/parameters/DeviceId"
-        - $ref: "#/components/parameters/ChannelId"
+        - name: deviceId
+          in: query
+          description: 设备国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
+        - name: channelId
+          in: query
+          description: 通道国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
         - $ref: "#/components/parameters/SessionId"
       responses:
         "200":
@@ -10715,10 +10840,13 @@ paths:
                         example: "34020000001320000001"
                       state:
                         type: string
-                        description: 抓图接收状态；进程重启导致内存状态不可知时为 unknown
+                        description: 抓拍状态，历史记录缺少完成证据时为 unknown
                       operationId:
                         type: string
                         description: 本次 SnapShotConfig 控制操作标识
+                      error: { type: string, description: 失败或超时原因 }
+                      deadlineAt: { type: string, format: date-time, nullable: true, description: 回传截止时间 }
+                      completedAt: { type: string, format: date-time, nullable: true, description: 任务结束时间 }
                       commandStatus:
                         type: string
                         description: 控制命令当前状态；原操作不存在时为 unknown
@@ -10972,7 +11100,7 @@ paths:
     get:
       operationId: listChannelSnapshotLibrary
       summary: 通道抓拍图列表
-      description: 分页列出该通道图像库中的抓拍图。图像库汇集设备回传（A.2.5.7）、媒体节点截帧 与浏览器截图三类产出，本接口只返回元数据与取图地址，不内联图片字节。 列表按拍摄时刻倒序；from/to 打在拍摄时刻而非平台接收时刻（设备补传时两者可能相差数小时）。
+      description: 传入 deviceId 和 channelId 按通道查询，或仅传 sessionId 查询本客户端的任务图片。图像库汇集设备回传（A.2.5.7）、媒体节点截帧 与浏览器截图三类产出，本接口只返回元数据与取图地址，不内联图片字节。 列表按拍摄时刻倒序；from/to 打在拍摄时刻而非平台接收时刻（设备补传时两者可能相差数小时）。
         设备离线不影响本接口。
       x-uvp-scope: channel:snapshot:library:read
       x-uvp-risk: read
@@ -10993,13 +11121,23 @@ paths:
         - $ref: "#/components/parameters/Timestamp"
         - $ref: "#/components/parameters/Nonce"
         - $ref: "#/components/parameters/Signature"
-        - $ref: "#/components/parameters/DeviceId"
-        - $ref: "#/components/parameters/ChannelId"
+        - name: deviceId
+          in: query
+          description: 设备国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
+        - name: channelId
+          in: query
+          description: 通道国标编码
+          schema: { type: string, pattern: "^[0-9]{20}$" }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
         - $ref: "#/components/parameters/Source"
+        - name: sessionId
+          in: query
+          description: 仅查询本客户端在该通道发起的抓拍任务图片
+          schema: { type: string, format: uuid }
       responses:
         "200":
           description: 该通道的图像库分页
@@ -20377,6 +20515,7 @@ components:
           description: 平台生成的请求追踪标识。
         data:
           $ref: "#/components/schemas/OpenAPIDevicePlaybackStopResult"
+    SnapshotTaskPage: {"type":"object","additionalProperties":false,"required":["items","page","pageSize","total"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["sessionId","deviceId","channelId","state","snapNum","interval","receivedCount","notifiedCount","error","createdAt","updatedAt","deadlineAt","completedAt"],"properties":{"sessionId":{"type":"string","description":"平台抓图会话标识"},"deviceId":{"type":"string","description":"设备国标编码","pattern":"^[0-9]{20}$","example":"34020000002000000001"},"channelId":{"type":"string","description":"通道国标编码","pattern":"^[0-9]{20}$","example":"34020000001320000001"},"state":{"type":"string","description":"抓拍状态，历史记录缺少完成证据时为 unknown"},"snapNum":{"type":"integer","description":"请求抓图张数","minimum":1,"maximum":10},"interval":{"type":"integer","description":"请求抓图间隔，单位秒","minimum":1},"receivedCount":{"type":"integer","description":"已接收的图片数量","minimum":0},"notifiedCount":{"type":"integer","description":"设备已通知的图片数量","minimum":0},"error":{"type":"string","description":"失败或超时原因"},"createdAt":{"type":"string","format":"date-time","description":"会话创建时间"},"updatedAt":{"type":"string","format":"date-time","description":"会话最近更新时间"},"deadlineAt":{"type":"string","description":"回传截止时间","format":"date-time","nullable":true},"completedAt":{"type":"string","description":"任务结束时间","format":"date-time","nullable":true}}},"description":"按发起时间倒序排列的抓拍任务"},"page":{"type":"integer","minimum":1,"description":"当前页码"},"pageSize":{"type":"integer","minimum":1,"description":"每页条数"},"total":{"type":"integer","minimum":0,"description":"任务总数"}}}
     OpenAPISnapshotSession:
       type: object
       description: 设备抓图会话与 SnapShotConfig 命令的真实确认事实
@@ -20415,7 +20554,7 @@ components:
           example: "34020000001320000001"
         state:
           type: string
-          description: 抓图接收状态；进程重启导致内存状态不可知时为 unknown
+          description: 抓拍状态，历史记录缺少完成证据时为 unknown
         operationId:
           type: string
           description: 本次 SnapShotConfig 控制操作标识

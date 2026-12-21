@@ -32,11 +32,13 @@ const (
 // LibraryListOptions 是列表筛选条件。时间窗打在 captured_at（拍摄时刻）而不是 created_at
 // （平台接收时刻）：设备补传时两者能差几小时，而调用方问的是"什么时候拍的"。
 type LibraryListOptions struct {
-	Page     int
-	PageSize int
-	From     string
-	To       string
-	Source   string
+	SessionID string
+	ClientID  int64
+	Page      int
+	PageSize  int
+	From      string
+	To        string
+	Source    string
 }
 
 // LibraryImage 是图像库里的一张图。只出元数据 + 取图地址，不内联图片字节：
@@ -74,7 +76,23 @@ func (s *Service) ListLibrary(ctx context.Context, scope resource.DepartmentScop
 	if s == nil || s.db == nil || ctx == nil {
 		return LibraryPage{}, ErrUnavailable
 	}
-	_, channel, err := s.resolveChannelScope(ctx, scope, deviceID, channelID)
+	var task CaptureSessionRecord
+	if options.SessionID != "" {
+		if options.ClientID <= 0 {
+			return LibraryPage{}, ErrNotFound
+		}
+		res := s.db.WithContext(ctx).Where("session_id = ? AND client_id = ?", options.SessionID, options.ClientID).Limit(1).Find(&task)
+		if res.Error != nil {
+			return LibraryPage{}, ErrUnavailable
+		}
+		if res.RowsAffected != 1 || task.RegistrySessionID == "" {
+			return LibraryPage{}, ErrNotFound
+		}
+		if deviceID == "" && channelID == "" {
+			deviceID, channelID = task.DeviceID, task.ChannelID
+		}
+	}
+	device, channel, err := s.resolveChannelScope(ctx, scope, deviceID, channelID)
 	if err != nil {
 		return LibraryPage{}, err
 	}
@@ -107,6 +125,12 @@ func (s *Service) ListLibrary(ctx context.Context, scope resource.DepartmentScop
 
 	query := s.db.WithContext(ctx).Model(&gbmodels.GbChannelSnapshot{}).
 		Where("channel_code = ? AND deleted_at IS NULL", channel.ChannelID)
+	if options.SessionID != "" {
+		if task.InternalChannelID != channel.ID || task.InternalDeviceID != device.ID || task.DeviceID != deviceID || task.ChannelID != channelID {
+			return LibraryPage{}, ErrNotFound
+		}
+		query = query.Where("session_id = ? AND channel_id = ? AND device_id = ? AND source = ?", task.RegistrySessionID, channel.ID, device.ID, gbmodels.SnapshotSourceDevice)
+	}
 	if from != nil {
 		query = query.Where("captured_at >= ?", *from)
 	}
@@ -125,9 +149,33 @@ func (s *Service) ListLibrary(ctx context.Context, scope resource.DepartmentScop
 		Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
 		return LibraryPage{}, ErrUnavailable
 	}
+	keys := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.SessionID != nil && row.Source == gbmodels.SnapshotSourceDevice {
+			keys = append(keys, *row.SessionID)
+		}
+	}
+	publicIDs := map[string]string{}
+	if len(keys) > 0 {
+		var records []CaptureSessionRecord
+		if err := s.db.WithContext(ctx).Select("session_id, registry_session_id,client_id").Where("registry_session_id IN ? AND internal_device_id = ? AND internal_channel_id = ?", keys, device.ID, channel.ID).Find(&records).Error; err != nil {
+			return LibraryPage{}, ErrUnavailable
+		}
+		for _, r := range records {
+			if r.ClientID == options.ClientID {
+				publicIDs[r.RegistrySessionID] = r.SessionID
+			} else {
+				publicIDs[r.RegistrySessionID] = ""
+			}
+		}
+	}
 	items := make([]LibraryImage, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, libraryImage(row, deviceID, channelID))
+		item := libraryImage(row, deviceID, channelID)
+		if id, ok := publicIDs[item.SessionID]; ok {
+			item.SessionID = id
+		}
+		items = append(items, item)
 	}
 	return LibraryPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }

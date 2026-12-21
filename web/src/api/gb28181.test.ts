@@ -12,6 +12,8 @@ import {
   getControlCapabilities,
   getDeviceStatus,
   getDeviceSnapshotSession,
+  getSnapshotTask,
+  listSnapshotTasks,
   getHomePosition,
   getPtzOperation,
   getStreamMonitor,
@@ -105,6 +107,21 @@ describe("国标服务配置 API", () => {
 
     await getDeviceSnapshotSession(31, "snap/1");
     expect(request).toHaveBeenLastCalledWith("get", "/api/gb28181/device-mgmt/channel/31/snapshot-sessions/snap%2F1");
+  });
+
+  it("用管理端权限分页查抓拍任务，详情按任务编号读取", async () => {
+    const params = { page: 2, pageSize: 10, channelCode: "37010301021320000312", state: "partial" as const };
+    await listSnapshotTasks(params);
+    expect(request).toHaveBeenLastCalledWith(
+      "get",
+      "/api/gb28181/device-mgmt/snapshot-tasks",
+      { params },
+      { showErrorMessage: false }
+    );
+    await getSnapshotTask("a/b");
+    expect(request).toHaveBeenLastCalledWith("get", "/api/gb28181/device-mgmt/snapshot-tasks/a%2Fb", undefined, {
+      showErrorMessage: false
+    });
   });
 
   it("雨刷走独立路由,只发 on/off(编号 1 由后端钉死)", async () => {

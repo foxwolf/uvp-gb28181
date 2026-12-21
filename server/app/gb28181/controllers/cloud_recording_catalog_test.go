@@ -366,6 +366,8 @@ func TestCloudRecordingCatalogControllerDownloadContentRejectsQueryCredentials(t
 	ctx.Params = gin.Params{{Key: "taskId", Value: "download-task"}}
 	controller.DownloadContent(ctx)
 	require.Equal(t, http.StatusForbidden, recorder.Code)
+	require.Equal(t, "query_credentials", ctx.GetString("access_reason_code"))
+	require.Equal(t, "download-task", ctx.GetString("access_task_id"))
 	require.Zero(t, service.claimCalls)
 }
 

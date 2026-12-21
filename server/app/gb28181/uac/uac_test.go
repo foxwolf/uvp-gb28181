@@ -91,3 +91,34 @@ func TestSessionManagerTakeIfCurrent(t *testing.T) {
 		t.Fatalf("repeated take returned session=%p ok=%v", taken, ok)
 	}
 }
+
+func TestSessionManagerNextGenerationSurvivesServiceRecreation(t *testing.T) {
+	m := NewSessionManager()
+	first := m.NextGeneration()
+	if first == 0 {
+		t.Fatal("first generation must be non-zero")
+	}
+	if !m.PutIfCurrent(&Session{StreamID: "fixed", SSRC: "0200000001", Generation: first}) {
+		t.Fatal("put first generation")
+	}
+	if !m.RemoveIfCurrent(SessionRef{StreamID: "fixed", SSRC: "0200000001", Generation: first}) {
+		t.Fatal("remove first generation")
+	}
+
+	// A replacement play service shares the session manager while its own
+	// in-memory fields are recreated. The manager must keep generations unique.
+	second := m.NextGeneration()
+	if second <= first {
+		t.Fatalf("next generation=%d, want > %d", second, first)
+	}
+}
+
+func TestSessionManagerNextGenerationAdvancesPastExplicitSession(t *testing.T) {
+	m := NewSessionManager()
+	if !m.PutIfCurrent(&Session{StreamID: "fixed", SSRC: "0200000009", Generation: 9}) {
+		t.Fatal("put explicit generation")
+	}
+	if got := m.NextGeneration(); got <= 9 {
+		t.Fatalf("next generation=%d, want > 9", got)
+	}
+}

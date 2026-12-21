@@ -90,7 +90,7 @@ func (s *Service) RecoverLiveSessions(ctx context.Context) (RecoveryStats, error
 			stats.Failed++
 			continue
 		}
-		generation := s.nextGeneration.Add(1)
+		generation := s.sessions.NextGeneration()
 		ref := stream.LiveRef{StreamID: channel.StreamID, SSRC: ssrc, Generation: generation, NodeID: mediaNode.ID}
 		if !s.bindRecoveredLocation(ref) {
 			s.ssrcAllocator.Release(ssrc)

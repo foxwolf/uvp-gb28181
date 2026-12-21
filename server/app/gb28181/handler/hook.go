@@ -1202,12 +1202,13 @@ func (h *HookController) OnFlowReport(c *gin.Context) {
 		h.ignoreFlowReport(c, body.Stream, "payload_node_mismatch")
 		return
 	}
-	h.observeOpenAPIFlow(c, body)
-	// ZLM 在 RTSP/RTMP 尚未选流就断开时也会上报。保留上面的观看会话收尾。
+	// ZLM 在 RTSP/RTMP 尚未选流就断开时也会上报。空流无法绑定观看会话，
+	// 交给 CloseViewer 会被判为无效上报，也没有可归属的计量对象。
 	if strings.TrimSpace(body.Stream) == "" {
 		h.ignoreFlowReport(c, "", "empty_stream")
 		return
 	}
+	h.observeOpenAPIFlow(c, body)
 	if body.App == "rtp" {
 		h.recordLifecycleFact(c, body.Stream, body.MediaServerID, play.LifecycleEvent{
 			Stage: play.StageMedia, EventName: play.EventHookFlowReported, FactState: play.FactConfirmed,

@@ -424,6 +424,8 @@ func needsBaselineTableUpgrade(name string, probe schemaProbe) (bool, error) {
 func needsBaselineUpgrade(name string, probe schemaProbe) (bool, error) {
 	// 菜单补全必须在空版本表的快照库上执行，不能因 API 已注册而跳过角色授权。
 	switch name {
+	case "2026-12-21-snapshot-tasks.sql", "2026-12-21-snapshot-tasks-postgresql.sql", "2026-12-21-snapshot-tasks-sqlserver.sql", "2026-12-21-snapshot-tasks-sqlite.sql", "2026-12-21-snapshot-tasks-dm.sql":
+		return true, nil
 	case "2026-11-17-channel-video-share-permissions.sql", "2026-11-17-channel-video-share-permissions-postgresql.sql",
 		"2026-11-17-channel-video-share-permissions-sqlserver.sql", "2026-11-17-channel-video-share-permissions-sqlite.sql",
 		"2026-11-17-channel-video-share-permissions-dm.sql":

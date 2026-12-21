@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -224,7 +223,6 @@ type Service struct {
 
 	ssrcAllocator    *RealtimeSSRCAllocator
 	ssrcAllocatorErr error
-	nextGeneration   atomic.Uint64
 }
 
 // SnapshotService 通道快照能力(播放成功后 fire-and-forget 抓帧)
@@ -788,7 +786,7 @@ func (s *Service) startDirectTransaction(ctx context.Context, req Request) (*Res
 			return nil, ErrFixedPlaybackRequiresManagedNode
 		}
 	}
-	generation := s.nextGeneration.Add(1)
+	generation := s.sessions.NextGeneration()
 	liveRef := stream.LiveRef{StreamID: streamID, SSRC: ssrc, Generation: generation}
 	authorizationBound := false
 	startCompleted := false

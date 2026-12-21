@@ -1324,7 +1324,7 @@ export const setChannelTargetTrack = (channelId: number, data: TargetTrackComman
     data
   });
 
-export type DeviceSnapshotState = "creating" | "waiting" | "receiving" | "completed" | "failed";
+export type DeviceSnapshotState = SnapshotTaskState;
 
 export interface DeviceSnapshotFile {
   name: string;
@@ -1347,6 +1347,69 @@ export interface DeviceSnapshotSession {
   files: DeviceSnapshotFile[];
   error?: string;
 }
+
+export type SnapshotTaskState = "creating" | "waiting" | "receiving" | "completed" | "partial" | "failed" | "timeout" | "unknown";
+
+export interface SnapshotTask {
+  deviceName?: string;
+  deviceAlias?: string;
+  channelName?: string;
+  channelAlias?: string;
+  actorName?: string;
+  commandErrorCode?: string;
+  deadlineAt?: string | null;
+  sessionId: string;
+  deviceCode: string;
+  channelCode: string;
+  source: "openapi" | "console";
+  snapNum: number;
+  interval: number;
+  state: SnapshotTaskState;
+  commandStatus?: string;
+  commandSipStatus?: number;
+  commandResult?: string;
+  receivedCount: number;
+  notifiedCount: number;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface SnapshotTaskQuery {
+  keyword?: string;
+  page?: number;
+  pageSize?: number;
+  deviceCode?: string;
+  channelCode?: string;
+  source?: "openapi" | "console" | "";
+  state?: SnapshotTaskState | "";
+  from?: string;
+  to?: string;
+}
+
+export interface SnapshotTaskPage {
+  list: SnapshotTask[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export const listSnapshotTasks = (params: SnapshotTaskQuery = {}) =>
+  http.request<BaseResult<SnapshotTaskPage>>(
+    "get",
+    baseUrlApi("gb28181/device-mgmt/snapshot-tasks"),
+    { params },
+    silentRequestConfig
+  );
+
+export const getSnapshotTask = (sessionId: string) =>
+  http.request<BaseResult<SnapshotTask>>(
+    "get",
+    baseUrlApi("gb28181/device-mgmt/snapshot-tasks/" + encodeURIComponent(sessionId)),
+    undefined,
+    silentRequestConfig
+  );
 
 export const createDeviceSnapshotSession = (channelId: number, data: { snapNum: number; interval: number }) =>
   http.request<BaseResult<DeviceSnapshotSession>>(
