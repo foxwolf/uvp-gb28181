@@ -3,6 +3,7 @@ package ptz
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"strconv"
 	"strings"
@@ -608,24 +609,42 @@ func (s *Service) SyncPresetOperation(ctx context.Context, operation gbmodels.Gb
 	return s.db.WithContext(ctx).Model(&existing).Updates(updates).Error
 }
 
-// OnPTZNotify resolves a channel code to platform IDs and persists a precise
-// state notification. Unknown channels are rejected without creating assets.
-func (s *Service) OnPTZNotify(ctx context.Context, deviceCode, callID, cseq string, body []byte) error {
+// OnPTZNotify 持久化精准位置，返回与实际落库通道一致的级联报文。
+func (s *Service) OnPTZNotify(ctx context.Context, deviceCode, callID, cseq string, body []byte) ([]byte, error) {
 	notify, err := manscdp.ParsePTZPrecisePositionNotify(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var device gbmodels.GbDevice
 	if result := s.db.WithContext(ctx).Where("device_id = ?", deviceCode).Limit(1).Find(&device); result.Error != nil {
-		return result.Error
+		return nil, result.Error
 	} else if result.RowsAffected == 0 {
-		return fmt.Errorf("PTZ 通知设备不存在")
+		return nil, fmt.Errorf("PTZ 通知设备不存在")
 	}
+	channels := s.db.WithContext(ctx).Where("device_id = ? AND owner_dept_id = ? AND deleted_at IS NULL", deviceCode, device.OwnerDeptID).Session(&gorm.Session{})
 	var channel gbmodels.GbChannel
-	if result := s.db.WithContext(ctx).Where("device_id = ? AND channel_id = ?", deviceCode, notify.DeviceID).Limit(1).Find(&channel); result.Error != nil {
-		return result.Error
+	relayBody := body
+	if result := channels.Where("channel_id = ?", notify.DeviceID).Limit(1).Find(&channel); result.Error != nil {
+		return nil, result.Error
 	} else if result.RowsAffected == 0 {
-		return fmt.Errorf("PTZ 通知通道不存在")
+		// 部分单通道设备回传订阅的主设备编码。只允许唯一视频资源，未知通道编码不能回退。
+		if notify.DeviceID != deviceCode {
+			return nil, fmt.Errorf("PTZ 通知通道不存在")
+		}
+		var cameras []gbmodels.GbChannel
+		if err := channels.Where("channel_type IN ?", []string{gbmodels.ChannelTypeCamera, gbmodels.ChannelTypeIPCamera, ""}).
+			Limit(2).Find(&cameras).Error; err != nil {
+			return nil, err
+		}
+		if len(cameras) != 1 {
+			return nil, fmt.Errorf("PTZ 通知无法唯一确定视频通道")
+		}
+		channel = cameras[0]
+		notify.DeviceID = channel.ChannelID
+		relayBody, err = xml.Marshal(notify)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var deviceTime *time.Time
 	if strings.TrimSpace(notify.Time) != "" {
@@ -637,10 +656,8 @@ func (s *Service) OnPTZNotify(ctx context.Context, deviceCode, callID, cseq stri
 			deviceTime = &parsed
 		}
 	}
-	return func() error {
-		_, err := s.ApplyPreciseNotify(ctx, PreciseNotify{DeviceID: device.ID, DeviceCode: deviceCode, ChannelID: channel.ID, ChannelCode: notify.DeviceID,
-			SN: notify.SN, Pan: notify.Pan, Tilt: notify.Tilt, Zoom: notify.Zoom, Focus: notify.Focus, Iris: notify.Iris,
-			DeviceTime: deviceTime, ReceivedAt: s.now(), DedupeKey: callID + ":" + cseq + ":" + strconv.Itoa(notify.SN), RawSummary: summarizePTZBody(body)})
-		return err
-	}()
+	_, err = s.ApplyPreciseNotify(ctx, PreciseNotify{DeviceID: device.ID, DeviceCode: deviceCode, ChannelID: channel.ID, ChannelCode: channel.ChannelID,
+		SN: notify.SN, Pan: notify.Pan, Tilt: notify.Tilt, Zoom: notify.Zoom, Focus: notify.Focus, Iris: notify.Iris,
+		DeviceTime: deviceTime, ReceivedAt: s.now(), DedupeKey: callID + ":" + cseq + ":" + strconv.Itoa(notify.SN), RawSummary: summarizePTZBody(body)})
+	return relayBody, err
 }

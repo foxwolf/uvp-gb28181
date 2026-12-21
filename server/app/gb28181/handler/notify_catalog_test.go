@@ -9,11 +9,14 @@ import (
 	"github.com/emiago/sipgo/sip"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gorm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
 	"uvplatform.com/uvp-gb28181/app/gb28181/device"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/subscribe"
+	"uvplatform.com/uvp-gb28181/app/global/app"
 )
 
 type catalogStreamTx struct {
@@ -251,4 +254,83 @@ func TestCatalogStatusUnavailableNotifierOnlyChangesCatalog(t *testing.T) {
 	require.Equal(t, 503, sendCatalogPush(h, nil, req))
 	req.SetBody([]byte(`<Notify><CmdType>PTZPosition</CmdType><DeviceID>D</DeviceID></Notify>`))
 	require.Equal(t, 200, sendCatalogPush(h, nil, req))
+}
+
+func TestNotifySubscriptionConfirmation(t *testing.T) {
+	db, h, conn := newCatalogPushTest(t)
+	var device gbmodels.GbDevice
+	require.NoError(t, db.First(&device).Error)
+	until := time.Now().Add(time.Hour)
+	svc := subscribe.NewService(db, nil, time.Now)
+	h.SetNotifier(svc)
+	for _, tc := range []struct {
+		cmd, event string
+		kind       gbmodels.SubscriptionKind
+	}{
+		{"Catalog", "Catalog;id=1", gbmodels.SubscriptionKindCatalog},
+		{"Alarm", "presence", gbmodels.SubscriptionKindAlarm},
+		{"MobilePosition", "presence", gbmodels.SubscriptionKindMobilePosition},
+		{"PTZPosition", "PTZPosition", gbmodels.SubscriptionKindPTZPrecisePosition},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			sub := gbmodels.GbDeviceSubscription{DeviceID: device.ID, Kind: tc.kind, Enabled: true, Event: tc.event,
+				Status: gbmodels.SubscriptionStatusActive, CallID: "new-call", ExpiresAt: &until}
+			require.NoError(t, db.Create(&sub).Error)
+			svc.SetProcessor(tc.kind, subscribe.ProcessorFunc(func(context.Context, *gbmodels.GbDevice, subscribe.Notification) error {
+				t.Fatal("订阅确认不应进入业务处理器")
+				return nil
+			}))
+			req := catalogPushRequest(1, "ON")
+			req.AppendHeader(sip.NewHeader("Event", tc.event))
+			req.AppendHeader(sip.NewHeader("Subscription-State", "active;expires=120"))
+			req.SetBody([]byte(fmt.Sprintf(`<?xml version="1.0" encoding="GB2312"?><Response><CmdType>%s</CmdType><SN>384</SN><DeviceID>%s</DeviceID><Result>OK</Result></Response>`, tc.cmd, device.DeviceID)))
+			require.Equal(t, 200, sendCatalogPush(h, conn, req))
+			require.NoError(t, db.First(&sub).Error)
+			require.Nil(t, sub.LastNotifyAt)
+			require.WithinDuration(t, until, *sub.ExpiresAt, time.Millisecond)
+			req.SetSource("192.0.2.100:5060")
+			require.Equal(t, 403, sendCatalogPush(h, conn, req))
+			req.SetSource("198.51.100.23:5060")
+			req.RemoveHeader("Subscription-State")
+			req.AppendHeader(sip.NewHeader("Subscription-State", "terminated;reason=timeout"))
+			require.Equal(t, 200, sendCatalogPush(h, conn, req))
+			require.NoError(t, db.First(&sub).Error)
+			require.Equal(t, gbmodels.SubscriptionStatusExpired, sub.Status)
+			require.Nil(t, sub.LastNotifyAt)
+			require.Equal(t, 481, sendCatalogPush(h, conn, req))
+		})
+	}
+}
+
+func TestNotifyZeroCoordinateWarningPerDevice(t *testing.T) {
+	db, h, conn := newCatalogPushTest(t)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbMobilePositionLatest{}))
+	var d gbmodels.GbDevice
+	require.NoError(t, db.First(&d).Error)
+	require.NoError(t, db.Create(&gbmodels.GbDeviceSubscription{DeviceID: d.ID, Kind: gbmodels.SubscriptionKindMobilePosition, Enabled: true, Status: gbmodels.SubscriptionStatusActive, Event: "presence", CallID: "new-call"}).Error)
+	svc := subscribe.NewService(db, nil, time.Now)
+	svc.SetProcessor(gbmodels.SubscriptionKindMobilePosition, subscribe.NewPositionProcessor(db, time.Now, func() bool { return false }))
+	h.SetNotifier(svc)
+	core, logs := observer.New(zap.WarnLevel)
+	old := app.ZapLog
+	app.ZapLog = zap.New(core)
+	t.Cleanup(func() { app.ZapLog = old })
+	for i, code := range []string{d.DeviceID, d.DeviceID, pushedChannel} {
+		req := catalogPushRequest(uint32(i+1), "ON")
+		req.AppendHeader(sip.NewHeader("Event", "presence"))
+		req.SetBody([]byte(`<Notify><CmdType>MobilePosition</CmdType><SN>1</SN><DeviceID>` + code + `</DeviceID><SumNum>1</SumNum><DeviceList Num="1"><Item><DeviceID>` + code + `</DeviceID><Longitude>0</Longitude><Latitude>0</Latitude></Item></DeviceList></Notify>`))
+		require.Equal(t, 200, sendCatalogPush(h, conn, req))
+	}
+	require.Equal(t, 2, logs.FilterMessage("GB28181 NOTIFY 业务处理失败").Len())
+	var count int64
+	require.NoError(t, db.Model(&gbmodels.GbMobilePositionLatest{}).Count(&count).Error)
+	require.Zero(t, count)
+}
+
+func TestZeroPositionWarningWindow(t *testing.T) {
+	h := NewNotifyHandler(nil)
+	now := time.Now()
+	require.True(t, h.warnZeroPosition("D", now))
+	require.False(t, h.warnZeroPosition("D", now.Add(9*time.Minute)))
+	require.True(t, h.warnZeroPosition("D", now.Add(10*time.Minute)))
 }

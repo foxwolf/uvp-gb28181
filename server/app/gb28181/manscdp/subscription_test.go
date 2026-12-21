@@ -247,3 +247,23 @@ func TestParseAlarmNotify_ParsesStandardNestedInfo(t *testing.T) {
 	require.Equal(t, 2, *alarm.AlarmType)
 	require.Equal(t, "EventType=1", alarm.AlarmTypeParam)
 }
+
+func TestPositionNotifyRejectsNonNotifyRoot(t *testing.T) {
+	for _, root := range []string{"Response", "Query"} {
+		_, err := ParseMobilePositionNotify([]byte("<" + root + "><CmdType>MobilePosition</CmdType><SN>2</SN><DeviceID>C</DeviceID><Time>2026-12-21T17:44:23</Time><Longitude>116</Longitude><Latitude>39</Latitude></" + root + ">"))
+		require.Error(t, err)
+		_, err = ParsePTZPrecisePositionNotify([]byte("<" + root + "><CmdType>PTZPosition</CmdType><SN>2</SN><DeviceID>C</DeviceID><Result>OK</Result></" + root + ">"))
+		require.Error(t, err)
+	}
+}
+
+func TestSubscriptionConfirmationOnlyAcceptsPlainSuccess(t *testing.T) {
+	const start = "<Response><CmdType>PTZPosition</CmdType><DeviceID>D</DeviceID>"
+	for _, fields := range []string{
+		"<SN>2</SN><Result>ERROR</Result>", "<Result>OK</Result>",
+		"<SN>2</SN><Result>OK</Result><Pan>0</Pan>",
+		"<SN>2</SN><Result>OK</Result><DeviceList/>",
+	} {
+		require.False(t, IsSubscriptionConfirmation([]byte(start+fields+"</Response>")), fields)
+	}
+}

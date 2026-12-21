@@ -8,7 +8,7 @@ import (
 )
 
 type PTZNotificationSink interface {
-	OnPTZNotify(context.Context, string, string, string, []byte) error
+	OnPTZNotify(context.Context, string, string, string, []byte) ([]byte, error)
 }
 
 type PTZNotificationRelay interface {
@@ -16,7 +16,7 @@ type PTZNotificationRelay interface {
 }
 
 // PTZProcessor forwards a validated subscription notification with the
-// subscription's main device identity and the XML target left in the body.
+// subscription's main device identity and the channel resolved by the sink.
 type PTZProcessor struct {
 	sink  PTZNotificationSink
 	relay PTZNotificationRelay
@@ -36,11 +36,12 @@ func (p *PTZProcessor) Process(ctx context.Context, device *gbmodels.GbDevice, n
 	if p == nil || p.sink == nil || device == nil {
 		return fmt.Errorf("PTZ 精准通知处理器未就绪")
 	}
-	if err := p.sink.OnPTZNotify(ctx, device.DeviceID, notification.CallID, notification.CSeq, notification.Body); err != nil {
+	relayBody, err := p.sink.OnPTZNotify(ctx, device.DeviceID, notification.CallID, notification.CSeq, notification.Body)
+	if err != nil {
 		return err
 	}
 	if p.relay != nil {
-		p.relay.RelayPTZNotify(ctx, device.DeviceID, notification.CallID, notification.CSeq, notification.Body)
+		p.relay.RelayPTZNotify(ctx, device.DeviceID, notification.CallID, notification.CSeq, relayBody)
 	}
 	return nil
 }

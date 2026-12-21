@@ -17,6 +17,7 @@ type Notification struct {
 	CSeq              string
 	Source            string
 	Sender, Transport string
+	Confirmation      bool
 	SubscriptionState string
 	Expires           int
 	Body              []byte
@@ -45,6 +46,7 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 	if s == nil || s.db == nil || !notification.Kind.Valid() || strings.TrimSpace(notification.DeviceCode) == "" || notification.CallID == "" {
 		return fmt.Errorf("非法订阅通知")
 	}
+	strictDialog := notification.Kind == gbmodels.SubscriptionKindCatalog || notification.Confirmation
 	var sub gbmodels.GbDeviceSubscription
 	query := s.db.WithContext(ctx).
 		Where("kind = ? AND enabled = ? AND call_id = ?", notification.Kind, true, notification.CallID)
@@ -53,7 +55,7 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 		return notificationStorageError(notification.Kind, result.Error)
 	}
 	if result.RowsAffected == 0 {
-		if notification.Kind == gbmodels.SubscriptionKindCatalog {
+		if strictDialog {
 			return ErrCatalogDialog
 		}
 		return fmt.Errorf("未匹配到活动订阅")
@@ -66,7 +68,7 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 	if result.RowsAffected == 0 {
 		return fmt.Errorf("订阅设备不存在")
 	}
-	if notification.Kind == gbmodels.SubscriptionKindCatalog {
+	if strictDialog {
 		if !notification.matchesRegistration(&device, s.now(), false) {
 			return ErrCatalogSource
 		}
@@ -77,7 +79,7 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 	if notification.DeviceCode != device.DeviceID {
 		var channel gbmodels.GbChannel
 		target := s.db.WithContext(ctx).Where("device_id = ? AND channel_id = ?", device.DeviceID, notification.DeviceCode)
-		if notification.Kind == gbmodels.SubscriptionKindCatalog {
+		if strictDialog {
 			target = target.Where("owner_dept_id = ? AND deleted_at IS NULL", device.OwnerDeptID)
 		}
 		channelResult := target.Limit(1).Find(&channel)
@@ -85,7 +87,7 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 			return notificationStorageError(notification.Kind, channelResult.Error)
 		}
 		if channelResult.RowsAffected == 0 {
-			if notification.Kind == gbmodels.SubscriptionKindCatalog {
+			if strictDialog {
 				return ErrCatalogSource
 			}
 			return fmt.Errorf("通知设备编码不属于订阅设备")
@@ -95,6 +97,10 @@ func (s *Service) OnNotify(ctx context.Context, notification Notification) error
 		return s.db.WithContext(ctx).Model(&sub).Updates(map[string]any{
 			"status": gbmodels.SubscriptionStatusExpired, "next_action_at": nil,
 		}).Error
+	}
+	// 订阅确认只验证来源和对话，不更新最后业务通知时间或续订期限。
+	if notification.Confirmation {
+		return nil
 	}
 	if processor, ok := s.processors.Load(notification.Kind); ok {
 		if err := processor.(Processor).Process(ctx, &device, notification); err != nil {

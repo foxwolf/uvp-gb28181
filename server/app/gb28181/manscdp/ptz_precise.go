@@ -293,15 +293,19 @@ func parsePTZPreciseStatusResponse(body []byte, expectedCmdType string) (*PTZPre
 }
 
 type PTZPrecisePositionNotify struct {
-	CmdType  string   `xml:"CmdType"`
-	SN       int      `xml:"SN"`
-	DeviceID string   `xml:"DeviceID"`
-	Time     string   `xml:"Time"`
-	Pan      *float64 `xml:"Pan"`
-	Tilt     *float64 `xml:"Tilt"`
-	Zoom     *float64 `xml:"Zoom"`
-	Focus    *float64 `xml:"Focus"`
-	Iris     *float64 `xml:"Iris"`
+	XMLName              xml.Name `xml:"Notify"`
+	CmdType              string   `xml:"CmdType"`
+	SN                   int      `xml:"SN"`
+	DeviceID             string   `xml:"DeviceID"`
+	Time                 string   `xml:"Time,omitempty"`
+	Pan                  *float64 `xml:"Pan"`
+	Tilt                 *float64 `xml:"Tilt"`
+	Zoom                 *float64 `xml:"Zoom"`
+	Focus                *float64 `xml:"Focus"`
+	Iris                 *float64 `xml:"Iris"`
+	HorizontalFieldAngle string   `xml:"HorizontalFieldAngle,omitempty"`
+	VerticalFieldAngle   string   `xml:"VerticalFieldAngle,omitempty"`
+	MaxViewDistance      string   `xml:"MaxViewDistance,omitempty"`
 }
 
 func ParsePTZPrecisePositionNotify(body []byte) (*PTZPrecisePositionNotify, error) {

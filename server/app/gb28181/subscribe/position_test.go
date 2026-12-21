@@ -242,3 +242,15 @@ func TestPositionProcessor_WriteBackSkippedWhenChannelUnknown(t *testing.T) {
 	require.NoError(t, db.Model(&gbmodels.GbMobilePositionLatest{}).Count(&latestCount).Error)
 	require.EqualValues(t, 1, latestCount, "位置表照常落库")
 }
+
+func TestPositionProcessor_ZeroDoesNotMaskOtherFailure(t *testing.T) {
+	db, device := newPositionTestDB(t)
+	p := NewPositionProcessor(db, time.Now, func() bool { return false })
+	body := []byte(`<Notify><CmdType>MobilePosition</CmdType><SN>9</SN><DeviceID>D</DeviceID><SumNum>2</SumNum><DeviceList Num="2">
+<Item><DeviceID>NOFIX</DeviceID><Longitude>0</Longitude><Latitude>0</Latitude></Item>
+<Item><DeviceID>BADTIME</DeviceID><CaptureTime>bad</CaptureTime><Longitude>116</Longitude><Latitude>39</Latitude></Item>
+</DeviceList></Notify>`)
+	err := p.Process(context.Background(), device, Notification{Body: body})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrZeroPosition)
+}

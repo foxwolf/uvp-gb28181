@@ -67,3 +67,70 @@ func TestNotifyHandler_PTZPositionPersistsChannelStateThroughSubscriptionDialog(
 	require.Len(t, tx.Result(), 1)
 	require.EqualValues(t, 200, tx.Result()[0].StatusCode)
 }
+
+type ptzRelayCapture struct{ body []byte }
+
+func (r *ptzRelayCapture) RelayPTZNotify(_ context.Context, _, _, _ string, body []byte) {
+	r.body = body
+}
+
+func TestPTZNotifyDeviceTargetUsesOnlyUnambiguousCamera(t *testing.T) {
+	db, h, conn := newCatalogPushTest(t)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbPTZOperation{}, &gbmodels.GbPTZState{}))
+	var device gbmodels.GbDevice
+	require.NoError(t, db.First(&device).Error)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("channel_id = ?", pushedChannel).Update("channel_type", gbmodels.ChannelTypeCamera).Error)
+	until := time.Now().Add(time.Hour)
+	require.NoError(t, db.Create(&gbmodels.GbDeviceSubscription{DeviceID: device.ID, Kind: gbmodels.SubscriptionKindPTZPrecisePosition,
+		Enabled: true, Status: gbmodels.SubscriptionStatusActive, ExpiresAt: &until, Event: "PTZPosition", CallID: "new-call"}).Error)
+	relay := &ptzRelayCapture{}
+	sink, err := ptz.NewService(db, notifyPTZSender{}, time.Now)
+	require.NoError(t, err)
+	p := subscribe.NewPTZProcessor(sink)
+	p.SetRelay(relay)
+	svc := subscribe.NewService(db, nil, time.Now)
+	svc.SetProcessor(gbmodels.SubscriptionKindPTZPrecisePosition, p)
+	h.SetNotifier(svc)
+	now := time.Now()
+	for _, c := range []gbmodels.GbChannel{
+		{ChannelID: "alarm", ChannelType: gbmodels.ChannelTypeAlarmInput, OwnerDeptID: 1},
+		{ChannelID: "foreign", ChannelType: gbmodels.ChannelTypeCamera, OwnerDeptID: 2},
+		{ChannelID: "deleted", ChannelType: gbmodels.ChannelTypeIPCamera, OwnerDeptID: 1, DeletedAt: &now},
+		{ChannelID: "withdrawn", ChannelType: gbmodels.ChannelTypeIPCamera, OwnerDeptID: 1},
+	} {
+		c.DeviceID = device.DeviceID
+		require.NoError(t, db.Create(&c).Error)
+	}
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("channel_id = ?", "withdrawn").Update("catalog_present", false).Error)
+	check := func(target, want string) {
+		t.Helper()
+		relay.body = nil
+		req := catalogPushRequest(2, "ON")
+		req.AppendHeader(sip.NewHeader("Event", "PTZPosition"))
+		req.SetBody([]byte(`<Notify><DeviceID>` + target + `</DeviceID><CmdType>PTZPosition</CmdType><SN>5226</SN><Pan>326.01</Pan><Tilt>0.00</Tilt><Zoom>1.00</Zoom><HorizontalFieldAngle>99.80</HorizontalFieldAngle><VerticalFieldAngle>52.30</VerticalFieldAngle></Notify>`))
+		require.Equal(t, 200, sendCatalogPush(h, conn, req))
+		var states []gbmodels.GbPTZState
+		require.NoError(t, db.Find(&states).Error)
+		if want == "" {
+			require.Empty(t, states)
+			require.Empty(t, relay.body)
+			return
+		}
+		require.Len(t, states, 1)
+		require.Equal(t, want, states[0].ChannelCode)
+		require.Equal(t, 326.01, *states[0].Pan)
+		require.Contains(t, string(relay.body), "<DeviceID>"+want+"</DeviceID>")
+		require.Contains(t, string(relay.body), "<HorizontalFieldAngle>99.80</HorizontalFieldAngle>")
+		require.Contains(t, string(relay.body), "<VerticalFieldAngle>52.30</VerticalFieldAngle>")
+		require.NoError(t, db.Delete(&states[0]).Error)
+	}
+	check(device.DeviceID, pushedChannel)
+	check("unrelated", "")
+	check("foreign", "")
+	check("deleted", "")
+	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: device.DeviceID, ChannelID: "second", OwnerDeptID: 1, ChannelType: gbmodels.ChannelTypeIPCamera}).Error)
+	check(device.DeviceID, "")
+	check(pushedChannel, pushedChannel)
+	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: device.DeviceID, ChannelID: device.DeviceID, OwnerDeptID: 1, ChannelType: gbmodels.ChannelTypeIPCamera}).Error)
+	check(device.DeviceID, device.DeviceID)
+}

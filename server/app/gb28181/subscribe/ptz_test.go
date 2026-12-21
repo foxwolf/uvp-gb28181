@@ -18,12 +18,12 @@ type ptzNotificationSinkRecorder struct {
 	err        error
 }
 
-func (r *ptzNotificationSinkRecorder) OnPTZNotify(_ context.Context, deviceCode, callID, cseq string, body []byte) error {
+func (r *ptzNotificationSinkRecorder) OnPTZNotify(_ context.Context, deviceCode, callID, cseq string, body []byte) ([]byte, error) {
 	r.deviceCode = deviceCode
 	r.callID = callID
 	r.cseq = cseq
 	r.body = append([]byte(nil), body...)
-	return r.err
+	return body, r.err
 }
 
 type ptzNotificationRelayRecorder struct {

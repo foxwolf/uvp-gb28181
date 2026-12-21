@@ -112,6 +112,20 @@ func BuildSubscriptionQueryWithProfile(profile protocol.Profile, kind gbmodels.S
 	return body, event, nil
 }
 
+// IsSubscriptionConfirmation 仅识别由 NOTIFY 携带的纯订阅确认，带有业务字段的应答不作成功确认。
+func IsSubscriptionConfirmation(body []byte) bool {
+	var ack struct {
+		XMLName  xml.Name `xml:"Response"`
+		CmdType  string
+		SN       int
+		DeviceID string
+		Result   string
+		Extra    *struct{} `xml:",any"`
+	}
+	return newDecoder(body).Decode(&ack) == nil && ack.Extra == nil && ack.SN > 0 &&
+		ack.CmdType != "" && strings.TrimSpace(ack.DeviceID) != "" && strings.EqualFold(strings.TrimSpace(ack.Result), "OK")
+}
+
 // ResolveSubscriptionKind accepts standard and common vendor Event-header variants.
 func ResolveSubscriptionKind(event string, body []byte) (gbmodels.SubscriptionKind, error) {
 	head, err := ParseHead(body)
@@ -209,9 +223,10 @@ type MobilePositionDeviceList struct {
 // [MobilePositionNotify.Positions] 的归一化结果 —— 与 [ParseAlarmNotify] 的
 // 「根字段 + 嵌套 Info 双读」是同一思路。
 type MobilePositionNotify struct {
-	CmdType  string `xml:"CmdType"`
-	SN       string `xml:"SN"`
-	DeviceID string `xml:"DeviceID"`
+	XMLName  xml.Name `xml:"Notify"`
+	CmdType  string   `xml:"CmdType"`
+	SN       string   `xml:"SN"`
+	DeviceID string   `xml:"DeviceID"`
 	// Time 是两形态共有的元素，但**语义不同**：2016 = 采集时间；2022 = 上报通知时间。
 	Time string `xml:"Time"`
 

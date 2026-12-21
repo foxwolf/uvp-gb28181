@@ -2,6 +2,7 @@ package subscribe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
 )
+
+var ErrZeroPosition = errors.New("位置坐标不能为 0")
 
 type PositionProcessor struct {
 	db             *gorm.DB
@@ -52,7 +55,7 @@ func (p *PositionProcessor) Process(ctx context.Context, device *gbmodels.GbDevi
 	}
 	// 逐条独立落库，不整包成功/失败：
 	//   · 单条脏数据（坐标为 0 / 采集时间非法）只跳过该条；
-	//   · 整包全废时才返回首个错误 —— 保持改动前「零坐标必须报错」的契约
+	//   · 整包全废才返回错误，优先保留不能被零坐标限频掩盖的其他错误
 	//     （单设备场景恰好只有 1 条，行为与改动前逐字节一致）。
 	// 不因一条失败就整包回滚是刻意的：一台上报异常不该连坐掉同包里其它设备的合法位置。
 	var (
@@ -63,7 +66,7 @@ func (p *PositionProcessor) Process(ctx context.Context, device *gbmodels.GbDevi
 	for _, position := range positions {
 		if err := p.saveOne(ctx, device, position); err != nil {
 			skipped++
-			if firstErr == nil {
+			if firstErr == nil || firstErr == ErrZeroPosition {
 				firstErr = err
 			}
 			continue
@@ -92,7 +95,7 @@ func (p *PositionProcessor) Process(ctx context.Context, device *gbmodels.GbDevi
 // → 回写通道坐标。
 func (p *PositionProcessor) saveOne(ctx context.Context, device *gbmodels.GbDevice, position manscdp.MobilePositionItem) error {
 	if position.Longitude == 0 || position.Latitude == 0 {
-		return fmt.Errorf("位置坐标不能为 0")
+		return ErrZeroPosition
 	}
 	// CaptureTime 由解析层归一化保证非空：2022 取 Item/CaptureTime，2016 取根 Time。
 	eventTime, err := parsePositionTime(position.CaptureTime)
