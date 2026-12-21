@@ -236,3 +236,148 @@ type fakeLiveCurrent struct {
 }
 
 func (f *fakeLiveCurrent) CurrentLiveRef(string) (stream.LiveRef, bool) { return f.ref, f.exists }
+
+func TestEngineReestablishesLostPlanRecordingBeforeClosingGap(t *testing.T) {
+	ctx := context.Background()
+	db := newRepositoryTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.GbChannel{}))
+	ch := models.GbChannel{DeviceID: "D", ChannelID: "C", Status: models.ChannelStatusOnline, RecordingMode: models.RecordingModeContinuous}
+	require.NoError(t, db.Create(&ch).Error)
+	now := time.Now()
+	source := &recoveredPlanStopper{ref: stream.LiveRef{StreamID: "D_C", Generation: 1, SSRC: "001"}}
+	live := &fakePlanLive{result: &play.Result{StreamID: "D_C", Generation: 1, SSRC: "001"}}
+	rec := &fakePlanRecording{}
+	leases := play.NewSourceLeaseRegistry()
+	engine := NewEngine(db, NewOrchestrator(live, rec, leases, source), EngineOptions{Now: func() time.Time { return now }})
+	engine.SetLiveCurrentProvider(source)
+	check := func(actual string, generation uint64, open int64) {
+		t.Helper()
+		var state models.GbRecordingPlanChannelState
+		require.NoError(t, db.First(&state, "channel_id = ?", ch.ID).Error)
+		require.Equal(t, actual, state.ActualState)
+		require.Equal(t, generation, state.Generation)
+		var gaps int64
+		require.NoError(t, db.Model(&models.GbRecordingPlanGap{}).Where("ended_at IS NULL").Count(&gaps).Error)
+		require.Equal(t, open, gaps)
+	}
+	require.NoError(t, engine.Heal(ctx))
+	check(models.RecordingStateRecording, 1, 0)
+	source.ref = stream.LiveRef{}
+	live.result, live.err = nil, errors.New("device offline")
+	require.NoError(t, engine.ObserveStream(ctx, "D_C", false))
+	now = now.Add(3 * time.Second)
+	require.NoError(t, engine.Dispatch(ctx))
+	check(models.RecordingStateRecovering, 1, 1)
+	require.False(t, leases.HasLease("D_C"))
+
+	source.ref = stream.LiveRef{StreamID: "D_C", Generation: 2, SSRC: "002"}
+	live.result, live.err = &play.Result{StreamID: "D_C", Generation: 2, SSRC: "002"}, nil
+	rec.beginErr = errors.New("recorder unavailable")
+	now = now.Add(time.Minute)
+	require.NoError(t, engine.Heal(ctx))
+	check(models.RecordingStateRecovering, 1, 1)
+	require.False(t, leases.HasLease("D_C"))
+
+	rec.beginErr = nil
+	now = now.Add(time.Minute)
+	require.NoError(t, engine.Heal(ctx))
+	check(models.RecordingStateRecording, 2, 0)
+	require.Equal(t, 3, rec.recordCalls)
+	require.Equal(t, 1, leases.LeaseCount("D_C"))
+	require.Zero(t, source.calls, "must not stop the replacement stream")
+
+	// 注销 Hook 可能先于点播对账更新云录像状态，此时当前流引用仍然存在。
+	require.NoError(t, db.Model(&ch).Updates(map[string]any{
+		"cloud_recording_enabled": true, "cloud_recording_state": models.CloudRecordingStateWaiting,
+	}).Error)
+	rec.beginErr = errors.New("recording stopped")
+	require.NoError(t, engine.ObserveStream(ctx, "D_C", false))
+	now = now.Add(3 * time.Second)
+	require.NoError(t, engine.Dispatch(ctx))
+	check(models.RecordingStateRecovering, 2, 1)
+	require.False(t, leases.HasLease("D_C"))
+}
+
+type blockingPlanOperator struct {
+	started chan uint
+	release chan struct{}
+}
+
+func (op *blockingPlanOperator) Start(ctx context.Context, target ChannelTarget) (*play.Result, error) {
+	op.started <- target.ID
+	if target.DeviceCode == "slow" {
+		select {
+		case <-op.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &play.Result{StreamID: target.ChannelCode, Generation: 1}, nil
+}
+
+func (*blockingPlanOperator) Stop(context.Context, uint) error { return nil }
+
+func TestDispatchDuringSlowHeal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		workers int
+	}{
+		{"free worker starts another channel", 2},
+		{"saturated pool leaves work due", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newRepositoryTestDB(t)
+			require.NoError(t, db.AutoMigrate(&models.GbChannel{}))
+			add := func(device string) uint {
+				t.Helper()
+				ch := models.GbChannel{DeviceID: device, ChannelID: device, Status: models.ChannelStatusOnline, RecordingMode: models.RecordingModeContinuous}
+				require.NoError(t, db.Create(&ch).Error)
+				require.NoError(t, db.Create(&models.GbRecordingPlanChannelState{
+					ChannelID: ch.ID, ActualState: models.RecordingStateIdle, DesiredState: models.RecordingDesiredRecording, ReconcileAt: time.Now(),
+				}).Error)
+				return ch.ID
+			}
+			slow := add("slow")
+			op := &blockingPlanOperator{started: make(chan uint, 4), release: make(chan struct{})}
+			engine := NewEngine(db, op, EngineOptions{Workers: tc.workers})
+			heal := make(chan error, 1)
+			go func() { heal <- engine.Heal(context.Background()) }()
+			finishHeal := sync.OnceFunc(func() {
+				close(op.release)
+				require.NoError(t, <-heal)
+			})
+			defer finishHeal()
+			select {
+			case id := <-op.started:
+				require.Equal(t, slow, id)
+			case <-time.After(3 * time.Second):
+				t.Fatal("heal never started")
+			}
+			// 租约到期后仍在等待设备应答，不得重复执行同一通道。
+			require.NoError(t, db.Model(&models.GbRecordingPlanChannelState{}).Where("channel_id = ?", slow).Update("lease_until", time.Now().Add(-time.Second)).Error)
+			fast := add("fast")
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- engine.Dispatch(ctx) }()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				finishHeal()
+				<-done
+				t.Fatal("dispatch blocked by another channel")
+			}
+			if tc.workers == 1 {
+				require.Empty(t, op.started)
+				finishHeal()
+				require.NoError(t, engine.Dispatch(context.Background()))
+			}
+			require.Len(t, op.started, 1)
+			require.Equal(t, fast, <-op.started)
+			var stored models.GbRecordingPlanChannelState
+			require.NoError(t, db.First(&stored, fast).Error)
+			require.Equal(t, models.RecordingStateRecording, stored.ActualState)
+		})
+	}
+}

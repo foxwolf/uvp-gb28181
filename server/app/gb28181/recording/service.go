@@ -170,6 +170,29 @@ func (s *Service) BeginPlayback(ctx context.Context, streamID string) error {
 	return err
 }
 
+// BeginPlanRecording 只有目标通道的当前流已起录才能关闭计划缺口。
+// 普通点播的 BeginPlayback 允许录像处于 waiting/failed，不能把它的 nil 当作起录成功。
+func (s *Service) BeginPlanRecording(ctx context.Context, channelID uint, streamID string) error {
+	unlock := s.locks.Lock(channelID)
+	defer unlock()
+
+	channel, err := s.repo.GetChannel(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	if !channel.CloudRecordingEnabled || !bool(channel.CatalogPresent) || channel.StreamID != streamID {
+		return errors.New("计划录像已停用或通道当前流已变更")
+	}
+	stored, err := s.startRecordingLocked(ctx, channel, streamID)
+	if err != nil {
+		return err
+	}
+	if !stored.CloudRecordingEnabled || stored.StreamID != streamID || stored.CloudRecordingState != models.CloudRecordingStateRecording {
+		return fmt.Errorf("计划录像未启动（%s）: %s", stored.CloudRecordingState, stored.CloudRecordingError)
+	}
+	return nil
+}
+
 func (s *Service) EndPlayback(ctx context.Context, streamID string) error {
 	channel, err := s.repo.FindChannelByStream(ctx, streamID)
 	if err != nil || channel == nil {

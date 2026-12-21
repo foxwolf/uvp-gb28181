@@ -17,7 +17,7 @@ type LiveEnsurer interface {
 
 type RecordingLifecycle interface {
 	Enable(context.Context, uint) (*models.GbChannel, error)
-	BeginPlayback(context.Context, string) error
+	BeginPlanRecording(context.Context, uint, string) error
 	Disable(context.Context, uint) (*models.GbChannel, error)
 }
 
@@ -77,35 +77,47 @@ func (o *Orchestrator) SetCombinedLeaseChecker(checker SourceLeaseChecker) { o.a
 func (o *Orchestrator) Start(ctx context.Context, target ChannelTarget) (*play.Result, error) {
 	unlock := o.lockChannel(target.ID)
 	defer unlock()
-	if current, ok := o.current(target.ID); ok {
-		result := *current.result
-		result.Reused = true
-		return &result, nil
-	}
-	if _, err := o.recording.Enable(ctx, target.ID); err != nil {
-		return nil, &OrchestrationError{Stage: FailureRecordStart, Err: err}
-	}
-	result, err := o.live.EnsureLive(ctx, play.Request{DeviceID: target.DeviceCode, ChannelID: target.ChannelCode, Trigger: "recording-plan"})
-	if err != nil {
-		stage := FailureStreamStart
-		if errors.Is(err, play.ErrStreamNotReady) || errors.Is(err, play.ErrPlayTimeout) {
-			stage = FailureMediaWait
+	current, reused := o.current(target.ID)
+	if reused && !o.isCurrent(current.result) {
+		// 固定流可能已有新代次。只释放旧租约，不能按流名停止新会话。
+		if err := o.forget(target.ID, current); err != nil {
+			return nil, err
 		}
-		return nil, &OrchestrationError{Stage: stage, Err: err}
+		reused = false
 	}
-	if result == nil || result.StreamID == "" || result.Generation == 0 {
-		return nil, &OrchestrationError{Stage: FailureMediaWait, Err: errors.New("媒体流缺少有效代际")}
+	if !reused {
+		if _, err := o.recording.Enable(ctx, target.ID); err != nil {
+			return nil, &OrchestrationError{Stage: FailureRecordStart, Err: err}
+		}
+		result, err := o.live.EnsureLive(ctx, play.Request{DeviceID: target.DeviceCode, ChannelID: target.ChannelCode, Trigger: "recording-plan"})
+		if err != nil {
+			stage := FailureStreamStart
+			if errors.Is(err, play.ErrStreamNotReady) || errors.Is(err, play.ErrPlayTimeout) {
+				stage = FailureMediaWait
+			}
+			return nil, &OrchestrationError{Stage: stage, Err: err}
+		}
+		if result == nil || result.StreamID == "" || result.Generation == 0 {
+			return nil, &OrchestrationError{Stage: FailureMediaWait, Err: errors.New("媒体流缺少有效代际")}
+		}
+		current.result = result
+		current.lease = o.leases.Acquire(result.StreamID, result.Generation, fmt.Sprintf("recording-plan:%d", target.ID))
 	}
-	lease := o.leases.Acquire(result.StreamID, result.Generation, fmt.Sprintf("recording-plan:%d", target.ID))
-	if err := o.recording.BeginPlayback(ctx, result.StreamID); err != nil {
-		_ = lease.Release()
+	// 同一代流也可能已经停录，必须确认录像机状态。
+	if err := o.recording.BeginPlanRecording(ctx, target.ID, current.result.StreamID); err != nil {
+		_ = o.forget(target.ID, current)
 		return nil, &OrchestrationError{Stage: FailureRecordStart, Err: err}
+	}
+	if !o.isCurrent(current.result) {
+		_ = o.forget(target.ID, current)
+		return nil, &OrchestrationError{Stage: FailureMediaWait, Err: errors.New("起录期间媒体流已变更")}
 	}
 	o.activeMu.Lock()
-	o.active[target.ID] = activePlanRecording{result: result, lease: lease}
+	o.active[target.ID] = current
 	o.activeMu.Unlock()
-	copyResult := *result
-	return &copyResult, nil
+	result := *current.result
+	result.Reused = reused || result.Reused
+	return &result, nil
 }
 
 func (o *Orchestrator) Stop(ctx context.Context, channelID uint) error {
@@ -147,6 +159,21 @@ func (o *Orchestrator) Stop(ctx context.Context, channelID uint) error {
 			return err
 		}
 	}
+	return o.forget(channelID, current)
+}
+
+func (o *Orchestrator) isCurrent(result *play.Result) bool {
+	provider, ok := o.stopper.(LiveCurrentProvider)
+	if !ok {
+		return true
+	}
+	ref, exists := provider.CurrentLiveRef(result.StreamID)
+	return exists && ref.Generation == result.Generation && ref.SSRC == result.SSRC &&
+		(result.Node == nil || ref.NodeID == result.Node.ID)
+}
+
+// 调用方已持有该通道的锁。
+func (o *Orchestrator) forget(channelID uint, current activePlanRecording) error {
 	if err := current.lease.Release(); err != nil {
 		return err
 	}

@@ -61,7 +61,7 @@ func (r *Repository) BindChannels(ctx context.Context, planID uint64, ownerDeptI
 	return err
 }
 
-func (r *Repository) ClaimDueStates(ctx context.Context, owner string, now time.Time, ttl time.Duration, batch int) ([]models.GbRecordingPlanChannelState, error) {
+func (r *Repository) dueChannelIDs(ctx context.Context, now time.Time, batch int) ([]uint, error) {
 	if batch <= 0 {
 		return nil, nil
 	}
@@ -69,26 +69,38 @@ func (r *Repository) ClaimDueStates(ctx context.Context, owner string, now time.
 	err := r.db.WithContext(ctx).Model(&models.GbRecordingPlanChannelState{}).
 		Where("reconcile_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", now, now).
 		Order("reconcile_at, channel_id").Limit(batch).Pluck("channel_id", &candidates).Error
+	return candidates, err
+}
+
+func (r *Repository) claimDueState(ctx context.Context, channelID uint, owner string, now time.Time, ttl time.Duration) (*models.GbRecordingPlanChannelState, error) {
+	result := r.db.WithContext(ctx).Model(&models.GbRecordingPlanChannelState{}).
+		Where("channel_id = ? AND reconcile_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", channelID, now, now).
+		Updates(map[string]any{"lease_owner": owner, "lease_until": now.Add(ttl)})
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, result.Error
+	}
+	var row models.GbRecordingPlanChannelState
+	found := r.db.WithContext(ctx).Where("channel_id = ? AND lease_owner = ?", channelID, owner).Limit(1).Find(&row)
+	if found.Error != nil || found.RowsAffected == 0 {
+		return nil, found.Error
+	}
+	return &row, nil
+}
+
+func (r *Repository) ClaimDueStates(ctx context.Context, owner string, now time.Time, ttl time.Duration, batch int) ([]models.GbRecordingPlanChannelState, error) {
+	candidates, err := r.dueChannelIDs(ctx, now, batch)
 	if err != nil {
 		return nil, err
 	}
-	leaseUntil := now.Add(ttl)
 	claimed := make([]models.GbRecordingPlanChannelState, 0, len(candidates))
 	for _, channelID := range candidates {
-		result := r.db.WithContext(ctx).Model(&models.GbRecordingPlanChannelState{}).
-			Where("channel_id = ? AND reconcile_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", channelID, now, now).
-			Updates(map[string]any{"lease_owner": owner, "lease_until": leaseUntil})
-		if result.Error != nil {
-			return nil, result.Error
-		}
-		if result.RowsAffected == 0 {
-			continue
-		}
-		var row models.GbRecordingPlanChannelState
-		if err := r.db.WithContext(ctx).First(&row, "channel_id = ?", channelID).Error; err != nil {
+		row, err := r.claimDueState(ctx, channelID, owner, now, ttl)
+		if err != nil {
 			return nil, err
 		}
-		claimed = append(claimed, row)
+		if row != nil {
+			claimed = append(claimed, *row)
+		}
 	}
 	return claimed, nil
 }

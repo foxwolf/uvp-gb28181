@@ -182,7 +182,7 @@ func (f *fakePlanRecording) Enable(context.Context, uint) (*models.GbChannel, er
 	}
 	return &models.GbChannel{}, nil
 }
-func (f *fakePlanRecording) BeginPlayback(context.Context, string) error {
+func (f *fakePlanRecording) BeginPlanRecording(context.Context, uint, string) error {
 	f.recordCalls++
 	if f.order != nil {
 		*f.order = append(*f.order, "record")
@@ -225,3 +225,38 @@ func (f *fakePlanStopper) StopOnNoneReader(_ context.Context, ref stream.LiveRef
 type alwaysPlanLease bool
 
 func (answer alwaysPlanLease) HasLease(string) bool { return bool(answer) }
+
+func TestOrchestratorReplacesLeaseWhenFixedStreamGenerationChanges(t *testing.T) {
+	ctx := context.Background()
+	target := ChannelTarget{ID: 7, DeviceCode: "D", ChannelCode: "C"}
+	source := &recoveredPlanStopper{ref: stream.LiveRef{StreamID: "D_C", Generation: 1}}
+	live := &fakePlanLive{result: &play.Result{StreamID: "D_C", Generation: 1}}
+	rec := &fakePlanRecording{}
+	leases := play.NewSourceLeaseRegistry()
+	o := NewOrchestrator(live, rec, leases, source)
+	_, err := o.Start(ctx, target)
+	require.NoError(t, err)
+	source.ref.Generation = 2
+	live.result = &play.Result{StreamID: "D_C", Generation: 2}
+	replacement, err := o.Start(ctx, target)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, replacement.Generation)
+	require.Equal(t, 2, rec.recordCalls)
+	require.Equal(t, 1, leases.LeaseCount("D_C"))
+	require.Zero(t, source.calls)
+}
+
+func TestOrchestratorRechecksRecorderWhenRestartingSameLive(t *testing.T) {
+	ctx := context.Background()
+	target := ChannelTarget{ID: 7, DeviceCode: "D", ChannelCode: "C"}
+	source := &recoveredPlanStopper{ref: stream.LiveRef{StreamID: "D_C", Generation: 1}}
+	rec := &fakePlanRecording{}
+	leases := play.NewSourceLeaseRegistry()
+	o := NewOrchestrator(&fakePlanLive{result: &play.Result{StreamID: "D_C", Generation: 1}}, rec, leases, source)
+	_, err := o.Start(ctx, target)
+	require.NoError(t, err)
+	rec.beginErr = errors.New("recorder stopped")
+	_, err = o.Start(ctx, target)
+	require.ErrorIs(t, err, rec.beginErr)
+	require.False(t, leases.HasLease("D_C"))
+}

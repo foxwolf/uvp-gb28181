@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/play"
+	"uvplatform.com/uvp-gb28181/app/gb28181/recordingplan"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 )
 
@@ -383,4 +385,45 @@ func TestObserveUnregisteredStreamKeepsDisabledChannelDisabled(t *testing.T) {
 	storedSession, err := repo.FindSessionByMedia(context.Background(), session.NodeID, session.VHost, session.App, session.Stream)
 	require.NoError(t, err)
 	require.Equal(t, models.RecordingSessionStateStopped, storedSession.State)
+}
+
+type planLiveSource struct{}
+
+func (planLiveSource) EnsureLive(context.Context, play.Request) (*play.Result, error) {
+	return &play.Result{StreamID: "stream-1", Generation: 1}, nil
+}
+
+func TestPlanRequiresConfirmedRecording(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		stream    string
+		bound     bool
+		startErr  error
+		wantState string
+	}{
+		{"missing binding", "stream-1", false, nil, models.CloudRecordingStateWaiting},
+		{"replaced stream", "stream-2", true, nil, models.CloudRecordingStateWaiting},
+		{"start rejected", "stream-1", true, errors.New("unavailable"), models.CloudRecordingStateFailed},
+		{"started", "stream-1", true, nil, models.CloudRecordingStateRecording},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, channel := seedRecordingChannel(t, true)
+			require.NoError(t, repo.db.Model(channel).Update("stream_id", tc.stream).Error)
+			client := &fakeRecorderClient{startErr: tc.startErr}
+			service := newRecordingService(repo, client, fakeLocation{nodeID: 2, ok: tc.bound}, fakeRegistry{item: &node.Node{ID: 2}})
+			leases := play.NewSourceLeaseRegistry()
+			o := recordingplan.NewOrchestrator(planLiveSource{}, service, leases, nil)
+			ctx := context.Background()
+			_, err := o.Start(ctx, recordingplan.ChannelTarget{ID: channel.ID})
+			if tc.wantState == models.CloudRecordingStateRecording {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			require.Equal(t, tc.wantState == models.CloudRecordingStateRecording, leases.HasLease("stream-1"))
+			stored, err := repo.GetChannel(ctx, channel.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantState, stored.CloudRecordingState)
+		})
+	}
 }

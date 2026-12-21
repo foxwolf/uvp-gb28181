@@ -45,21 +45,21 @@ type deviceLimiter struct {
 }
 
 type Engine struct {
-	db         *gorm.DB
-	repo       *Repository
-	operator   ChannelOperator
-	current    LiveCurrentProvider
-	instanceID string
-	batchSize  int
-	workers    int
-	deviceMax  int
-	jitterMax  time.Duration
-	leaseTTL   time.Duration
-	enabled    bool
-	now        func() time.Time
-	runMu      sync.Mutex
-	deviceMu   sync.Mutex
-	devices    map[string]*deviceLimiter
+	db          *gorm.DB
+	repo        *Repository
+	operator    ChannelOperator
+	current     LiveCurrentProvider
+	instanceID  string
+	batchSize   int
+	workerSlots chan struct{}
+	deviceMax   int
+	jitterMax   time.Duration
+	leaseTTL    time.Duration
+	enabled     bool
+	now         func() time.Time
+	inFlight    sync.Map // channelID → struct{}，防止慢任务超过租期后被本进程重新领取
+	deviceMu    sync.Mutex
+	devices     map[string]*deviceLimiter
 }
 
 func logRecordingAction(ctx context.Context, action, result string, err error, fields ...zap.Field) {
@@ -144,7 +144,7 @@ func NewEngine(db *gorm.DB, operator ChannelOperator, options EngineOptions) *En
 	}
 	return &Engine{
 		db: db, repo: NewRepository(db), operator: operator, instanceID: options.InstanceID,
-		batchSize: options.BatchSize, workers: options.Workers, deviceMax: options.DeviceConcurrency,
+		batchSize: options.BatchSize, workerSlots: make(chan struct{}, options.Workers), deviceMax: options.DeviceConcurrency,
 		jitterMax: options.BoundaryJitter, leaseTTL: options.LeaseTTL, enabled: enabled,
 		now: options.Now, devices: make(map[string]*deviceLimiter),
 	}
@@ -154,42 +154,61 @@ func (e *Engine) Dispatch(ctx context.Context) error {
 	if !e.enabled || e.operator == nil {
 		return nil
 	}
-	e.runMu.Lock()
-	defer e.runMu.Unlock()
-	now := e.now()
-	states, err := e.repo.ClaimDueStates(ctx, e.instanceID, now, e.leaseTTL, e.batchSize)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(states) == 0 {
-		return nil
+	ids, err := e.repo.dueChannelIDs(ctx, e.now(), e.batchSize)
+	if err != nil || len(ids) == 0 {
+		return err
 	}
-	workerCount := min(e.workers, len(states))
-	jobs := make(chan *models.GbRecordingPlanChannelState)
-	errs := make(chan error, len(states))
+	// 自愈和周期调度共用并发上限。只在有空闲 worker 时领取，
+	// 避免队列中的通道空占租约，或在等另一轮 INVITE 时耗尽本轮预算。
+	jobs := make(chan uint, len(ids))
+	for _, id := range ids {
+		jobs <- id
+	}
+	close(jobs)
+	errs := make(chan error, len(ids))
 	var workers sync.WaitGroup
-	workers.Add(workerCount)
-	for range workerCount {
-		go func() {
-			defer workers.Done()
-			for state := range jobs {
-				if err := e.reconcile(ctx, state, now); err != nil {
+launch:
+	for range min(cap(e.workerSlots), len(ids)) {
+		select {
+		case e.workerSlots <- struct{}{}:
+		default:
+			break launch
+		}
+		workers.Go(func() {
+			defer func() { <-e.workerSlots }()
+			for id := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := e.dispatchChannel(ctx, id); err != nil {
 					errs <- err
 				}
 			}
-		}()
+		})
 	}
-	for i := range states {
-		jobs <- &states[i]
-	}
-	close(jobs)
 	workers.Wait()
 	close(errs)
-	var combined error
+	combined := ctx.Err()
 	for err := range errs {
 		combined = errors.Join(combined, err)
 	}
 	return combined
+}
+
+func (e *Engine) dispatchChannel(ctx context.Context, id uint) error {
+	if _, busy := e.inFlight.LoadOrStore(id, struct{}{}); busy {
+		return nil
+	}
+	defer e.inFlight.Delete(id)
+	now := e.now()
+	state, err := e.repo.claimDueState(ctx, id, e.instanceID, now, e.leaseTTL)
+	if err != nil || state == nil {
+		return err
+	}
+	return e.reconcile(ctx, state, now)
 }
 
 func (e *Engine) Heal(ctx context.Context) error {
@@ -245,14 +264,6 @@ func (e *Engine) reconcile(ctx context.Context, state *models.GbRecordingPlanCha
 	if !bool(channel.CatalogPresent) {
 		input.Mode = models.RecordingModeOff
 	}
-	mediaLost := false
-	if state.ActualState == models.RecordingStateRecording && state.StreamID != "" && e.current != nil {
-		current, exists := e.current.CurrentLiveRef(state.StreamID)
-		if !exists || (state.Generation > 0 && current.Generation != state.Generation) {
-			mediaLost = true
-			input.ActualState = models.RecordingStateIdle
-		}
-	}
 	var planVersion uint64
 	var nextTransition *time.Time
 	if channel.RecordingMode == models.RecordingModeScheduled {
@@ -280,9 +291,19 @@ func (e *Engine) reconcile(ctx context.Context, state *models.GbRecordingPlanCha
 		}
 	}
 	decision := DecideReconcile(input)
-	if mediaLost {
-		if _, err := e.repo.OpenGap(ctx, state.PlanID, channel.ID, ReasonMediaStreamLost, "媒体流已注销", now); err != nil {
-			return err
+	if decision.ActualState == models.RecordingStateRecording && state.StreamID != "" && e.current != nil {
+		current, exists := e.current.CurrentLiveRef(state.StreamID)
+		mediaLost := !exists || (state.Generation > 0 && current.Generation != state.Generation)
+		if mediaLost {
+			if _, err := e.repo.OpenGap(ctx, state.PlanID, channel.ID, ReasonMediaStreamLost, "媒体流已注销", now); err != nil {
+				return err
+			}
+		}
+		// 注销 Hook 可能先将录像转为等待状态，点播侧仍保留原代次。
+		recorderStopped := channel.CloudRecordingEnabled && (channel.CloudRecordingState == models.CloudRecordingStateWaiting || channel.CloudRecordingState == models.CloudRecordingStateFailed)
+		if mediaLost || recorderStopped {
+			input.ActualState = models.RecordingStateIdle
+			decision = DecideReconcile(input)
 		}
 	}
 	streamID, generation, nodeID := state.StreamID, state.Generation, state.NodeID
