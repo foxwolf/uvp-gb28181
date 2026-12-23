@@ -611,12 +611,12 @@ host: localhost:8080
 info:
   contact:
     name: UVP Support
-    url: https://github.com/Frank-Coding97/uvp-gb28181/issues
+    url: https://github.com/FrankUVP/uvp-gb28181/issues
   description: UVP 国标 GB28181 上级平台 API 文档
   license:
     name: MIT
-    url: https://github.com/Frank-Coding97/uvp-gb28181/blob/main/LICENSE
-  termsOfService: https://github.com/Frank-Coding97/uvp-gb28181
+    url: https://github.com/FrankUVP/uvp-gb28181/blob/main/LICENSE
+  termsOfService: https://github.com/FrankUVP/uvp-gb28181
   title: UVP-GB28181 API
   version: "1.0"
 paths:

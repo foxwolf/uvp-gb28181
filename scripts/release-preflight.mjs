@@ -42,8 +42,8 @@ import { gunzipSync, inflateRawSync } from 'node:zlib';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LOCK_PATH = join(REPO_ROOT, 'deploy', 'zlm-artifacts.lock.json');
 const NGINX_BUILD_SCRIPT = join(REPO_ROOT, 'deploy', 'standalone', 'build-nginx.sh');
-const ZLM_REMOTE = process.env.UVP_ZLM_REPO || 'https://github.com/Frank-Coding97/ZLMediaKit-UVP.git';
-const ZLM_SLUG = process.env.UVP_ZLM_SLUG || 'Frank-Coding97/ZLMediaKit-UVP';
+const ZLM_REMOTE = process.env.UVP_ZLM_REPO || 'https://github.com/FrankUVP/ZLMediaKit-UVP.git';
+const ZLM_SLUG = process.env.UVP_ZLM_SLUG || 'FrankUVP/ZLMediaKit-UVP';
 
 /** 三平台绿色包：老板说的"安装包"，缺一个就不算齐。 */
 export const GREEN_PACKAGES = [

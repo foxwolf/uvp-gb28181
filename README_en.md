@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/stargazers"><img src="https://img.shields.io/github/stars/Frank-Coding97/uvp-gb28181?style=flat-square" alt="GitHub stars"></a>
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/releases"><img src="https://img.shields.io/github/v/release/Frank-Coding97/uvp-gb28181?style=flat-square" alt="release"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/stargazers"><img src="https://img.shields.io/github/stars/FrankUVP/uvp-gb28181?style=flat-square" alt="GitHub stars"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/releases"><img src="https://img.shields.io/github/v/release/FrankUVP/uvp-gb28181?style=flat-square" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3DA639?style=flat-square" alt="License MIT"></a>
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white&style=flat-square" alt="Go 1.25">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white&style=flat-square" alt="Vue 3.5">
@@ -55,7 +55,7 @@ No need to deploy first — try it directly: the demo environment is open and co
 | **"Signaling succeeded, no picture" can be traced to one layer** | SIP tracing + stream probing + front-end SIP logs split one operation into 7 verifiable steps (see [Observability](#observability)) |
 | **Deployment is documented, not guessed** | Linux / Windows green packages run out of the box (SQLite + built-in Redis + ZLM + nginx + ffmpeg included); all 65 ports are mapped one by one in [`PORTS.md`](deploy/standalone/PORTS.md) |
 | **2022 is implemented field by field** | `X-GB-Ver` negotiation, PTZType as string, SecurityLevelCode only in 2022 — not a badge |
-| **OpenAPI ready for integration** | `/openapi/v1/*` exposes **121 operations** (106 device + 15 pull/push ingress ops, HMAC-SHA256); Java / zero-dependency Python / Go SDKs plus auto-signing Postman/Apifox collections live in [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
+| **OpenAPI ready for integration** | `/openapi/v1/*` exposes **121 operations** (106 device + 15 pull/push ingress ops, HMAC-SHA256); Java / zero-dependency Python / Go SDKs plus auto-signing Postman/Apifox collections live in [uvp-gb28181-openapi](https://github.com/FrankUVP/uvp-gb28181-openapi) |
 
 **Honest note**: this repo contains no load-test report or capacity numbers. Capacity depends on device count, concurrent viewers, bitrate, and media-node configuration; see the [sizing calculator](https://uvplatform.com/sizing/uvp-gb28181). Media nodes support ONVIF pull (provided by ZLMediaKit); the platform itself does not do ONVIF device access.
 
@@ -81,7 +81,7 @@ Open `http://<host-IP>:51000`. The initial account is `admin` / `123456`; you ar
 
 **Step 3 — Scan the QR code with the phone simulator and watch the picture**
 
-On the platform's "SIP access info" page, scan the QR code with the companion simulator [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) ("Scan" on the home page, top left) — parameters auto-fill, the phone registers, and a channel play shows the live picture. The full registration → live → playback chain works with no real camera.
+On the platform's "SIP access info" page, scan the QR code with the companion simulator [UVP GB28181 Sim](https://github.com/FrankUVP/uvp-gb28181-sim) ("Scan" on the home page, top left) — parameters auto-fill, the phone registers, and a channel play shows the live picture. The full registration → live → playback chain works with no real camera.
 
 ## Features
 
@@ -176,10 +176,10 @@ Backing code: `server/app/gb28181/trace/` (SIP tracing, redaction, trimming) + `
 | Project | Role | When to use it |
 | --- | --- | --- |
 | **UVP-GB28181** (this repo) | GB upstream platform (Go + Vue 3 + ZLM) | You need an observable, ready-to-deploy GB/T 28181-2016/2022 platform |
-| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)) | Phone simulator (Android / iOS) | Only a phone at hand or on site — scan QR to run registration → live → playback |
-| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)) | Desktop simulator + 10k-device stress tool (Rust + Tauri 2) | Long office/lab sessions, 215/216 directory trees, platform capacity testing |
-| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)) | OpenAPI v1 kit (121 ops · Python/Java/Go + Postman/Apifox) | Integrating business systems, AI vision gateways, or command dashboards |
-| [ZLMediaKit-UVP](https://github.com/Frank-Coding97/ZLMediaKit-UVP) ([Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)) | Companion media-server fork (based on ZLMediaKit) | Building/customizing media nodes synced with the UVP-GB28181 baseline |
+| [UVP GB28181 Sim](https://github.com/FrankUVP/uvp-gb28181-sim) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)) | Phone simulator (Android / iOS) | Only a phone at hand or on site — scan QR to run registration → live → playback |
+| [UVP GB28181 Sim Desktop](https://github.com/FrankUVP/uvp-gb28181-sim-desktop) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)) | Desktop simulator + 10k-device stress tool (Rust + Tauri 2) | Long office/lab sessions, 215/216 directory trees, platform capacity testing |
+| [uvp-gb28181-openapi](https://github.com/FrankUVP/uvp-gb28181-openapi) ([Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)) | OpenAPI v1 kit (121 ops · Python/Java/Go + Postman/Apifox) | Integrating business systems, AI vision gateways, or command dashboards |
+| [ZLMediaKit-UVP](https://github.com/FrankUVP/ZLMediaKit-UVP) ([Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)) | Companion media-server fork (based on ZLMediaKit) | Building/customizing media nodes synced with the UVP-GB28181 baseline |
 
 The platform and simulators share the same GB/T 28181 protocol semantics and can register with each other; the simulators also work with third-party platforms such as WVP-Pro, EasyGBS, and LiveGBS.
 
@@ -225,7 +225,7 @@ scripts/quality-gate.sh --full   # full: adds vue-tsc type checking and full go 
 
 ## Questions & feedback
 
-Bugs, feature requests, and platform-compatibility reports are welcome as [Gitee Issues](https://gitee.com/Frank-Coding/uvp-gb28181/issues) or [GitHub Issues](https://github.com/Frank-Coding97/uvp-gb28181/issues). Paste SIP message fragments, platform type, and reproduction steps — it makes triage much faster, and public discussion stays searchable for the next person. Target first response: < 24 hours.
+Bugs, feature requests, and platform-compatibility reports are welcome as [Gitee Issues](https://gitee.com/Frank-Coding/uvp-gb28181/issues) or [GitHub Issues](https://github.com/FrankUVP/uvp-gb28181/issues). Paste SIP message fragments, platform type, and reproduction steps — it makes triage much faster, and public discussion stays searchable for the next person. Target first response: < 24 hours.
 
 ### Enterprise support & commercial services
 
@@ -282,7 +282,7 @@ Continued use means you have read and agreed to this notice.
 ---
 
 <p align="center">
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/stargazers"><img src="https://api.star-history.com/svg?repos=Frank-Coding97/uvp-gb28181&type=Date" alt="Star History" width="600"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/stargazers"><img src="https://api.star-history.com/svg?repos=FrankUVP/uvp-gb28181&type=Date" alt="Star History" width="600"></a>
 </p>
 
 <p align="center">

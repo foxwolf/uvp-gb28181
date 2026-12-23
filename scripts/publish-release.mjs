@@ -7,7 +7,7 @@
 //   node scripts/publish-release.mjs --version 1.1.4 --only gitee --skip-site
 //   node scripts/publish-release.mjs --version 1.1.4 --with-github   # 恢复 GitHub 渠道后使用
 //
-// ⛔ GitHub 渠道自 2026-12-17 起默认暂停（Frank-Coding97 账号被 suspended，发布必失败）：
+// ⛔ GitHub 渠道自 2026-12-17 起默认暂停（FrankUVP 账号被 suspended，发布必失败）：
 //    默认只发 Gitee + 官网自托管；等账号恢复后用 --with-github 或 UVP_GITHUB_ENABLED=1 重新启用。
 //
 // 需要的环境变量（--dry-run 时不需要）：
@@ -689,7 +689,7 @@ async function main() {
     console.log(`产物就绪：${filename} ${(bytes / 1024 / 1024).toFixed(1)} MB ${sha256.slice(0, 12)}…`);
   }
 
-  const githubRepo = resolveRemote('origin') || { owner: 'Frank-Coding97', repo: 'uvp-gb28181' };
+  const githubRepo = resolveRemote('origin') || { owner: 'FrankUVP', repo: 'uvp-gb28181' };
   const giteeRepo = resolveRemote('gitee') || { owner: 'Frank-Coding', repo: 'uvp-gb28181' };
   // GitHub 渠道暂停（2026-12-17）：账号 suspended 时发布必失败，默认只发 Gitee。
   const githubOptIn = args.withGithub || process.env.UVP_GITHUB_ENABLED === '1';

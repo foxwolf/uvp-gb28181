@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/stargazers"><img src="https://img.shields.io/github/stars/Frank-Coding97/uvp-gb28181?style=flat-square" alt="GitHub stars"></a>
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/releases"><img src="https://img.shields.io/github/v/release/Frank-Coding97/uvp-gb28181?style=flat-square" alt="release"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/stargazers"><img src="https://img.shields.io/github/stars/FrankUVP/uvp-gb28181?style=flat-square" alt="GitHub stars"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/releases"><img src="https://img.shields.io/github/v/release/FrankUVP/uvp-gb28181?style=flat-square" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3DA639?style=flat-square" alt="License MIT"></a>
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white&style=flat-square" alt="Go 1.25">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white&style=flat-square" alt="Vue 3.5">
@@ -56,7 +56,7 @@
 | **信令成功但没画面，能定位到哪一环** | SIP 追踪 + 流探针 + 前端 SIP 日志，把一次业务拆成 7 个可验证环节（见[可观测链路](#可观测链路)） |
 | **部署有文档背书** | Linux / Windows 绿色包解压即用（SQLite + 内置 Redis + ZLM + nginx + ffmpeg 全随包），65 个端口逐个归属见 [`PORTS.md`](deploy/standalone/PORTS.md) |
 | **2022 是按字段分支实现的** | `X-GB-Ver` 协商、PTZType string 化、SecurityLevelCode 仅 2022——不是贴个徽章 |
-| **开放接口可直接对接** | `/openapi/v1/*` 共 **121 个操作**（106 设备业务 + 15 拉流/推流接入管理，HMAC-SHA256 签名），Java / Python 零依赖 / Go SDK 与 Postman/Apifox 自动签名集合见 [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi) |
+| **开放接口可直接对接** | `/openapi/v1/*` 共 **121 个操作**（106 设备业务 + 15 拉流/推流接入管理，HMAC-SHA256 签名），Java / Python 零依赖 / Go SDK 与 Postman/Apifox 自动签名集合见 [uvp-gb28181-openapi](https://github.com/FrankUVP/uvp-gb28181-openapi) |
 
 **诚实说明**：本仓库不含负载测试报告与容量数字，容量取决于设备规模、并发观看、码率与媒体节点配置，评估方法见官网[资源测算](https://uvplatform.com/sizing/uvp-gb28181)。媒体节点支持 ONVIF 拉流（ZLMediaKit 提供），平台本身不做 ONVIF 设备接入。
 
@@ -82,7 +82,7 @@ sudo ./install.sh                          # 离线：docker load 本地镜像
 
 **第 3 步 — 手机扫码，当场出画面**
 
-在平台「SIP 接入信息」页找到接入二维码，用配套模拟器 [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim) 首页左上角「扫一扫」自动回填参数 → 注册 → 点播通道出画。手上没有真机也能走通注册 → 点播 → 回放的完整链路。
+在平台「SIP 接入信息」页找到接入二维码，用配套模拟器 [UVP GB28181 Sim](https://github.com/FrankUVP/uvp-gb28181-sim) 首页左上角「扫一扫」自动回填参数 → 注册 → 点播通道出画。手上没有真机也能走通注册 → 点播 → 回放的完整链路。
 
 ## 功能一览
 
@@ -177,10 +177,10 @@ flowchart TB
 | 项目 | 角色 | 什么时候用 |
 | --- | --- | --- |
 | **UVP-GB28181**（本项目） | 国标上级平台（Go + Vue 3 + ZLM） | 需要一套可观测、开箱即用的 GB/T 28181-2016/2022 接入与管理平台 |
-| [UVP GB28181 Sim](https://github.com/Frank-Coding97/uvp-gb28181-sim)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)） | 手机端单设备模拟器（Android / iOS） | 手边只有手机、出差现场，扫码快速跑通注册 → 点播 → 回放全链路 |
-| [UVP GB28181 Sim Desktop](https://github.com/Frank-Coding97/uvp-gb28181-sim-desktop)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)） | 桌面端模拟器 + 万级压测工具（Rust + Tauri 2） | 办公室 / 机房长时间联调、215/216 多级目录、摸底上级平台承载上限 |
-| [uvp-gb28181-openapi](https://github.com/Frank-Coding97/uvp-gb28181-openapi)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)） | OpenAPI v1 接入套件（121 接口 · Python/Java/Go + Postman/Apifox） | 业务系统、AI 视觉分析网关或指挥大屏免抓包对接国标平台 |
-| [ZLMediaKit-UVP](https://github.com/Frank-Coding97/ZLMediaKit-UVP)（[Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)） | 配套流媒体服务分支（基于 ZLMediaKit） | 需要与 UVP-GB28181 同步基线的流媒体节点源码构建与私有化定制 |
+| [UVP GB28181 Sim](https://github.com/FrankUVP/uvp-gb28181-sim)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim)） | 手机端单设备模拟器（Android / iOS） | 手边只有手机、出差现场，扫码快速跑通注册 → 点播 → 回放全链路 |
+| [UVP GB28181 Sim Desktop](https://github.com/FrankUVP/uvp-gb28181-sim-desktop)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-sim-desktop)） | 桌面端模拟器 + 万级压测工具（Rust + Tauri 2） | 办公室 / 机房长时间联调、215/216 多级目录、摸底上级平台承载上限 |
+| [uvp-gb28181-openapi](https://github.com/FrankUVP/uvp-gb28181-openapi)（[Gitee](https://gitee.com/Frank-Coding/uvp-gb28181-openapi)） | OpenAPI v1 接入套件（121 接口 · Python/Java/Go + Postman/Apifox） | 业务系统、AI 视觉分析网关或指挥大屏免抓包对接国标平台 |
+| [ZLMediaKit-UVP](https://github.com/FrankUVP/ZLMediaKit-UVP)（[Gitee](https://gitee.com/Frank-Coding/ZLMediaKit-UVP)） | 配套流媒体服务分支（基于 ZLMediaKit） | 需要与 UVP-GB28181 同步基线的流媒体节点源码构建与私有化定制 |
 
 核心平台与两款模拟器遵循同一套 GB/T 28181 协议语义，可以互相注册联调；模拟器也可直接对接 WVP-Pro、EasyGBS、LiveGBS 等第三方国标平台。
 
@@ -226,7 +226,7 @@ scripts/quality-gate.sh --full   # 完整档：追加 vue-tsc 类型检查与全
 
 ## 提问与反馈
 
-遇到 Bug、想要新功能、做平台兼容性反馈，欢迎提 [Gitee Issue](https://gitee.com/Frank-Coding/uvp-gb28181/issues) 或 [GitHub Issue](https://github.com/Frank-Coding97/uvp-gb28181/issues)。把 SIP 报文片段、平台类型与复现步骤一起贴出来，排查会快很多；讨论留在 Issue 区也方便后来的人检索。目标首次回复时间 < 24 小时。
+遇到 Bug、想要新功能、做平台兼容性反馈，欢迎提 [Gitee Issue](https://gitee.com/Frank-Coding/uvp-gb28181/issues) 或 [GitHub Issue](https://github.com/FrankUVP/uvp-gb28181/issues)。把 SIP 报文片段、平台类型与复现步骤一起贴出来，排查会快很多；讨论留在 Issue 区也方便后来的人检索。目标首次回复时间 < 24 小时。
 
 ### 企业支持与商业合作
 
@@ -287,7 +287,7 @@ UVP-GB28181 基于 [MIT License](LICENSE) 开源。个人和企业均可在遵�
 ---
 
 <p align="center">
-  <a href="https://github.com/Frank-Coding97/uvp-gb28181/stargazers"><img src="https://api.star-history.com/svg?repos=Frank-Coding97/uvp-gb28181&type=Date" alt="Star History" width="600"></a>
+  <a href="https://github.com/FrankUVP/uvp-gb28181/stargazers"><img src="https://api.star-history.com/svg?repos=FrankUVP/uvp-gb28181&type=Date" alt="Star History" width="600"></a>
 </p>
 
 <p align="center">

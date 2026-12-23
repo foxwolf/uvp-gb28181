@@ -1,13 +1,13 @@
 # 联系作者与支持项目
 
-> 本页是 [UVP-GB28181](https://github.com/Frank-Coding97/uvp-gb28181) 的联系与支持入口。
+> 本页是 [UVP-GB28181](https://github.com/FrankUVP/uvp-gb28181) 的联系与支持入口。
 > 项目介绍、文档与安装说明请看 [README.md](README.md)。
 
 ## 联系作者
 
 遇到 Bug、想要新功能、做平台兼容性反馈，**优先提 Issue**：问题与结论留在公开区，后来的人能搜到、也能一起讨论。
 
-- GitHub Issues：<https://github.com/Frank-Coding97/uvp-gb28181/issues>
+- GitHub Issues：<https://github.com/FrankUVP/uvp-gb28181/issues>
 - Gitee Issues：<https://gitee.com/Frank-Coding/uvp-gb28181/issues>
 
 需要就具体场景单独沟通（二次开发、设备与协议适配、私有化部署、疑难问题排查），可以加微信：

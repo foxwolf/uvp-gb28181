@@ -46,13 +46,13 @@ import (
 // @title UVP-GB28181 API
 // @version 1.0
 // @description UVP 国标 GB28181 上级平台 API 文档
-// @termsOfService https://github.com/Frank-Coding97/uvp-gb28181
+// @termsOfService https://github.com/FrankUVP/uvp-gb28181
 
 // @contact.name UVP Support
-// @contact.url https://github.com/Frank-Coding97/uvp-gb28181/issues
+// @contact.url https://github.com/FrankUVP/uvp-gb28181/issues
 
 // @license.name MIT
-// @license.url https://github.com/Frank-Coding97/uvp-gb28181/blob/main/LICENSE
+// @license.url https://github.com/FrankUVP/uvp-gb28181/blob/main/LICENSE
 
 // @host localhost:8080
 // @BasePath /api

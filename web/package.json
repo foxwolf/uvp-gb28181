@@ -7,16 +7,16 @@
   "author": {
     "name": "qixunkeji",
     "email": "396861557@qq.com",
-    "url": "https://github.com/Frank-Coding97/uvp-gb28181"
+    "url": "https://github.com/FrankUVP/uvp-gb28181"
   },
   "license": "MIT",
-  "homepage": "https://github.com/Frank-Coding97/uvp-gb28181",
+  "homepage": "https://github.com/FrankUVP/uvp-gb28181",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Frank-Coding97/uvp-gb28181.git"
+    "url": "https://github.com/FrankUVP/uvp-gb28181.git"
   },
   "bugs": {
-    "url": "https://github.com/Frank-Coding97/uvp-gb28181/issues"
+    "url": "https://github.com/FrankUVP/uvp-gb28181/issues"
   },
   "scripts": {
     "dev": "vite",

@@ -9,14 +9,14 @@ const docTemplate = `{
     "info": {
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
-        "termsOfService": "https://github.com/Frank-Coding97/uvp-gb28181",
+        "termsOfService": "https://github.com/FrankUVP/uvp-gb28181",
         "contact": {
             "name": "UVP Support",
-            "url": "https://github.com/Frank-Coding97/uvp-gb28181/issues"
+            "url": "https://github.com/FrankUVP/uvp-gb28181/issues"
         },
         "license": {
             "name": "MIT",
-            "url": "https://github.com/Frank-Coding97/uvp-gb28181/blob/main/LICENSE"
+            "url": "https://github.com/FrankUVP/uvp-gb28181/blob/main/LICENSE"
         },
         "version": "{{.Version}}"
     },
