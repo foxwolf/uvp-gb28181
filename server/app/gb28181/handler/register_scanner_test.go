@@ -164,7 +164,9 @@ func TestRegisterObserveModeStillRejectsInvalidCredentials(t *testing.T) {
 	req := authorizedRegisterRequest(t, "not-a-valid-nonce", "wrong-password")
 	tx := &captureServerTransaction{}
 	h.Handle(req, tx)
-	require.Equal(t, sip.StatusUnauthorized, tx.response.StatusCode)
+	// 已带摘要但校验失败：补丁规定回 403 拒绝本轮，不再回 401 质询；观察模式同样不放行。
+	require.Equal(t, sip.StatusForbidden, tx.response.StatusCode)
+	require.Nil(t, tx.response.GetHeader("WWW-Authenticate"))
 	require.Empty(t, runtime.Bans())
 	require.Len(t, runtime.Events(), 1)
 	require.Equal(t, gbsecurity.ActionDrop, runtime.Events()[0].Action, "observe mode does not bypass REGISTER authentication")

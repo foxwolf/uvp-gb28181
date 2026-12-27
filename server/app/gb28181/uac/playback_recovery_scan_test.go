@@ -265,6 +265,10 @@ func TestPlaybackRecoveryScanTimeoutRetainsRunningOwner(t *testing.T) {
 //
 // 回放恢复 worker 对它无事可做（没有 SIP 对话、没有 RTP 资源），却必须跳过而不是
 // 报"清理未确认" —— 否则 page.Pending != 0，整台设备的清理水位永远推不动。
+//
+// 补丁之后 ListRecoveryPage 只返回 playback/download，PTZ 审计行在查询阶段就被排除，
+// 根本不进入回放恢复扫描（Scanned 不计它）。所以这里断言 PTZ 行不进入扫描、
+// 不让恢复报未完成，而真正的 playback 行仍然阻塞。
 // 现场实测（2026-12-04）：每秒一条 ERROR，36 分钟 1718 条，把真故障全盖住了。
 //
 // 反向断言在 TestPlaybackRecoveryScanMissingMaterialAndOriginalOwner：
@@ -293,7 +297,7 @@ func TestPlaybackRecoveryScanSkipsPTZAuditRows(t *testing.T) {
 		barrier := newAuthorizedBarrierTest(t, db)
 		p, err := u.RecoverPlaybackIntents(ctx, store, barrier, 1, id.DeviceCode, 2, "", 1000)
 		require.NoError(t, err, "PTZ 审计行不该让回放恢复报未完成")
-		require.Equal(t, 1, p.Scanned)
+		require.Zero(t, p.Scanned, "PTZ 审计行在查询阶段就被排除，不进入回放恢复扫描")
 		require.Zero(t, p.Pending)
 		require.Zero(t, p.Cancelled)
 		require.Nil(t, observer.request)
@@ -322,7 +326,7 @@ func TestPlaybackRecoveryScanSkipsPTZAuditRows(t *testing.T) {
 		barrier := newAuthorizedBarrierTest(t, db)
 		p, err := u.RecoverPlaybackIntents(ctx, store, barrier, 1, id.DeviceCode, 2, "", 1000)
 		require.ErrorIs(t, err, ErrPlaybackCleanupUnknown)
-		require.Equal(t, 2, p.Scanned)
+		require.Equal(t, 1, p.Scanned, "混合页只扫到回放那一行，PTZ 行不进入扫描")
 		require.Equal(t, 1, p.Pending, "只有回放那一行算未结清，PTZ 行不该进来")
 	})
 }
